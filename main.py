@@ -1,0 +1,111 @@
+import argparse
+from pathlib import Path
+
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader, TensorDataset
+
+from models import EquivariantModel, NonEquivariantModel
+from train import fit, evaluate
+from utils import (
+    set_seed,
+    generate_dataset,
+    count_parameters,
+    equivariance_error,
+    select_device,
+)
+
+
+def parse_args():
+    """Arguments: model, seed, data_seed, epochs, batch_size, lr, output_dir."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", type=str, required=True)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--data_seed", type=int, default=42)
+    parser.add_argument("--epochs", type=int, default=100)
+    parser.add_argument("--batch_size", type=int, default=32)
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--output_dir", type=str, default="checkpoints")
+    return parser.parse_args()
+
+
+def make_loaders(data_seed: int, batch_size: int):
+    """Generate independent train/val/test splits and build loaders.
+
+    Keep data_seed fixed across models and training seeds.
+    """
+    torch.manual_seed(data_seed)
+    x, y = generate_dataset(n_samples=1000, signal_length=8)
+    dataset = TensorDataset(x, y)
+
+    train_size = int(0.8 * len(dataset))
+    val_size = int(0.1 * len(dataset))
+    test_size = len(dataset) - train_size - val_size
+    train_dataset, val_dataset, test_dataset = torch.utils.data.random_split(
+        dataset, [train_size, val_size, test_size]
+    )
+
+    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
+    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+
+    return train_loader, val_loader, test_loader
+
+
+def build_model(model_name: str):
+    """Build either model with 128 trainable parameters."""
+    if model_name == "equivariant":
+        return EquivariantModel(in_channels=1, out_channels=8, hidden_channels=1)
+    elif model_name == "non_equivariant":
+        return NonEquivariantModel(signal_length=8, hidden_dim=8)
+    else:
+        raise ValueError(f"Unknown model name: {model_name}")
+
+
+def main():
+    # 1. Parse arguments and select device.
+    # 2. Build loaders using data_seed.
+    # 3. Set training seed and initialize model.
+    # 4. Create optimizer and MSE loss.
+    # 5. Fit with augmentation enabled for both models.
+    # 6. Measure test MSE and equivariance error.
+    # 7. Save checkpoint, configuration, history, and metrics.
+    args = parse_args()
+    device = select_device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+
+    train_loader, val_loader, test_loader = make_loaders(data_seed=args.data_seed, batch_size=args.batch_size)
+
+    set_seed(args.seed)
+    model = build_model(args.model).to(device)
+
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+    criterion = nn.MSELoss()
+
+    history = fit(
+        model=model,
+        train_loader=train_loader,
+        val_loader=val_loader,
+        optimizer=optimizer,
+        criterion=criterion,
+        device=device,
+        epochs=args.epochs,
+    )
+
+    test_loss = evaluate(model, test_loader, criterion, device)
+    equiv_error = equivariance_error(model, test_loader, device)
+
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    torch.save(model.state_dict(), output_dir / "model.pth")
+    torch.save(history, output_dir / "history.pth")
+    torch.save(
+        {
+            "test_loss": test_loss,
+            "equiv_error": equiv_error,
+        },
+        output_dir / "metrics.pth",
+    )
+
+
+if __name__ == "__main__":
+    main()
