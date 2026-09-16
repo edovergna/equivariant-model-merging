@@ -1,9 +1,11 @@
 import unittest
+from itertools import permutations
 
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
 from interpolate import (
+    _minimum_cost_assignment,
     OutputEnsemble,
     align_hidden_units,
     build_pair_statistics,
@@ -23,6 +25,25 @@ class FirstExperimentTests(unittest.TestCase):
                 model = build_model(architecture)
                 self.assertEqual(count_parameters(model), 128)
                 self.assertEqual(model(x).shape, x.shape)
+
+    def test_model_width_controls_matching_parameter_counts(self):
+        for hidden_dim in (1, 4, 16):
+            counts = {
+                count_parameters(build_model(architecture, hidden_dim))
+                for architecture in ("equivariant", "non_equivariant")
+            }
+            self.assertEqual(counts, {16 * hidden_dim})
+
+    def test_polynomial_assignment_matches_brute_force(self):
+        generator = torch.Generator().manual_seed(7)
+        costs = torch.rand(5, 5, generator=generator)
+        assignment = _minimum_cost_assignment(costs)
+        found_cost = sum(float(costs[row, col]) for row, col in enumerate(assignment))
+        expected_cost = min(
+            sum(float(costs[row, col]) for row, col in enumerate(candidate))
+            for candidate in permutations(range(5))
+        )
+        self.assertAlmostEqual(found_cost, expected_cost, places=6)
 
     def test_data_splits_are_shared_across_training_seeds(self):
         loaders_a = make_loaders(data_seed=42, batch_size=32, train_seed=0)

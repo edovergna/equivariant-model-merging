@@ -172,6 +172,7 @@ def main():
             num_alphas=args.num_alphas,
             data_seed=args.data_seed,
             batch_size=args.batch_size,
+            hidden_dim=8,
         )
         rows = evaluate_interpolations(interpolation_args, device)
         pair_statistics = build_pair_statistics(rows)

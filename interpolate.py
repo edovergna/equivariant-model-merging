@@ -1,6 +1,5 @@
 import argparse
 import csv
-from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
 
@@ -55,6 +54,12 @@ def parse_args():
     parser.add_argument("--data_seed", type=int, default=42)
     parser.add_argument("--batch_size", type=int, default=128)
     parser.add_argument(
+        "--hidden_dim",
+        type=int,
+        default=8,
+        help="Hidden channels/units used by the saved models.",
+    )
+    parser.add_argument(
         "--device",
         choices=("auto", "cpu", "mps", "cuda"),
         default="auto",
@@ -88,30 +93,60 @@ def _hidden_weight_keys(architecture):
 
 
 def _minimum_cost_assignment(cost_matrix):
-    """Solve the small hidden-unit assignment problem without extra dependencies."""
-    hidden_size = cost_matrix.shape[0]
+    """Hungarian assignment in O(n^3), avoiding an extra SciPy dependency."""
+    if cost_matrix.ndim != 2 or cost_matrix.shape[0] != cost_matrix.shape[1]:
+        raise ValueError("cost_matrix must be square")
+    costs = cost_matrix.detach().cpu().double().numpy()
+    size = costs.shape[0]
+    row_potential = np.zeros(size + 1)
+    col_potential = np.zeros(size + 1)
+    matched_row = np.zeros(size + 1, dtype=int)
+    previous_col = np.zeros(size + 1, dtype=int)
 
-    @lru_cache(maxsize=None)
-    def solve(hidden_index, used_mask):
-        if hidden_index == hidden_size:
-            return 0.0, ()
+    for row in range(1, size + 1):
+        matched_row[0] = row
+        min_value = np.full(size + 1, np.inf)
+        used = np.zeros(size + 1, dtype=bool)
+        col = 0
+        while True:
+            used[col] = True
+            current_row = matched_row[col]
+            delta = np.inf
+            next_col = 0
+            for candidate_col in range(1, size + 1):
+                if used[candidate_col]:
+                    continue
+                reduced_cost = (
+                    costs[current_row - 1, candidate_col - 1]
+                    - row_potential[current_row]
+                    - col_potential[candidate_col]
+                )
+                if reduced_cost < min_value[candidate_col]:
+                    min_value[candidate_col] = reduced_cost
+                    previous_col[candidate_col] = col
+                if min_value[candidate_col] < delta:
+                    delta = min_value[candidate_col]
+                    next_col = candidate_col
+            for candidate_col in range(size + 1):
+                if used[candidate_col]:
+                    row_potential[matched_row[candidate_col]] += delta
+                    col_potential[candidate_col] -= delta
+                else:
+                    min_value[candidate_col] -= delta
+            col = next_col
+            if matched_row[col] == 0:
+                break
+        while True:
+            previous = previous_col[col]
+            matched_row[col] = matched_row[previous]
+            col = previous
+            if col == 0:
+                break
 
-        best_cost = float("inf")
-        best_assignment = None
-        for candidate_index in range(hidden_size):
-            if used_mask & (1 << candidate_index):
-                continue
-            tail_cost, tail_assignment = solve(
-                hidden_index + 1,
-                used_mask | (1 << candidate_index),
-            )
-            total_cost = float(cost_matrix[hidden_index, candidate_index]) + tail_cost
-            if total_cost < best_cost:
-                best_cost = total_cost
-                best_assignment = (candidate_index,) + tail_assignment
-        return best_cost, best_assignment
-
-    return solve(0, 0)[1]
+    assignment = np.empty(size, dtype=int)
+    for col in range(1, size + 1):
+        assignment[matched_row[col] - 1] = col - 1
+    return tuple(int(col) for col in assignment)
 
 
 def align_hidden_units(state_a, state_b, architecture):
@@ -205,13 +240,13 @@ def evaluate_interpolations(args, device):
 
             for method in args.methods:
                 if method == "ensemble":
-                    model_a = build_model(architecture).to(device)
-                    model_b = build_model(architecture).to(device)
+                    model_a = build_model(architecture, args.hidden_dim).to(device)
+                    model_b = build_model(architecture, args.hidden_dim).to(device)
                     model_a.load_state_dict(state_a)
                     model_b.load_state_dict(state_b)
                     model = OutputEnsemble(model_a, model_b).to(device)
                 else:
-                    model = build_model(architecture).to(device)
+                    model = build_model(architecture, args.hidden_dim).to(device)
                     if method == "aligned" and aligned_state_b is None:
                         aligned_state_b = align_hidden_units(
                             state_a,
@@ -521,6 +556,8 @@ def main():
         raise ValueError("At least two seeds are required")
     if args.bootstrap_samples < 1:
         raise ValueError("--bootstrap_samples must be positive")
+    if args.hidden_dim < 1:
+        raise ValueError("--hidden_dim must be positive")
 
     device = resolve_device(args.device)
     args.output_dir.mkdir(parents=True, exist_ok=True)

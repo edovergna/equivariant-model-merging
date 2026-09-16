@@ -17,7 +17,7 @@ from utils import (
 
 
 def parse_args():
-    """Arguments: model, seed, data_seed, epochs, batch_size, lr, output_dir."""
+    """Parse training and checkpoint options."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--model",
@@ -29,6 +29,12 @@ def parse_args():
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument(
+        "--hidden_dim",
+        type=int,
+        default=8,
+        help="Hidden channels/units. Both models have 16 * hidden_dim parameters.",
+    )
     parser.add_argument(
         "--patience",
         type=int,
@@ -84,12 +90,18 @@ def make_loaders(data_seed: int, batch_size: int, train_seed: int = 0):
     return train_loader, val_loader, test_loader
 
 
-def build_model(model_name: str):
-    """Build either model with 128 trainable parameters."""
+def build_model(model_name: str, hidden_dim: int = 8):
+    """Build either model; both have ``16 * hidden_dim`` parameters."""
+    if hidden_dim < 1:
+        raise ValueError("hidden_dim must be positive")
     if model_name == "equivariant":
-        return EquivariantModel(in_channels=1, out_channels=1, hidden_channels=8)
+        return EquivariantModel(
+            in_channels=1,
+            out_channels=1,
+            hidden_channels=hidden_dim,
+        )
     elif model_name == "non_equivariant":
-        return NonEquivariantModel(signal_length=8, hidden_dim=8)
+        return NonEquivariantModel(signal_length=8, hidden_dim=hidden_dim)
     else:
         raise ValueError(f"Unknown model name: {model_name}")
 
@@ -107,6 +119,8 @@ def main():
         raise ValueError("--patience must be non-negative")
     if args.min_delta < 0:
         raise ValueError("--min_delta must be non-negative")
+    if args.hidden_dim < 1:
+        raise ValueError("--hidden_dim must be positive")
     if any(epoch < 0 for epoch in args.save_epochs):
         raise ValueError("--save_epochs values must be non-negative")
     device = select_device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
@@ -118,7 +132,7 @@ def main():
     )
 
     set_seed(args.seed)
-    model = build_model(args.model).to(device)
+    model = build_model(args.model, hidden_dim=args.hidden_dim).to(device)
 
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     criterion = nn.MSELoss()

@@ -58,6 +58,28 @@ still stops the experiment.
 For a single training run, use `python main.py --help`. For interpolation options,
 use `python interpolate.py --help`.
 
+## Run the capacity sweep
+
+To test whether excess hidden-unit redundancy explains the merging barriers, run:
+
+```bash
+./scripts/run_capacity_sweep.sh
+```
+
+This trains both architectures at hidden widths 1, 2, 4, 8, 16, and 32 (16 to
+512 parameters), using seeds 0 through 9. It evaluates linear, aligned, and
+ensemble merging at every width, then writes `capacity_summary.csv` and
+`capacity_sweep.png` under `results/capacity_sweep/`. Completed training runs
+are skipped, so the command is resumable. As with the first experiment, macOS
+uses `caffeinate` while the runner is active.
+
+For a quick check or a custom run, override the whitespace-separated values:
+
+```bash
+CAPACITY_SWEEP_WIDTHS="1 8" CAPACITY_SWEEP_SEEDS="0 1" \
+CAPACITY_SWEEP_EPOCHS=5 ./scripts/run_capacity_sweep.sh
+```
+
 ## Tests
 
 ```bash
