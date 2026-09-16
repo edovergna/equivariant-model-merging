@@ -33,23 +33,37 @@ def parse_args():
     return parser.parse_args()
 
 
-def make_loaders(data_seed: int, batch_size: int):
+def make_loaders(data_seed: int, batch_size: int, train_seed: int = 0):
     """Generate independent train/val/test splits and build loaders.
 
     Keep data_seed fixed across models and training seeds.
     """
-    torch.manual_seed(data_seed)
-    x, y = generate_dataset(n_samples=1000, signal_length=8)
+    data_generator = torch.Generator().manual_seed(data_seed)
+    split_generator = torch.Generator().manual_seed(data_seed + 1)
+    shuffle_generator = torch.Generator().manual_seed(train_seed)
+
+    x, y = generate_dataset(
+        n_samples=1000,
+        signal_length=8,
+        generator=data_generator,
+    )
     dataset = TensorDataset(x, y)
 
     train_size = int(0.8 * len(dataset))
     val_size = int(0.1 * len(dataset))
     test_size = len(dataset) - train_size - val_size
     train_dataset, val_dataset, test_dataset = torch.utils.data.random_split(
-        dataset, [train_size, val_size, test_size]
+        dataset,
+        [train_size, val_size, test_size],
+        generator=split_generator,
     )
 
-    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        generator=shuffle_generator,
+    )
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
 
@@ -71,13 +85,17 @@ def main():
     # 2. Build loaders using data_seed.
     # 3. Set training seed and initialize model.
     # 4. Create optimizer and MSE loss.
-    # 5. Fit with augmentation enabled for both models.
+    # 5. Fit, augmenting only the dense non-equivariant model.
     # 6. Measure test MSE and equivariance error.
     # 7. Save checkpoint, configuration, history, and metrics.
     args = parse_args()
     device = select_device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 
-    train_loader, val_loader, test_loader = make_loaders(data_seed=args.data_seed, batch_size=args.batch_size)
+    train_loader, val_loader, test_loader = make_loaders(
+        data_seed=args.data_seed,
+        batch_size=args.batch_size,
+        train_seed=args.seed,
+    )
 
     set_seed(args.seed)
     model = build_model(args.model).to(device)
@@ -93,6 +111,7 @@ def main():
         criterion=criterion,
         device=device,
         epochs=args.epochs,
+        augment=args.model == "non_equivariant",
     )
 
     test_loss = evaluate(model, test_loader, criterion, device)
@@ -116,6 +135,11 @@ def main():
             "equiv_error": equiv_error,
         },
         output_dir / "metrics.pth",
+    )
+
+    print(
+        f"{args.model} seed={args.seed} test_mse={test_loss:.6g} "
+        f"equivariance_error={equiv_error:.6g}"
     )
 
 

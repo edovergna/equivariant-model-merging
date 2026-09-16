@@ -32,14 +32,18 @@ def select_device(device: str):
         raise ValueError(f"Unknown device: {device}")
 
 
-def generate_dataset(n_samples: int, signal_length: int = 8):
+def generate_dataset(
+    n_samples: int,
+    signal_length: int = 8,
+    generator: torch.Generator | None = None,
+):
     """Return x, y with shape [n_samples, 1, signal_length].
 
     x ~ N(0, I)
     y_i = tanh(x_i + 0.5*x_{i-1} - 0.25*x_{i+1}),
     using circular indexing.
     """
-    x = torch.randn(n_samples, 1, signal_length)
+    x = torch.randn(n_samples, 1, signal_length, generator=generator)
     y = torch.zeros_like(x)
 
     for i in range(signal_length):

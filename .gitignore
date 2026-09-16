@@ -221,5 +221,4 @@ __marimo__/
 
 # Experiment outputs
 checkpoints/
-
-tests/
+results/
