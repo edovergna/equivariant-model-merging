@@ -12,8 +12,9 @@ def set_seed(seed: int):
 
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-    elif torch.backend.mps.is_available():
-        torch.backends.mps.manual_seed_all(seed)
+    if torch.backends.mps.is_available():
+        torch.mps.manual_seed(seed)
+
 
 def select_device(device: str):
     """Select device for PyTorch."""
@@ -51,15 +52,10 @@ def generate_dataset(n_samples: int, signal_length: int = 8):
 
 def augment_batch(x: torch.Tensor, y: torch.Tensor):
     """Concatenate all cyclic shifts of both x and y."""
-    n_samples, _, signal_length = x.shape
-    x_augmented = torch.zeros(n_samples * signal_length, 1, signal_length)
-    y_augmented = torch.zeros(n_samples * signal_length, 1, signal_length)
-
-    for i in range(signal_length):
-        x_augmented[i * n_samples:(i + 1) * n_samples] = torch.roll(x, shifts=i, dims=2)
-        y_augmented[i * n_samples:(i + 1) * n_samples] = torch.roll(y, shifts=i, dims=2)
-
-    return x_augmented, y_augmented
+    signal_length = x.shape[-1]
+    x_shifts = [torch.roll(x, shifts=i, dims=-1) for i in range(signal_length)]
+    y_shifts = [torch.roll(y, shifts=i, dims=-1) for i in range(signal_length)]
+    return torch.cat(x_shifts, dim=0), torch.cat(y_shifts, dim=0)
 
 
 def count_parameters(model: torch.nn.Module):
@@ -69,7 +65,7 @@ def count_parameters(model: torch.nn.Module):
 
 @torch.no_grad()
 def equivariance_error(model, loader, device):
-    """Compute mean squared shift discrepancy / mean target energy."""
+    """Compute normalized MSE between f(Tx) and T f(x) for a one-step shift."""
     model.eval()
     total_error = 0.0
     total_energy = 0.0
@@ -78,8 +74,13 @@ def equivariance_error(model, loader, device):
         x, y = x.to(device), y.to(device)
         y_pred = model(x)
 
-        # Compute shift discrepancy
-        shift_discrepancy = torch.mean((y_pred - torch.roll(y_pred, shifts=1, dims=2)) ** 2)
+        shifted_x = torch.roll(x, shifts=1, dims=-1)
+        shifted_y_pred = model(shifted_x)
+        expected_shifted_y_pred = torch.roll(y_pred, shifts=1, dims=-1)
+
+        shift_discrepancy = torch.mean(
+            (shifted_y_pred - expected_shifted_y_pred) ** 2
+        )
         total_error += shift_discrepancy.item() * x.size(0)
 
         # Compute target energy

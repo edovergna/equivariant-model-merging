@@ -19,7 +19,11 @@ from utils import (
 def parse_args():
     """Arguments: model, seed, data_seed, epochs, batch_size, lr, output_dir."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", type=str, required=True)
+    parser.add_argument(
+        "--model",
+        choices=("equivariant", "non_equivariant"),
+        required=True,
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--data_seed", type=int, default=42)
     parser.add_argument("--epochs", type=int, default=100)
@@ -55,7 +59,7 @@ def make_loaders(data_seed: int, batch_size: int):
 def build_model(model_name: str):
     """Build either model with 128 trainable parameters."""
     if model_name == "equivariant":
-        return EquivariantModel(in_channels=1, out_channels=8, hidden_channels=1)
+        return EquivariantModel(in_channels=1, out_channels=1, hidden_channels=8)
     elif model_name == "non_equivariant":
         return NonEquivariantModel(signal_length=8, hidden_dim=8)
     else:
@@ -98,6 +102,14 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     torch.save(model.state_dict(), output_dir / "model.pth")
     torch.save(history, output_dir / "history.pth")
+    torch.save(
+        {
+            **vars(args),
+            "device": str(device),
+            "num_parameters": count_parameters(model),
+        },
+        output_dir / "config.pth",
+    )
     torch.save(
         {
             "test_loss": test_loss,

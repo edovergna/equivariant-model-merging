@@ -1,4 +1,3 @@
-import torch as torch
 import torch.nn as nn
 import torch.nn.functional as F
 
@@ -19,7 +18,7 @@ class CircularConv1d(nn.Module):
 
 
 class EquivariantModel(nn.Module):
-    def __init__(self, in_channels=1, out_channels=8, hidden_channels=1):
+    def __init__(self, in_channels=1, out_channels=1, hidden_channels=8):
         super().__init__()
         self.conv1 = CircularConv1d(in_channels, hidden_channels)
         self.activation = nn.Tanh()

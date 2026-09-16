@@ -6,6 +6,6 @@ channels:
 dependencies:
   - python=3.11
   - pip
-  - numpy>=1.26,<3
   - pip:
+      - numpy>=1.26,<3
       - torch>=2.2,<3

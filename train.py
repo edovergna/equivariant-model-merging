@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -19,6 +21,7 @@ def train_epoch(
 
     for x, y in loader:
         x, y = x.to(device), y.to(device)
+        original_batch_size = x.size(0)
 
         if augment:
             x, y = augment_batch(x, y)
@@ -29,7 +32,8 @@ def train_epoch(
         loss.backward()
         optimizer.step()
 
-        total_loss += loss.item() * x.size(0)
+        # The augmented loss is already averaged over every cyclic shift.
+        total_loss += loss.item() * original_batch_size
 
     return total_loss / len(loader.dataset)
 
@@ -81,7 +85,7 @@ def fit(
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
-            best_model_state = model.state_dict()
+            best_model_state = deepcopy(model.state_dict())
 
         print(f"Epoch {epoch + 1}/{epochs} - Train Loss: {train_loss:.4f}, Val Loss: {val_loss:.4f}")
 
