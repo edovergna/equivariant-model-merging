@@ -67,14 +67,23 @@ def fit(
     device,
     epochs: int,
     augment: bool = True,
+    patience: int | None = None,
+    min_delta: float = 0.0,
+    checkpoint_callback=None,
 ):
-    """Train, track losses, and restore the best validation checkpoint.
+    """Train with optional early stopping and restore the best validation state.
 
     Return training history.
     """
     history = {"train_loss": [], "val_loss": []}
     best_val_loss = float("inf")
+    early_stopping_val_loss = float("inf")
     best_model_state = None
+    best_epoch = 0
+    epochs_without_improvement = 0
+
+    if checkpoint_callback is not None:
+        checkpoint_callback(0, model)
 
     for epoch in range(epochs):
         train_loss = train_epoch(model, train_loader, optimizer, criterion, device, augment)
@@ -83,14 +92,34 @@ def fit(
         history["train_loss"].append(train_loss)
         history["val_loss"].append(val_loss)
 
+        if checkpoint_callback is not None:
+            checkpoint_callback(epoch + 1, model)
+
         if val_loss < best_val_loss:
             best_val_loss = val_loss
             best_model_state = deepcopy(model.state_dict())
+            best_epoch = epoch + 1
+
+        if val_loss < early_stopping_val_loss - min_delta:
+            early_stopping_val_loss = val_loss
+            epochs_without_improvement = 0
+        else:
+            epochs_without_improvement += 1
 
         print(f"Epoch {epoch + 1}/{epochs} - Train Loss: {train_loss:.4f}, Val Loss: {val_loss:.4f}")
+
+        if patience is not None and epochs_without_improvement >= patience:
+            print(
+                f"Early stopping at epoch {epoch + 1}; "
+                f"best validation loss was {best_val_loss:.6g} "
+                f"at epoch {best_epoch}."
+            )
+            break
 
     # Restore the best model state
     if best_model_state is not None:
         model.load_state_dict(best_model_state)
 
+    history["best_epoch"] = best_epoch
+    history["stopped_epoch"] = len(history["train_loss"])
     return history

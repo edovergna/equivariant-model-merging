@@ -29,6 +29,20 @@ def parse_args():
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=50,
+        help="Early-stopping patience; use 0 to disable early stopping.",
+    )
+    parser.add_argument("--min_delta", type=float, default=1e-6)
+    parser.add_argument(
+        "--save_epochs",
+        nargs="*",
+        type=int,
+        default=(),
+        help="Epochs whose model states are saved under intermediate/.",
+    )
     parser.add_argument("--output_dir", type=str, default="checkpoints")
     return parser.parse_args()
 
@@ -89,6 +103,12 @@ def main():
     # 6. Measure test MSE and equivariance error.
     # 7. Save checkpoint, configuration, history, and metrics.
     args = parse_args()
+    if args.patience < 0:
+        raise ValueError("--patience must be non-negative")
+    if args.min_delta < 0:
+        raise ValueError("--min_delta must be non-negative")
+    if any(epoch < 0 for epoch in args.save_epochs):
+        raise ValueError("--save_epochs values must be non-negative")
     device = select_device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 
     train_loader, val_loader, test_loader = make_loaders(
@@ -102,6 +122,22 @@ def main():
 
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     criterion = nn.MSELoss()
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    save_epochs = set(args.save_epochs)
+    intermediate_dir = output_dir / "intermediate"
+    if save_epochs and intermediate_dir.is_dir():
+        for old_checkpoint in intermediate_dir.glob("epoch_*.pth"):
+            old_checkpoint.unlink()
+
+    def save_intermediate_checkpoint(epoch, current_model):
+        if epoch not in save_epochs:
+            return
+        intermediate_dir.mkdir(parents=True, exist_ok=True)
+        torch.save(
+            current_model.state_dict(),
+            intermediate_dir / f"epoch_{epoch}.pth",
+        )
 
     history = fit(
         model=model,
@@ -112,13 +148,16 @@ def main():
         device=device,
         epochs=args.epochs,
         augment=args.model == "non_equivariant",
+        patience=args.patience or None,
+        min_delta=args.min_delta,
+        checkpoint_callback=(
+            save_intermediate_checkpoint if save_epochs else None
+        ),
     )
 
     test_loss = evaluate(model, test_loader, criterion, device)
     equiv_error = equivariance_error(model, test_loader, device)
 
-    output_dir = Path(args.output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
     torch.save(model.state_dict(), output_dir / "model.pth")
     torch.save(history, output_dir / "history.pth")
     torch.save(
