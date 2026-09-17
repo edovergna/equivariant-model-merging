@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from models import EquivariantModel, NonEquivariantModel
+from models import EquivariantModel, NonEquivariantModel, SharedAmbientModel
 from train import fit, evaluate
 from utils import (
     set_seed,
@@ -21,7 +21,12 @@ def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--model",
-        choices=("equivariant", "non_equivariant"),
+        choices=(
+            "equivariant",
+            "non_equivariant",
+            "shared_equivariant",
+            "shared_augmented",
+        ),
         required=True,
     )
     parser.add_argument("--seed", type=int, default=42)
@@ -102,6 +107,18 @@ def build_model(model_name: str, hidden_dim: int = 8):
         )
     elif model_name == "non_equivariant":
         return NonEquivariantModel(signal_length=8, hidden_dim=hidden_dim)
+    elif model_name == "shared_equivariant":
+        return SharedAmbientModel(
+            signal_length=8,
+            hidden_dim=hidden_dim,
+            equivariant=True,
+        )
+    elif model_name == "shared_augmented":
+        return SharedAmbientModel(
+            signal_length=8,
+            hidden_dim=hidden_dim,
+            equivariant=False,
+        )
     else:
         raise ValueError(f"Unknown model name: {model_name}")
 
@@ -161,7 +178,7 @@ def main():
         criterion=criterion,
         device=device,
         epochs=args.epochs,
-        augment=args.model == "non_equivariant",
+        augment=args.model in ("non_equivariant", "shared_augmented"),
         patience=args.patience or None,
         min_delta=args.min_delta,
         checkpoint_callback=(
@@ -179,6 +196,11 @@ def main():
             **vars(args),
             "device": str(device),
             "num_parameters": count_parameters(model),
+            "effective_num_parameters": getattr(
+                model,
+                "effective_num_parameters",
+                count_parameters(model),
+            ),
         },
         output_dir / "config.pth",
     )

@@ -82,6 +82,35 @@ CAPACITY_SWEEP_WIDTHS="1 8" CAPACITY_SWEEP_SEEDS="0 1" \
 CAPACITY_SWEEP_EPOCHS=5 ./scripts/run_capacity_sweep.sh
 ```
 
+## Run the shared-architecture projection experiment
+
+This experiment gives the augmented and hard-equivariant models identical
+ambient tensors: `Linear(8, 8C) -> tanh -> Linear(8C, 8)`. The augmented model
+uses the full matrices and all cyclic shifts during training. The hard model
+projects every 8-by-8 block of both gradients and parameters to the circulant
+subspace, and trains on the original samples only.
+
+```bash
+./scripts/run_projection_experiment.sh
+```
+
+The default run uses hidden dimensions 8, 16, and 32 with seeds 0 through 9.
+It compares hard-hard, augmented-augmented, and hard-augmented interpolation.
+For the latter two it evaluates ambient merging, projection after merging, and
+merging after projecting the endpoints. The final two must agree because the
+projection is linear; their parameter discrepancy is saved as an implementation
+check. Raw results, summaries, and a two-by-three plot are written under
+`results/shared_projection/width_<hidden_dim>/`.
+
+The hard model has the same stored ambient parameter count as the augmented
+model but fewer effective degrees of freedom. For hidden dimension 8, those
+counts are 128 and 16, respectively. A quick smoke run can be launched with:
+
+```bash
+PROJECTION_EXPERIMENT_HIDDEN_DIMS="8" PROJECTION_EXPERIMENT_SEEDS="0 1" \
+PROJECTION_EXPERIMENT_EPOCHS=5 ./scripts/run_projection_experiment.sh
+```
+
 ## Tests
 
 ```bash

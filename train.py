@@ -30,7 +30,11 @@ def train_epoch(
         y_pred = model(x)
         loss = criterion(y_pred, y)
         loss.backward()
+        if hasattr(model, "project_gradients"):
+            model.project_gradients()
         optimizer.step()
+        if hasattr(model, "project_parameters"):
+            model.project_parameters()
 
         # The augmented loss is already averaged over every cyclic shift.
         total_loss += loss.item() * original_batch_size
