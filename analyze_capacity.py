@@ -85,8 +85,13 @@ def plot_capacity(rows, path):
     architectures = ("equivariant", "non_equivariant")
     colors = {"equivariant": "tab:blue", "non_equivariant": "tab:orange"}
     labels = {"equivariant": "hard equivariant", "non_equivariant": "augmented dense"}
-    methods = ("linear", "aligned", "ensemble")
-    line_styles = {"linear": "-", "aligned": "--", "ensemble": ":"}
+    methods = ("linear", "aligned", "phase_aligned", "ensemble")
+    line_styles = {
+        "linear": "-",
+        "aligned": "--",
+        "phase_aligned": "-.",
+        "ensemble": ":",
+    }
     panels = (
         ("mse_endpoint_mean", "Endpoint test MSE", False),
         ("mse_barrier", "Test-MSE barrier", True),

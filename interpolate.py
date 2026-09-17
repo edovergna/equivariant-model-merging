@@ -44,8 +44,8 @@ def parse_args():
     parser.add_argument(
         "--methods",
         nargs="+",
-        choices=("linear", "aligned", "ensemble"),
-        default=("linear", "aligned", "ensemble"),
+        choices=("linear", "aligned", "phase_aligned", "ensemble"),
+        default=("linear", "aligned", "phase_aligned", "ensemble"),
     )
     parser.add_argument("--seeds", nargs="+", type=int, default=tuple(range(20)))
     parser.add_argument("--num_alphas", type=int, default=21)
@@ -149,8 +149,15 @@ def _minimum_cost_assignment(cost_matrix):
     return tuple(int(col) for col in assignment)
 
 
-def align_hidden_units(state_a, state_b, architecture):
-    """Align state_b to state_a using hidden permutations and tanh sign flips."""
+def align_hidden_units(state_a, state_b, architecture, align_phases=False):
+    """Align exact hidden-unit symmetries of state_b to state_a.
+
+    Circular-convolution channels additionally admit an independent cyclic shift:
+    rolling an incoming kernel and oppositely rolling its outgoing kernel leaves
+    the represented function unchanged.
+    """
+    if align_phases and architecture != "equivariant":
+        raise ValueError("Phase alignment only applies to the equivariant model")
     incoming_key, outgoing_key = _hidden_weight_keys(architecture)
     incoming_a = state_a[incoming_key]
     incoming_b = state_b[incoming_key]
@@ -160,6 +167,8 @@ def align_hidden_units(state_a, state_b, architecture):
 
     costs = torch.empty(hidden_size, hidden_size)
     signs = torch.empty(hidden_size, hidden_size)
+    phases = torch.zeros(hidden_size, hidden_size, dtype=torch.long)
+    possible_phases = range(incoming_a.shape[-1]) if align_phases else (0,)
     for index_a in range(hidden_size):
         vector_a = torch.cat(
             (
@@ -168,27 +177,50 @@ def align_hidden_units(state_a, state_b, architecture):
             )
         )
         for index_b in range(hidden_size):
-            vector_b = torch.cat(
-                (
-                    incoming_b[index_b].reshape(-1),
-                    outgoing_b[:, index_b].reshape(-1),
+            best_cost = None
+            best_sign = None
+            best_phase = None
+            for phase in possible_phases:
+                shifted_incoming = torch.roll(
+                    incoming_b[index_b],
+                    shifts=phase,
+                    dims=-1,
                 )
-            )
-            positive_cost = torch.sum((vector_a - vector_b) ** 2)
-            negative_cost = torch.sum((vector_a + vector_b) ** 2)
-            if positive_cost <= negative_cost:
-                costs[index_a, index_b] = positive_cost
-                signs[index_a, index_b] = 1.0
-            else:
-                costs[index_a, index_b] = negative_cost
-                signs[index_a, index_b] = -1.0
+                shifted_outgoing = torch.roll(
+                    outgoing_b[:, index_b],
+                    shifts=-phase,
+                    dims=-1,
+                )
+                vector_b = torch.cat(
+                    (shifted_incoming.reshape(-1), shifted_outgoing.reshape(-1))
+                )
+                positive_cost = torch.sum((vector_a - vector_b) ** 2)
+                negative_cost = torch.sum((vector_a + vector_b) ** 2)
+                if positive_cost <= negative_cost:
+                    candidate_cost = positive_cost
+                    candidate_sign = 1.0
+                else:
+                    candidate_cost = negative_cost
+                    candidate_sign = -1.0
+                if best_cost is None or candidate_cost < best_cost:
+                    best_cost = candidate_cost
+                    best_sign = candidate_sign
+                    best_phase = phase
+            costs[index_a, index_b] = best_cost
+            signs[index_a, index_b] = best_sign
+            phases[index_a, index_b] = best_phase
 
     assignment = _minimum_cost_assignment(costs)
     aligned_state = {name: value.clone() for name, value in state_b.items()}
     for index_a, index_b in enumerate(assignment):
         sign = signs[index_a, index_b].to(incoming_b)
-        aligned_state[incoming_key][index_a] = sign * incoming_b[index_b]
-        aligned_state[outgoing_key][:, index_a] = sign * outgoing_b[:, index_b]
+        phase = int(phases[index_a, index_b])
+        aligned_state[incoming_key][index_a] = sign * torch.roll(
+            incoming_b[index_b], shifts=phase, dims=-1
+        )
+        aligned_state[outgoing_key][:, index_a] = sign * torch.roll(
+            outgoing_b[:, index_b], shifts=-phase, dims=-1
+        )
     return aligned_state
 
 
@@ -239,6 +271,8 @@ def evaluate_interpolations(args, device):
             aligned_state_b = None
 
             for method in args.methods:
+                if method == "phase_aligned" and architecture != "equivariant":
+                    continue
                 if method == "ensemble":
                     model_a = build_model(architecture, args.hidden_dim).to(device)
                     model_b = build_model(architecture, args.hidden_dim).to(device)
@@ -247,14 +281,17 @@ def evaluate_interpolations(args, device):
                     model = OutputEnsemble(model_a, model_b).to(device)
                 else:
                     model = build_model(architecture, args.hidden_dim).to(device)
-                    if method == "aligned" and aligned_state_b is None:
+                    if method in ("aligned", "phase_aligned"):
                         aligned_state_b = align_hidden_units(
                             state_a,
                             state_b,
                             architecture,
+                            align_phases=method == "phase_aligned",
                         )
                     interpolation_target = (
-                        aligned_state_b if method == "aligned" else state_b
+                        aligned_state_b
+                        if method in ("aligned", "phase_aligned")
+                        else state_b
                     )
 
                 for alpha in alphas:
@@ -456,7 +493,12 @@ def plot_results(
         ("equivariance_error", "Normalized equivariance error"),
     )
     colors = {"equivariant": "tab:blue", "non_equivariant": "tab:orange"}
-    line_styles = {"linear": "-", "aligned": "--", "ensemble": ":"}
+    line_styles = {
+        "linear": "-",
+        "aligned": "--",
+        "phase_aligned": "-.",
+        "ensemble": ":",
+    }
     architectures = list(dict.fromkeys(row["architecture"] for row in rows))
     figure, axes = plt.subplots(1, 2, figsize=(11, 4.2), constrained_layout=True)
 

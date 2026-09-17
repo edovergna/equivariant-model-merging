@@ -19,8 +19,10 @@ summary CSV files, and creates a two-panel plot with seed-bootstrap 95% confiden
 bands.
 
 The interpolation stage compares naive linear weight interpolation,
-permutation-and-sign aligned weight interpolation, and output-space ensembling.
-All three methods use the same checkpoint pairs and alpha values.
+permutation-and-sign aligned weight interpolation, convolution-specific phase
+alignment, and output-space ensembling. Phase alignment additionally matches the
+exact cyclic-shift symmetry of hidden convolutional feature maps. All methods
+use the same checkpoint pairs and alpha values.
 
 To retrain with intermediate snapshots and analyze how merging changes over the
 course of optimization, run:

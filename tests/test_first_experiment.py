@@ -84,6 +84,27 @@ class FirstExperimentTests(unittest.TestCase):
                 aligned_candidate.load_state_dict(aligned_state)
                 torch.testing.assert_close(aligned_candidate(x), expected)
 
+    def test_phase_alignment_recovers_shifted_convolution_channels(self):
+        reference = build_model("equivariant", hidden_dim=4)
+        reference_state = reference.state_dict()
+        shifted_state = {name: value.clone() for name, value in reference_state.items()}
+        for channel, (phase, sign) in enumerate(((1, -1), (2, 1), (3, -1), (4, 1))):
+            shifted_state["conv1.conv.weight"][channel] = sign * torch.roll(
+                reference_state["conv1.conv.weight"][channel], phase, -1
+            )
+            shifted_state["conv2.conv.weight"][:, channel] = sign * torch.roll(
+                reference_state["conv2.conv.weight"][:, channel], -phase, -1
+            )
+
+        aligned_state = align_hidden_units(
+            reference_state,
+            shifted_state,
+            "equivariant",
+            align_phases=True,
+        )
+        for name in reference_state:
+            torch.testing.assert_close(aligned_state[name], reference_state[name])
+
     def test_output_ensemble_endpoints(self):
         x = torch.randn(5, 1, 8)
         model_a = build_model("non_equivariant")
