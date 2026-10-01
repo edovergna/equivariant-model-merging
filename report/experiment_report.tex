@@ -1,0 +1,545 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{siunitx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{float}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!55!black,
+  citecolor=blue!55!black,
+  urlcolor=blue!55!black
+}
+\sisetup{detect-all}
+
+\newcommand{\Cfour}{C_4}
+\newcommand{\proj}{\Pi}
+
+\title{Symmetry and Weight Averaging in a Minimal \(\Cfour\) Model-Merging Experiment}
+\author{Experimental report}
+\date{25 September 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report studies whether weight averaging preserves or recovers rotation
+symmetry differently when symmetry is imposed architecturally or learned through
+augmentation.  Three model families were branched from common checkpoints and
+merged at soup sizes \(N\in\{1,2,4,8,16,32\}\): an exactly equivariant
+network (EQ), an ordinary equal-parameter network trained with augmentation
+(AUG), and an unrestricted dense expansion of the EQ checkpoint
+(released).  EQ soups remain invariant to numerical precision at every
+\(N\).  Released parameter asymmetry and released prediction-ensemble
+invariance error follow an exceptionally clean \(1/N\) law.  Nevertheless,
+released weight-soup accuracy plateaus below EQ, and post-hoc projection
+restores exact invariance without restoring accuracy.  A checkpoint-only
+decomposition shows why: asymmetric updates behave as zero-mean noise, while a
+large coherent update remains inside the symmetric subspace.  Interpolation
+identifies one base seed for which this symmetric released direction is harmful,
+even though the corresponding EQ direction improves smoothly.  Thus,
+statistical restoration of symmetry is not equivalent to restoration of the
+optimization path or task performance of an equivariantly constrained model.
+\end{abstract}
+
+\section{Research question and main conclusion}
+
+The experiment asks:
+\begin{quote}
+Does averaging model weights preserve or recover rotation symmetry differently
+when symmetry is architectural versus learned or statistically recovered?
+\end{quote}
+
+Architectural equivariance restricts parameters to a fixed linear subspace.
+Consequently, the average of any collection of EQ parameters remains in that
+subspace.  By contrast, augmentation does not constrain each stochastic update,
+and released dense models can leave the subspace after starting from an exactly
+equivariant checkpoint.  The mechanistic hypothesis was that independently
+sampled, zero-mean symmetry-breaking deviations should cancel, giving expected
+squared parameter asymmetry proportional to \(1/N\).  This hypothesis concerns
+symmetry, not guaranteed accuracy.
+
+The data support that distinction:
+\begin{enumerate}
+  \item EQ averaging preserves invariance exactly.
+  \item Released asymmetry is proportional to \(1/N\) from \(N=1\) through
+        \(N=32\).
+  \item Prediction ensembles also become increasingly invariant at essentially
+        the same \(1/N\) rate.
+  \item Released weight soups do not converge to EQ task performance, even when
+        their asymmetry is small or explicitly projected away.
+  \item The remaining discrepancy lies primarily in the symmetric component of
+        the released optimization path.
+\end{enumerate}
+
+This is consistent with prior work distinguishing augmented and constrained
+optimization dynamics \cite{nordenfors2023optimization}, and with theoretical
+results about equivariance emerging in prediction ensembles
+\cite{nordenfors2024ensembles}.  It should not be read as a general theorem
+about weight averaging.  Model-soup success depends on compatible fine-tuned
+solutions and favorable loss geometry \cite{wortsman2022model}.
+
+\section{Experimental design}
+
+\subsection{Task and data}
+
+The task is balanced three-class classification of \(16\times16\) grayscale
+images containing an L, T, or cross.  Canonical shapes vary in size
+(7--11 pixels), stroke thickness (1--2 pixels), feasible position, foreground
+intensity (0.70--1.00), and additive Gaussian noise (standard deviation 0.03).
+The fixed splits contain 3,000 training, 600 validation, and 1,200 test images.
+Training uses exact quarter-turns from
+\(\Cfour=\{0^\circ,90^\circ,180^\circ,270^\circ\}\), implemented with
+\texttt{torch.rot90}; labels do not change.
+
+All images are standardized using the scalar training-set mean
+\(0.0925504\) and standard deviation \(0.248643\).  Scalar standardization
+commutes with the \(\Cfour\) action.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/data_preview.png}
+  \caption{Actual deterministic examples before standardization.  The final
+  three columns show exact rotations of the first canonical examples.}
+  \label{fig:data}
+\end{figure}
+
+\subsection{Model families}
+
+All networks use two bias-free \(3\times3\) convolutions, ReLU activations,
+global spatial averaging, and a bias-free three-class linear head.
+
+\begin{table}[H]
+\centering
+\caption{Model families.  Released is a mechanistic control rather than an
+equal-capacity comparison.}
+\begin{tabular}{llll}
+\toprule
+Family & Hidden structure & Trainable scalars & Symmetry mechanism\\
+\midrule
+EQ & 4 regular fields per layer (16 channels) & 624 & exact parameter tying\\
+AUG & ordinary widths 6 and 10 & 624 & sampled rotation augmentation\\
+Released & ordinary widths 16 and 16 & 2,496 & starts tied, then unrestricted\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+EQ channels are ordered as \((\text{field},\text{orientation})\).  Coefficients
+are repeated over four-element parameter orbits and divided by \(\sqrt{4}\).
+This orthonormal expansion makes Euclidean SGD in coefficient coordinates agree
+with projected Euclidean SGD in the dense coordinates.  Let \(P_g\) denote the
+orthogonal action of \(g\in\Cfour\) on expanded parameters.  The orthogonal
+projection onto the fixed subspace is
+\[
+  \proj(\theta)=\frac{1}{4}\sum_{g\in\Cfour}P_g\theta .
+\]
+
+The implementation checks parameter counts, hidden equivariance, invariant
+logits, exact dense expansion, group-action composition and norm preservation,
+projection idempotence, and projected-model invariance.  A five-step
+double-precision check additionally verifies gradients, momentum buffers,
+updated weights, and logits for momentum SGD under full-orbit gradients.
+
+\subsection{Training and merging}
+
+Each base is trained for 30 epochs on a balanced 1,000-example subset.  Each
+branch starts from an exact base clone and trains for 20 epochs on all 3,000
+training examples.  The final robust settings are SGD with learning rate 0.1,
+momentum 0.9, zero weight decay, and batch size 32.  Every training presentation
+receives an independently sampled quarter-turn.
+
+The experiment uses three base seeds and 32 branches per family.  Branches vary
+only in shuffle and augmentation seeds; every branch receives a fresh optimizer.
+For each \(N\), the analysis uses all subsets when small and at most 64
+deterministically sampled subsets otherwise.  These overlapping subsets
+describe finite-pool variability and are not independent repeats.  At \(N=32\),
+there is one full soup per base seed.
+
+For every subset, the analysis evaluates:
+\begin{itemize}
+  \item the uniform weight soup;
+  \item the softmax prediction ensemble;
+  \item for released models, the projected soup \(\proj(\bar\theta)\);
+  \item accuracy and probability-based cross-entropy over all test examples and
+        rotations;
+  \item functional invariance error
+  \[
+  \mathbb{E}_{x,g}
+  \left\|
+  \operatorname{softmax}f(gx)-\operatorname{softmax}f(x)
+  \right\|_2^2;
+  \]
+  \item absolute squared parameter asymmetry
+  \(\|\theta-\proj(\theta)\|_2^2\), where defined.
+\end{itemize}
+
+\section{Optimization debugging and validation controls}
+
+The first SGD configuration remained near
+\(\log 3\approx1.0986\), indicating chance-level three-class predictions.
+An Adam smoke test established that the dataset and architecture were
+trainable.  A systematic SGD search then identified scalar standardization,
+learning rate 0.1, momentum 0.9, and batch size 32 as robust settings.  The
+multi-step dense-versus-tied check confirmed that momentum itself does not
+invalidate the projected-gradient correspondence when gradients respect the
+symmetry.
+
+\subsection{Canonical-only control}
+
+An ordinary 6/10-channel CNN was trained on the same standardized base subset
+without rotation augmentation, matching AUG initialization, minibatch order,
+optimizer, and epoch budget.  Evaluation used validation data only.
+
+\begin{table}[H]
+\centering
+\caption{Canonical-only control, mean over three seeds.}
+\begin{tabular}{rrr}
+\toprule
+Rotation & Accuracy & Cross-entropy\\
+\midrule
+\(0^\circ\)   & 1.000 & 0.0012\\
+\(90^\circ\)  & 0.476 & 4.4348\\
+\(180^\circ\) & 0.484 & 8.0657\\
+\(270^\circ\) & 0.365 & 7.1091\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Across all rotations, mean accuracy is 0.581 and mean functional invariance
+error is 0.763.  The task is therefore easy in its canonical orientation but
+does not induce rotation invariance by itself.  This isolates the need for an
+invariance mechanism rather than a generic inability to learn the classes.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.9\textwidth]{figures/canonical_only_validation.png}
+  \caption{Canonical-only validation performance.  Accuracy collapses and
+  cross-entropy increases sharply away from the training orientation.}
+  \label{fig:control}
+\end{figure}
+
+\section{Main merging results}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/main_results.png}
+  \caption{Test metrics over soup size.  Solid lines are weight-space methods;
+  dotted lines are prediction ensembles.  Curves average over base seeds and
+  sampled subsets.}
+  \label{fig:main}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Mean test accuracy of weight-space methods.}
+\begin{tabular}{rrrrr}
+\toprule
+\(N\) & EQ soup & AUG soup & Released soup & Projected released\\
+\midrule
+1  & 0.99996 & 0.99854 & 0.99995 & 0.98793\\
+2  & 0.99947 & 0.98141 & 0.99836 & 0.99151\\
+4  & 0.97512 & 0.96772 & 0.99707 & 0.99298\\
+8  & 0.96873 & 0.96850 & 0.99595 & 0.99402\\
+16 & 0.99490 & 0.98770 & 0.99544 & 0.99408\\
+32 & 0.99972 & 0.99750 & 0.99542 & 0.99500\\
+\bottomrule
+\end{tabular}
+\label{tab:accuracy}
+\end{table}
+
+EQ and AUG soups exhibit a U-shaped accuracy curve: small and intermediate
+subsets can be poorly compatible, while the full 32-model averages return close
+to the common basin center.  Exact symmetry therefore does not by itself
+guarantee that every finite weight average has low loss.  It guarantees that the
+average remains symmetric.
+
+At \(N=32\), EQ reaches 99.97\% mean test accuracy and AUG reaches 99.75\%.
+Released and projected released soups plateau near 99.54\% and 99.50\%,
+respectively.  Released prediction ensembles retain 100\% mean accuracy and
+cross-entropy 0.00218, showing that endpoint predictions remain excellent even
+when their parameter average is worse.
+
+\subsection{Symmetry scaling}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Released symmetry quantities.  The near constancy of the final two
+columns is the empirical \(1/N\) signature.}
+\begin{tabular}{rrrrr}
+\toprule
+\(N\) & Parameter asymmetry & \(N\times\) asymmetry
+      & Ensemble invariance error & \(N\times\) error\\
+\midrule
+1  & 2.8951 & 2.8951 & \(6.416\times10^{-5}\) & \(6.416\times10^{-5}\)\\
+2  & 1.2713 & 2.5426 & \(2.932\times10^{-5}\) & \(5.864\times10^{-5}\)\\
+4  & 0.7521 & 3.0086 & \(2.149\times10^{-5}\) & \(8.594\times10^{-5}\)\\
+8  & 0.3508 & 2.8060 & \(8.406\times10^{-6}\) & \(6.725\times10^{-5}\)\\
+16 & 0.1859 & 2.9738 & \(4.231\times10^{-6}\) & \(6.769\times10^{-5}\)\\
+32 & 0.0890 & 2.8465 & \(2.129\times10^{-6}\) & \(6.811\times10^{-5}\)\\
+\bottomrule
+\end{tabular}
+\label{tab:scaling}
+\end{table}
+
+Released weight-soup functional invariance also improves from
+\(6.42\times10^{-5}\) at \(N=1\) to \(5.62\times10^{-5}\) at \(N=32\) after a
+non-monotone intermediate regime.  Projection restores invariance to roughly
+\(10^{-12}\), but has almost no beneficial effect on \(N=32\) accuracy.  This
+is the first indication that the residual accuracy gap is not explained by the
+remaining asymmetric component.
+
+\section{Mechanistic diagnostic}
+
+\subsection{Update decomposition}
+
+For released branch \(i\), define the update from the exactly equivariant dense
+base:
+\[
+  \Delta_i=\theta_i-\theta_0,\qquad
+  \Delta_i^{\mathrm{sym}}=\proj\Delta_i,\qquad
+  \Delta_i^{\mathrm{asym}}=(I-\proj)\Delta_i.
+\]
+Because \(\proj\) is an orthogonal projection,
+\[
+  \|\Delta_i\|^2
+  =
+  \|\Delta_i^{\mathrm{sym}}\|^2+
+  \|\Delta_i^{\mathrm{asym}}\|^2.
+\]
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/decomposition.png}
+  \caption{Checkpoint-only update decomposition.  The asymmetric component
+  follows \(1/N\), while the symmetric component remains large.  The projected
+  released soup approaches, but does not equal, the EQ soup.}
+  \label{fig:decomposition}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Mean all-layer decomposition over seeds and sampled subsets.}
+\begin{tabular}{rrrrr}
+\toprule
+\(N\) & Symmetric update & Asymmetric update & Asym. fraction
+& \(\|\proj\bar\theta_{\rm rel}-\bar\theta_{\rm EQ}\|^2\)\\
+\midrule
+1  & 46.939 & 2.895 & 0.04267 & 13.343\\
+2  & 43.203 & 1.271 & 0.02343 & 5.493\\
+4  & 43.921 & 0.752 & 0.01435 & 3.993\\
+8  & 43.097 & 0.351 & 0.00707 & 2.321\\
+16 & 42.673 & 0.186 & 0.00386 & 1.530\\
+32 & 42.483 & 0.089 & 0.00187 & 1.029\\
+\bottomrule
+\end{tabular}
+\label{tab:decomposition}
+\end{table}
+
+At \(N=32\), only 0.19\% of the squared released update norm is asymmetric.
+The update itself does not disappear: its symmetric squared norm remains
+approximately 42.5.  Averaging is therefore removing symmetry-breaking noise,
+not undoing released fine-tuning.
+
+\subsection{Empirical bias and branch variance}
+
+Writing a component as \(\Delta_i=\mu+\epsilon_i\), the squared mean
+\(\|\mu\|^2\) measures coherent displacement and
+\(\mathbb{E}\|\epsilon_i\|^2\) measures branch variability.  These are empirical
+finite-pool quantities, not population-unbiased estimators.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Full 32-branch empirical update decomposition by base seed.}
+\begin{tabular}{rrrrrr}
+\toprule
+Seed & Sym. mean\(^2\) & Sym. variance & Asym. mean\(^2\)
+& Asym. variance & Asym. mean/variance\\
+\midrule
+0 & 48.598 & 10.365 & 0.1522 & 4.3679 & 0.0349\\
+1 & 32.255 & 0.024 & 0.0032 & 0.0875 & 0.0365\\
+2 & 46.597 & 2.979 & 0.1114 & 3.9631 & 0.0281\\
+\bottomrule
+\end{tabular}
+\label{tab:biasvariance}
+\end{table}
+
+The asymmetric mean-to-variance ratio is approximately \(1/32\) for every
+seed, exactly as expected for zero-mean finite-sample noise.  The symmetric mean
+instead dominates symmetric branch variance, by factors of 4.7, 1341, and 15.6
+for seeds 0, 1, and 2.  The coherent component occurs throughout the model; the
+second convolution contributes the largest share for seeds 0 and 2.
+
+\subsection{Linear interpolation}
+
+The diagnostic evaluates 21 equally spaced points on validation data along five
+dense-parameter paths:
+\begin{enumerate}
+  \item base to released \(N=32\) soup;
+  \item base to projected released soup;
+  \item base to expanded EQ soup;
+  \item released soup to its projection;
+  \item projected released soup to expanded EQ soup.
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/interpolation_by_seed.png}
+  \caption{Validation interpolation by base seed.  Seed 2 separates the
+  symmetric released direction from the EQ direction most clearly.}
+  \label{fig:interpolation}
+\end{figure}
+
+Seeds 0 and 1 have good released and projected-released endpoints.  For seed 2,
+the results are qualitatively different:
+\begin{itemize}
+  \item the common base has cross-entropy 0.0434 and accuracy 98.83\%;
+  \item the released soup ends at 0.0497 and 98.33\%;
+  \item projection makes it exactly invariant but slightly worse, ending at
+        0.0525 and 97.83\%;
+  \item the EQ soup ends at 0.00374 and 100\% accuracy;
+  \item moving from projected released to EQ improves smoothly, with no
+        interior loss barrier.
+\end{itemize}
+
+The seed-2 base-to-released path initially improves, reaching cross-entropy
+0.0388 near interpolation fraction 0.25, then reverses and deteriorates.  The
+base-to-projected path behaves similarly.  Along released-to-projected,
+invariance improves from \(1.18\times10^{-4}\) to numerical zero while
+cross-entropy worsens from 0.0497 to 0.0525.  This directly demonstrates that
+improving symmetry can be decoupled from improving the task objective.
+
+\section{Interpretation}
+
+The simplest model consistent with all measurements is:
+\[
+  \Delta_i^{\mathrm{released}}
+  =
+  \mu_{\mathrm{sym}}
+  \epsilon_{i,\mathrm{sym}}
+  \epsilon_{i,\mathrm{asym}},
+  \qquad
+  \mathbb{E}\epsilon_{i,\mathrm{asym}}\approx0.
+\]
+The asymmetric term averages away at \(1/N\).  Symmetric branch variance also
+decreases, leaving the coherent symmetric direction
+\(\mu_{\mathrm{sym}}\).  Post-hoc projection cannot remove this direction:
+\[
+  \proj(\theta_0+\bar\Delta)
+  =
+  \theta_0+\bar\Delta_{\mathrm{sym}}.
+\]
+For seeds 0 and 1, that direction is harmless or beneficial.  For seed 2 it
+eventually moves toward a worse invariant classifier.  The corresponding EQ
+trajectory remains in the same symmetric subspace but follows a different,
+beneficial direction.  Thus the distinction is not merely endpoint membership
+in the equivariant subspace; it is the optimization path induced by maintaining
+the constraint throughout training.
+
+\section{Limitations}
+
+\begin{itemize}
+  \item The synthetic three-class task is easy, and most endpoints are near an
+        accuracy ceiling.  Cross-entropy is more informative than accuracy.
+  \item There are only three independent base seeds.  The striking failure is
+        concentrated in seed 2, so its population frequency is unknown.
+  \item Subsets within a seed overlap and are not independent observations.
+  \item Released has four times the trainable parameters of EQ and AUG; it is a
+        mechanistic control, not a capacity-matched baseline.
+  \item Parameter norms depend on the chosen orthonormal expanded coordinates.
+  \item The main soup curves use the test split.  The post-hoc decomposition is
+        parameter-only and interpolation uses validation data, but repeated
+        inspection of test metrics limits confirmatory claims.
+  \item The experiment establishes an empirical mechanism in this controlled
+        setting, not a universal law for architectures, groups, or tasks.
+\end{itemize}
+
+\section{Decision on the next direction}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Candidate next experiments in recommended order.}
+\begin{tabular}{p{0.24\textwidth}p{0.38\textwidth}p{0.27\textwidth}}
+\toprule
+Direction & Question answered & Recommendation\\
+\midrule
+Project during every released update
+& Does maintaining the constraint throughout optimization prevent the harmful
+  symmetric path, unlike endpoint projection?
+& Highest-value causal test.  Match branch seeds to EQ and project gradients,
+  momentum buffers, and weights each step.\\
+\addlinespace
+Add more independent base seeds
+& Is seed-2 behavior rare or a stable part of the distribution over common
+  checkpoints?
+& High priority.  Prefer 5--10 additional bases at \(N=8\) or \(16\) over
+  extending the current pools to \(N=64\).\\
+\addlinespace
+Track update components over epochs
+& When does coherent symmetric drift separate released from EQ training?
+& Low-cost addition to the causal experiment; save epoch checkpoints or online
+  component norms.\\
+\addlinespace
+Use a harder task
+& Do the symmetry/path effects translate into larger accuracy differences away
+  from the ceiling?
+& Valuable after the mechanism is isolated.  Increase nuisance variation or
+  class complexity without changing several factors at once.\\
+\addlinespace
+Extend to \(N=64\)
+& Does the already clear \(1/N\) law continue?
+& Low priority.  It is expensive and unlikely to resolve the symmetric-drift
+  question.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The recommended immediate experiment is a three-way comparison starting from
+the same expanded EQ base and using identical stochastic seeds:
+\begin{enumerate}
+  \item tied EQ training;
+  \item unrestricted released training;
+  \item dense released training with projection of gradients, momentum buffers,
+        and weights after every update.
+\end{enumerate}
+This directly tests whether pathwise constraint maintenance, rather than
+post-hoc symmetry alone, explains the outcome.  More base seeds should follow to
+determine how often the harmful symmetric direction occurs.  A harder task is
+then appropriate as a robustness extension.
+
+\section{Reproducibility artifacts}
+
+The principal machine-readable outputs are:
+\begin{itemize}
+  \item \texttt{data/main\_metrics.csv};
+  \item \texttt{data/canonical\_only\_metrics.csv};
+  \item \texttt{data/decomposition.csv};
+  \item \texttt{data/update\_bias\_variance.csv};
+  \item \texttt{data/interpolation.csv}.
+\end{itemize}
+The analysis is deterministic given the saved checkpoints and configuration.
+The diagnostic command is:
+\begin{verbatim}
+python main.py diagnose \
+  --device cpu \
+  --batch-size 32 \
+  --interpolation-steps 21 \
+  --output-dir results/c4_merging_standardized_3seed
+\end{verbatim}
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}

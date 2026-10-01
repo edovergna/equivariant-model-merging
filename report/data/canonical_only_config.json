@@ -1,0 +1,29 @@
+{
+  "purpose": "canonical-only ordinary-CNN validation control",
+  "uses_test_split": false,
+  "base_seeds": [
+    0,
+    1,
+    2
+  ],
+  "epochs": 30,
+  "batch_size": 32,
+  "lr": 0.1,
+  "momentum": 0.9,
+  "training_augmentation": false,
+  "model_widths": [
+    6,
+    10
+  ],
+  "split_seeds": {
+    "train": 1101,
+    "validation": 2202,
+    "test": 3303,
+    "base_subset": 4404
+  },
+  "normalization": {
+    "kind": "scalar_standardization",
+    "mean": 0.09255041182041168,
+    "std": 0.2486426681280136
+  }
+}
