@@ -1,118 +1,189 @@
-# equivariant-model-merging
+# MNIST training validation: escnn EQ and matched CNN
 
-Project AI Fall/Winter 2026 on investigating Mode Connectivity/Model Merging in equivariant and non-equivariant architectures.
+This branch establishes a real-data training baseline before returning to model
+merging. It uses the official escnn MNIST tutorial architecture, adapted to C4,
+and a parameter-matched ordinary CNN. Both train on the same MNIST images with
+uniform random quarter-turn augmentation. No interpolation or soup experiments
+are implemented on this branch yet.
 
 ## Setup
 
+Keep the existing `equi-mm` environment:
+
 ```bash
-conda env create --file environment.yml
 conda activate equi-mm
+python scripts/setup_environment.py
 ```
 
-## Run the first experiment
-
-Both architectures have 128 trainable parameters. The hard-equivariant model is
-trained directly, while the dense model is trained with all eight cyclic shifts
-of each sample. The full experiment trains seeds 0 through 19, interpolates all
-190 within-architecture checkpoint pairs at 21 values of alpha, saves raw and
-summary CSV files, and creates a two-panel plot with seed-bootstrap 95% confidence
-bands.
-
-The interpolation stage compares naive linear weight interpolation,
-permutation-and-sign aligned weight interpolation, convolution-specific phase
-alignment, and output-space ensembling. Phase alignment additionally matches the
-exact cyclic-shift symmetry of hidden convolutional feature maps. All methods
-use the same checkpoint pairs and alpha values.
-
-To retrain with intermediate snapshots and analyze how merging changes over the
-course of optimization, run:
+For a fresh environment:
 
 ```bash
-./scripts/run_intermediate_experiment.sh
+conda env create -f environment.yml
+conda activate equi-mm
+python scripts/setup_environment.py
 ```
 
-This saves checkpoints at epochs 0, 1, 2, 5, 10, 20, 50, 100, 200, 300, 400,
-and 500 when reached. It creates a full interpolation plot for every epoch shared
-by all runs, plus `merging_over_training.png`, which tracks endpoint test metrics
-and merging barriers through training. This command deliberately retrains all
-seeds because existing checkpoints cannot reconstruct earlier model states.
+Use Python 3.11 with a current patch release. The setup script preserves an
+existing compatible torch/torchvision pair. For CUDA, install the appropriate
+PyTorch/torchvision build for your system before running the setup script.
+A C compiler is needed to build lie-learn (Xcode command-line tools on macOS).
+
+The script installs `escnn==1.0.11` and an unmodified, pinned lie-learn source
+checkout under `.deps/`. An editable source install is necessary because the
+upstream distribution builds omit either compiled extensions or numerical data.
+Keep `.deps/` while using this environment; rerun setup after moving the checkout.
+The original escnn notebook and license are preserved in `third_party/escnn/`.
+See [provenance and modifications](third_party/escnn/README.md).
+
+`py3nj` is intentionally omitted: C4 does not require its SO(3) coefficients.
+Escnn prints an optional-dependency warning, and `pip check` reports this one
+missing declared dependency. The library's numerical SO(3) fallback is not used
+in this experiment. Choose and pin that backend when adding spherical models.
+Escnn writes mathematical caches inside its installed package directory, which
+must be writable by the environment's owner.
+
+## Validate the setup
 
 ```bash
-./scripts/run_first_experiment.sh
+python main.py download
+python main.py inspect --device auto
+python -m unittest discover -s tests -v
+python main.py train --config configs/mnist/smoke.json --output-dir results/mnist/smoke --device auto
 ```
 
-Outputs are written under `results/first_experiment/`. To change the training
-length or output location, set `FIRST_EXPERIMENT_EPOCHS` or
-`FIRST_EXPERIMENT_OUTPUT` when invoking the script.
+The smoke run uses 512 training images, 128 validation images, reduced width,
+and two epochs. It checks execution and artifacts, **not classification quality
+or convergence**. Its accuracy should not be used to compare the architectures.
 
-Training runs for at most 500 epochs, uses early stopping with a default patience
-of 50 epochs, and restores the best validation checkpoint. Set
-`FIRST_EXPERIMENT_EPOCHS` or `FIRST_EXPERIMENT_PATIENCE` to change those limits;
-set the patience to `0` to disable early stopping.
+Verified locally on 2026-10-01: eight focused tests pass; both families complete
+the two-epoch smoke run on CPU and MPS. CPU checkpoint reevaluation reproduces
+saved CE exactly; an MPS-trained EQ checkpoint loads on CPU with identical
+accuracy and CE differing by less than 5e-8. CUDA is supported by the code path
+but was unavailable for hardware testing. Full-width CPU forward passes were
+checked. Full 31-epoch convergence has not yet been evaluated.
 
-Completed checkpoints are skipped, so the script can resume an interrupted run.
-Set `FIRST_EXPERIMENT_FORCE=1` to retrain every seed from scratch.
+`--device auto` selects CUDA, then MPS, then CPU. All three can be explicitly
+requested; unavailable devices produce an error rather than silently changing
+the experiment. Training uses float32, CPU data augmentation, and portable CPU
+checkpoints. No MPS CPU fallback is enabled automatically. The tests exercise
+forward/backward on every device available to the current process. Results need
+not be bitwise identical across backends.
 
-On macOS the runner uses `caffeinate` to prevent idle system sleep, so it continues
-while the screen is locked. Closing the terminal or shutting down the computer
-still stops the experiment.
+## Train the validation experiment
 
-For a single training run, use `python main.py --help`. For interpolation options,
-use `python interpolate.py --help`.
-
-## Run the capacity sweep
-
-To test whether excess hidden-unit redundancy explains the merging barriers, run:
+Start with one seed and both models:
 
 ```bash
-./scripts/run_capacity_sweep.sh
+python main.py train --config configs/mnist/validation.json --seeds 0 --device auto
 ```
 
-This trains both architectures at hidden widths 1, 2, 4, 8, 16, and 32 (16 to
-512 parameters), using seeds 0 through 9. It evaluates linear, aligned, and
-ensemble merging at every width, then writes `capacity_summary.csv` and
-`capacity_sweep.png` under `results/capacity_sweep/`. Completed training runs
-are skipped, so the command is resumable. As with the first experiment, macOS
-uses `caffeinate` while the runner is active.
-
-For a quick check or a custom run, override the whitespace-separated values:
+After inspecting its curves and class recalls, add the other two seeds:
 
 ```bash
-CAPACITY_SWEEP_WIDTHS="1 8" CAPACITY_SWEEP_SEEDS="0 1" \
-CAPACITY_SWEEP_EPOCHS=5 ./scripts/run_capacity_sweep.sh
+python main.py train --config configs/mnist/validation.json --seeds 1 2 --device auto
 ```
 
-## Run the shared-architecture projection experiment
+Omitting `--seeds` runs seeds 0, 1 and 2. `--models eq` or `--models cnn` selects
+one family. `--epochs` and `--width-scale` override the config; use a new
+`--output-dir` for a changed protocol. Existing seed/family runs are never
+silently overwritten. There is no optimizer-resume feature yet.
 
-This experiment gives the augmented and hard-equivariant models identical
-ambient tensors: `Linear(8, 8C) -> tanh -> Linear(8C, 8)`. The augmented model
-uses the full matrices and all cyclic shifts during training. The hard model
-projects every 8-by-8 block of both gradients and parameters to the circulant
-subspace, and trains on the original samples only.
+The default configuration uses the full tutorial field counts, batch size 64,
+31 epochs, and Adam with learning rate 5e-5 and weight decay 1e-5. These are
+upstream starting settings; validate convergence before fixing the later
+branching/merging protocol. Training each family from scratch is the only
+experiment currently performed. Keep unsuccessful seeds visible when assessing
+training stability.
+
+## Data and comparison
+
+- Dataset: torchvision MNIST, official 60,000 training / 10,000 test partition.
+- Development split: fixed stratified 55,000 training / 5,000 validation;
+  actual indices are saved. Split seed is independent of model seed.
+- Input: pad 28x28 images to 29x29, matching the tutorial; values remain in [0,1].
+  Rotations are applied after padding. There is no fitted normalization.
+- Augmentation: each training image receives one uniform C4 rotation, with
+  its original digit label. Both families share data-order and augmentation
+  RNG streams for a given seed.
+- Evaluation: every validation image at 0, 90, 180 and 270 degrees. This is
+  **C4-rotated MNIST**, not the arbitrary-angle `.amat` benchmark in the notebook.
+  Rotational ambiguities such as 6/9 make per-class results worth checking.
+
+The EQ model preserves the tutorial's six convolutions, mask, batch norms,
+nonlinearities, antialiased pooling, group pooling, and classifier. Its group
+order changes from C8 to C4. The ordinary CNN has unrestricted convolutions and
+per-channel batch normalization, the same spatial operations and classifier
+hidden width, and no group pooling. It is a local matched comparison model,
+not an independently published baseline. Channel widths are chosen from
+parameter counts alone.
+
+At default width:
+
+| Model | Trainable parameters | Hidden widths |
+|---|---:|---|
+| EQ | 1,036,778 | 24, 48, 48, 96, 96, 64 regular C4 fields |
+| CNN | 1,038,748 | 32, 64, 64, 127, 127, 85 channels |
+
+The parameter difference is 0.19%. One regular C4 field contains four scalar
+channels, so equal parameter counts do not imply equal channel counts or FLOPs.
+
+## Results and checkpoints
+
+Each `results/mnist/<run>/seed_<n>/<family>/` contains:
+
+- `config.json`: effective settings, architecture counts, package versions,
+  device, git revision/dirty status, and data locations.
+- `initial_validation.json` and `history.json`: pretraining and per-epoch
+  metrics, including train CE, validation CE/accuracy, per-rotation results,
+  per-class recall, confusion matrix, and output invariance error.
+- `best.pt`: lowest validation CE over all four rotations; `last.pt`: final
+  epoch. These contain model state and metadata, not optimizer-resume state.
+- `best_validation.json` and `complete.json`: selected-epoch metrics and
+  completion marker. Interrupted runs have no completion marker.
+
+The experiment directory also contains `protocol.json`, `split_indices.json`,
+`training.png`, and `summary.json`. Rebuild plots with:
 
 ```bash
-./scripts/run_projection_experiment.sh
+python main.py plot --output-dir results/mnist/validation
 ```
 
-The default run uses hidden dimensions 8, 16, and 32 with seeds 0 through 9.
-It compares hard-hard, augmented-augmented, and hard-augmented interpolation.
-For the latter two it evaluates ambient merging, projection after merging, and
-merging after projecting the endpoints. The final two must agree because the
-projection is linear; their parameter discrepancy is saved as an implementation
-check. Raw results, summaries, and a two-by-three plot are written under
-`results/shared_projection/width_<hidden_dim>/`.
+Output invariance error is the mean squared Euclidean distance between class
+probabilities for a rotated input and the identity input, averaged over images
+and all four rotations. It is distinct from hidden-feature equivariance or a
+parameter-space symmetry metric. CE is computed directly from logits.
 
-The hard model has the same stored ambient parameter count as the augmented
-model but fewer effective degrees of freedom. For hidden dimension 8, those
-counts are 128 and 16, respectively. A quick smoke run can be launched with:
+Checkpoint loading is strict. Escnn's derived eval-mode convolution filters
+are excluded by saving/loading a canonical training-mode state; batch-normalization
+running statistics are retained. Checkpoints can be evaluated on another device:
 
 ```bash
-PROJECTION_EXPERIMENT_HIDDEN_DIMS="8" PROJECTION_EXPERIMENT_SEEDS="0 1" \
-PROJECTION_EXPERIMENT_EPOCHS=5 ./scripts/run_projection_experiment.sh
+python main.py evaluate --checkpoint results/mnist/validation/seed_0/eq/best.pt --device cpu
 ```
 
-## Tests
+Training and checkpoint selection never evaluate the test split. After choosing
+the protocol, explicitly request the held-out test evaluation:
 
 ```bash
-python -m unittest discover -s tests
+python main.py evaluate --checkpoint results/mnist/validation/seed_0/eq/best.pt --split test --device auto
 ```
+
+## Organization and next experiment
+
+```text
+main.py                         CLI
+common/                         device, training, evaluation, artifact utilities
+experiments/mnist/              dataset, model pair, validation workflow
+experiments/spherical_mnist/    documented extension point; not implemented
+configs/mnist/                 full validation and small smoke configurations
+third_party/escnn/             upstream notebook, license, adapted model, provenance
+scripts/setup_environment.py   reproducible dependency setup
+tests/                         symmetry, matching, device and checkpoint checks
+```
+
+Spherical MNIST will have its own dataset, transforms, model definitions and
+configs. See its [implementation boundary](experiments/spherical_mnist/README.md).
+The earlier toy code and reports were removed from this branch; they remain in
+git history. Ignored local legacy results were archived before cleanup at
+`/tmp/equivariant-model-merging-legacy-results-20261001.tar.gz` (temporary storage;
+copy elsewhere if you want to retain them long term).

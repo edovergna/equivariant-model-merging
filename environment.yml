@@ -7,6 +7,6 @@ dependencies:
   - python=3.11
   - pip
   - pip:
-      - numpy>=1.26,<3
-      - torch>=2.2,<3
-      - matplotlib>=3.8,<4
+      - -r requirements.txt
+# After activation: python scripts/setup_environment.py
+# Existing equi-mm users can run the setup script directly; no recreation needed.

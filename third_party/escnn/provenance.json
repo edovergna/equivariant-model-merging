@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/QUVA-Lab/escnn",
+  "commit": "9ad44cc37d694d9c805c4fef4d16722a254b3bf2",
+  "source": "examples/model.ipynb",
+  "notebook_sha256": "00ae55d35bd20aa75fbda8deebea9d3d330d42b3f18695e384bbd43e20bfc52b",
+  "runtime_package": "escnn==1.0.11",
+  "model_cell": 4
+}

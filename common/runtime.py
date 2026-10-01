@@ -1,0 +1,75 @@
+"""Device selection, reproducibility, and portable artifact helpers."""
+import importlib.metadata
+import json
+import os
+from pathlib import Path
+import platform
+import random
+import subprocess
+
+import numpy as np
+import torch
+
+
+def select_device(requested):
+    available = {"cpu": True, "cuda": torch.cuda.is_available(),
+                 "mps": torch.backends.mps.is_available()}
+    if requested == "auto":
+        requested = next(d for d in ("cuda", "mps", "cpu") if available[d])
+    if not available.get(requested, False):
+        raise ValueError(f"Requested device {requested!r} is unavailable; availability: {available}")
+    return torch.device(requested)
+
+
+def seed_everything(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    if torch.backends.mps.is_available():
+        torch.mps.manual_seed(seed)
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = True
+
+
+def seed_worker(_):
+    seed = torch.initial_seed() % 2**32
+    random.seed(seed)
+    np.random.seed(seed)
+
+
+def write_json(path, content):
+    path = Path(path)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(content, indent=2, allow_nan=False) + "\n")
+    temporary.replace(path)
+
+
+def save_checkpoint(path, model, metadata):
+    # escnn adds derived convolution caches in eval mode. Save canonical training
+    # state only, so strict loading into a fresh training-mode model works.
+    previous = model.training
+    model.train()
+    state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    model.train(previous)
+    temporary = path.with_suffix(".tmp")
+    torch.save({"state_dict": state, **metadata}, temporary)
+    temporary.replace(path)
+
+
+def environment_info(device):
+    versions = {}
+    for package in ("torch", "torchvision", "escnn", "numpy", "scipy", "lie-learn", "py3nj"):
+        try:
+            versions[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            versions[package] = None
+    try:
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], text=True).strip())
+    except (OSError, subprocess.CalledProcessError):
+        revision, dirty = None, None
+    return dict(platform=platform.platform(), device=str(device), versions=versions,
+                git_revision=revision, git_dirty=dirty,
+                mps_fallback=os.environ.get("PYTORCH_ENABLE_MPS_FALLBACK", "0"))
