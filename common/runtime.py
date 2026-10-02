@@ -58,6 +58,19 @@ def save_checkpoint(path, model, metadata):
     temporary.replace(path)
 
 
+def move_tensors(value, device):
+    """Recursively move tensor-containing optimizer state or metadata."""
+    if isinstance(value, torch.Tensor):
+        return value.to(device)
+    if isinstance(value, dict):
+        return {key: move_tensors(item, device) for key, item in value.items()}
+    if isinstance(value, list):
+        return [move_tensors(item, device) for item in value]
+    if isinstance(value, tuple):
+        return tuple(move_tensors(item, device) for item in value)
+    return value
+
+
 def environment_info(device):
     versions = {}
     for package in ("torch", "torchvision", "escnn", "numpy", "scipy", "lie-learn", "py3nj"):

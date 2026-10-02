@@ -8,4 +8,5 @@ joblib>=1.3,<2
 pymanopt>=2.2,<3
 autograd>=1.6,<2
 requests>=2.31,<3
+tqdm>=4.66,<5
 # escnn and lie-learn need scripts/setup_environment.py; see README.md.

@@ -3,12 +3,15 @@ import math
 
 import torch
 from torch.nn import functional as F
+from tqdm.auto import tqdm
 
 
-def train_epoch(model, loader, optimizer, device, augmentation, generator):
+def train_epoch(model, loader, optimizer, device, augmentation, generator, progress_desc=None):
     model.train()
     loss_sum, correct, count = 0.0, 0, 0
-    for images, labels in loader:
+    progress = tqdm(loader, desc=progress_desc, unit="batch", dynamic_ncols=True,
+                    disable=None if progress_desc else True)
+    for images, labels in progress:
         images = augmentation(images, generator).to(device)
         labels = labels.to(device)
         optimizer.zero_grad(set_to_none=True)
@@ -21,13 +24,14 @@ def train_epoch(model, loader, optimizer, device, augmentation, generator):
         loss_sum += loss.item() * len(labels)
         correct += (logits.argmax(-1) == labels).sum().item()
         count += len(labels)
+        progress.set_postfix(CE=f"{loss_sum / count:.4f}", acc=f"{correct / count:.1%}", refresh=False)
     if count == 0:
         raise ValueError("Empty training loader")
     return {"cross_entropy": loss_sum / count, "accuracy": correct / count, "examples": count}
 
 
 @torch.inference_mode()
-def evaluate(model, loader, device, actions):
+def evaluate(model, loader, device, actions, progress_desc=None):
     """Actions map tensors to transformed inputs; labels are invariant.
 
     Accumulators live on CPU, so no float64 or bincount support is required on MPS.
@@ -38,8 +42,10 @@ def evaluate(model, loader, device, actions):
     confusion = [torch.zeros(10, 10, dtype=torch.int64) for _ in actions]
     losses = [0.0] * len(actions)
     invariance_sum, max_logit_error, count = 0.0, 0.0, 0
+    progress = tqdm(loader, desc=progress_desc, unit="batch", dynamic_ncols=True,
+                    disable=None if progress_desc else True)
     try:
-        for images, labels in loader:
+        for images, labels in progress:
             images = images.to(device)
             device_labels = labels.to(device)
             reference_logits = reference_prob = None
@@ -54,7 +60,9 @@ def evaluate(model, loader, device, actions):
                 predictions = logits.argmax(-1).cpu()
                 confusion[index] += torch.bincount(10 * labels + predictions, minlength=100).reshape(10, 10)
             count += len(labels)
+            progress.set_postfix(CE=f"{sum(losses) / (count * len(actions)):.4f}", refresh=False)
     finally:
+        progress.close()
         model.train(previous)
     if count == 0 or not all(math.isfinite(value) for value in losses):
         raise ValueError("Empty evaluation set or nonfinite evaluation loss")

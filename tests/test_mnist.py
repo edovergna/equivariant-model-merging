@@ -11,7 +11,8 @@ from common.engine import evaluate
 from common.runtime import save_checkpoint, seed_everything, select_device
 from experiments.mnist.data import augment_c4, stratified_indices, training_data
 from experiments.mnist.models import build_model, count_parameters
-from experiments.mnist.run import rotation_actions
+from experiments.mnist.run import (interpolate_state_dict, rotation_actions,
+                                   state_max_abs_difference)
 
 
 class MnistTests(unittest.TestCase):
@@ -54,6 +55,16 @@ class MnistTests(unittest.TestCase):
         with torch.no_grad():
             error = (model(images) - model(torch.rot90(images, 1, (-2, -1)))).abs().max().item()
         self.assertGreater(error, 1e-4)
+
+    def test_bidirectional_state_interpolation_is_symmetric(self):
+        left = {"weight": torch.randn(3, 4), "count": torch.tensor(7)}
+        right = {"weight": torch.randn(3, 4), "count": torch.tensor(7)}
+        for alpha in torch.linspace(0, 1, 11).tolist():
+            forward = interpolate_state_dict(left, right, alpha)
+            reverse = interpolate_state_dict(right, left, 1.0 - alpha)
+            self.assertLessEqual(state_max_abs_difference(forward, reverse), 2e-7)
+        with self.assertRaises(ValueError):
+            interpolate_state_dict(left, {**right, "count": torch.tensor(8)}, 0.5)
 
     def test_eval_checkpoint_roundtrip_and_training_mode(self):
         for family in ("eq", "cnn"):

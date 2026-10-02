@@ -23,12 +23,58 @@ def main():
         command.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
         command.add_argument("--data-root", type=Path, default=ROOT / "data")
         command.add_argument("--download", action="store_true")
+    branches = commands.add_parser("branch", help="train resumable same-base branches")
+    branches.add_argument("--source-dir", type=Path,
+                          default=ROOT / "results/mnist/validation_5epoch")
+    branches.add_argument("--output-dir", type=Path,
+                          default=ROOT / "results/mnist/branches_2epoch")
+    branches.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    branches.add_argument("--models", choices=("eq", "cnn"), nargs="+", default=["eq", "cnn"])
+    branches.add_argument("--branches", type=int, default=4)
+    branches.add_argument("--epochs", type=int, default=2)
+    branches.add_argument("--checkpoint", choices=("last.pt", "best.pt"), default="last.pt")
+    branches.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
+    branches.add_argument("--data-root", type=Path, default=ROOT / "data")
+    branches.add_argument("--download", action="store_true")
+    interpolation = commands.add_parser(
+        "interpolate", help="evaluate same-base branch pairs in both directions"
+    )
+    interpolation.add_argument("--source-dir", type=Path,
+                               default=ROOT / "results/mnist/branches_2epoch")
+    interpolation.add_argument("--output-dir", type=Path,
+                               default=ROOT / "results/mnist/interpolations_2epoch")
+    interpolation.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    interpolation.add_argument("--models", choices=("eq", "cnn"), nargs="+",
+                               default=["eq", "cnn"])
+    interpolation.add_argument("--branches", type=int, default=4)
+    interpolation.add_argument("--steps", type=int, default=11)
+    interpolation.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"),
+                               default="auto")
+    interpolation.add_argument("--data-root", type=Path, default=ROOT / "data")
+    interpolation.add_argument("--download", action="store_true")
     evaluation = commands.add_parser("evaluate", help="evaluate one saved checkpoint")
     evaluation.add_argument("--checkpoint", type=Path, required=True)
     evaluation.add_argument("--split", choices=("validation", "test"), default="validation")
     evaluation.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
     evaluation.add_argument("--data-root", type=Path, default=ROOT / "data")
     evaluation.add_argument("--download", action="store_true")
+    prediction = commands.add_parser("predict", help="print checkpoint predictions for sampled images")
+    prediction.add_argument("--checkpoint", type=Path, required=True)
+    prediction.add_argument("--split", choices=("validation", "test"), default="validation")
+    prediction.add_argument("--count", type=int, default=20)
+    prediction.add_argument("--sample-seed", type=int, default=0)
+    prediction.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
+    prediction.add_argument("--data-root", type=Path, default=ROOT / "data")
+    prediction.add_argument("--download", action="store_true")
+    grid = commands.add_parser("predict-grid", help="save a 10x10 grid of images and predictions")
+    grid.add_argument("--checkpoint", type=Path, required=True)
+    grid.add_argument("--split", choices=("validation", "test"), default="validation")
+    grid.add_argument("--rotation", type=int, choices=(0, 90, 180, 270), default=0)
+    grid.add_argument("--sample-seed", type=int, default=0)
+    grid.add_argument("--output", type=Path)
+    grid.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
+    grid.add_argument("--data-root", type=Path, default=ROOT / "data")
+    grid.add_argument("--download", action="store_true")
     plotting = commands.add_parser("plot", help="rebuild validation plots from saved histories")
     plotting.add_argument("--output-dir", type=Path, default=ROOT / "results/mnist/validation")
     inspect = commands.add_parser("inspect", help="check matched model sizes and forward passes")
@@ -64,6 +110,21 @@ def main():
         run.train(config, args.data_root, args.output_dir, select_device(args.device), args.download)
     elif args.command == "evaluate":
         run.evaluate_checkpoint(args.checkpoint, args.data_root, select_device(args.device), args.split, args.download)
+    elif args.command == "predict":
+        run.print_predictions(args.checkpoint, args.data_root, select_device(args.device),
+                              args.split, args.count, args.sample_seed, args.download)
+    elif args.command == "predict-grid":
+        run.save_prediction_grid(args.checkpoint, args.data_root, select_device(args.device),
+                                 args.split, args.rotation, args.sample_seed,
+                                 args.output, args.download)
+    elif args.command == "branch":
+        run.train_branches(args.source_dir, args.output_dir, args.data_root,
+                           select_device(args.device), args.seeds, args.models,
+                           args.branches, args.epochs, args.checkpoint, args.download)
+    elif args.command == "interpolate":
+        run.interpolate_branches(args.source_dir, args.output_dir, args.data_root,
+                                 select_device(args.device), args.seeds, args.models,
+                                 args.branches, args.steps, args.download)
     elif args.command == "plot":
         run.plot(args.output_dir)
 

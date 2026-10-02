@@ -1,10 +1,9 @@
 # MNIST training validation: escnn EQ and matched CNN
 
-This branch establishes a real-data training baseline before returning to model
-merging. It uses the official escnn MNIST tutorial architecture, adapted to C4,
-and a parameter-matched ordinary CNN. Both train on the same MNIST images with
-uniform random quarter-turn augmentation. No interpolation or soup experiments
-are implemented on this branch yet.
+This branch establishes a real-data training and model-merging baseline. It uses
+the official escnn MNIST tutorial architecture, adapted to C4, and a
+parameter-matched ordinary CNN. Both train on the same MNIST images with uniform
+random quarter-turn augmentation.
 
 ## Setup
 
@@ -142,7 +141,10 @@ Each `results/mnist/<run>/seed_<n>/<family>/` contains:
   completion marker. Interrupted runs have no completion marker.
 
 The experiment directory also contains `protocol.json`, `split_indices.json`,
-`training.png`, and `summary.json`. Rebuild plots with:
+`training.png`, and `summary.json`. With multiple completed seeds, plotting also
+writes `grouped_by_epoch.csv`, `grouped_summary.json`, `grouped_training.png`,
+and `grouped_per_class_recall.png`. Grouped uncertainty is the sample standard
+deviation across independent seeds. Rebuild plots with:
 
 ```bash
 python main.py plot --output-dir results/mnist/validation
@@ -168,7 +170,61 @@ the protocol, explicitly request the held-out test evaluation:
 python main.py evaluate --checkpoint results/mnist/validation/seed_0/eq/best.pt --split test --device auto
 ```
 
+To inspect individual predictions, including consistency across C4 rotations:
+
+```bash
+python main.py predict \
+  --checkpoint results/mnist/validation_5epoch/seed_0/eq/best.pt \
+  --split test --count 20 --device auto
+```
+
+This draws a deterministic sample controlled by `--sample-seed` and prints the
+true label, predictions at 0/90/180/270 degrees, and confidence at 0 degrees.
+Prefer `--split validation` while developing the protocol; repeated inspection
+of test examples can indirectly turn the test set into validation data.
+
+For a visual 10x10 grid of 100 actual images and their predictions:
+
+```bash
+python main.py predict-grid \
+  --checkpoint results/mnist/validation_5epoch/seed_0/eq/best.pt \
+  --split test --rotation 0 --device auto
+```
+
+Each tile shows `y=` true label, `p=` prediction, and confidence. Incorrect
+predictions have red labels and borders. Use `--rotation 90`, `180`, or `270`
+to inspect rotated inputs, and `--output path.png` to choose the destination.
+
 ## Organization and next experiment
+
+Train four fixed two-epoch branches per base seed and family from the completed
+epoch-5 checkpoints:
+
+```bash
+python main.py branch --device auto
+```
+
+Branch training uses a fresh Adam optimizer for every clone. Shuffle and exact
+C4 augmentation streams are independent across branches and deterministic per
+branch epoch. The endpoint is always branch epoch 2; validation does not select
+branch checkpoints. Interrupted branches resume from their saved model and
+optimizer state, while completed branches are skipped. Interactive terminals
+show tqdm progress and ETA for every training and validation pass.
+
+Evaluate every pair of same-parent branches in both directions on an 11-point
+linear interpolation grid:
+
+```bash
+python main.py interpolate --device auto
+```
+
+For each pair, `A->B(alpha)` is compared with the independently constructed and
+evaluated `B->A(1-alpha)` model. All floating tensors in the state dictionary,
+including batch-normalization buffers, are interpolated. Non-floating buffers
+must agree. Results resume per interpolation point and include raw JSON, a tidy
+CSV, grouped curves, and explicit state/metric symmetry errors. Pair curves are
+first averaged within a base seed; grouped uncertainty is then computed across
+the three independent base seeds.
 
 ```text
 main.py                         CLI
