@@ -69,6 +69,25 @@ def main():
                              default="auto")
     independent.add_argument("--data-root", type=Path, default=ROOT / "data")
     independent.add_argument("--download", action="store_true")
+    aligned = commands.add_parser(
+        "align-independent",
+        help="weight-match independent endpoints and evaluate bidirectional interpolation",
+    )
+    aligned.add_argument("--source-dir", type=Path,
+                         default=ROOT / "results/mnist/branches_2epoch")
+    aligned.add_argument("--output-dir", type=Path,
+                         default=ROOT / "results/mnist/interpolations_aligned_branch0")
+    aligned.add_argument("--raw-output-dir", type=Path,
+                         default=ROOT / "results/mnist/interpolations_independent_branch0")
+    aligned.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    aligned.add_argument("--models", choices=("eq", "cnn"), nargs="+",
+                         default=["eq", "cnn"])
+    aligned.add_argument("--branch", type=int, default=0)
+    aligned.add_argument("--steps", type=int, default=11)
+    aligned.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"),
+                         default="auto")
+    aligned.add_argument("--data-root", type=Path, default=ROOT / "data")
+    aligned.add_argument("--download", action="store_true")
     evaluation = commands.add_parser("evaluate", help="evaluate one saved checkpoint")
     evaluation.add_argument("--checkpoint", type=Path, required=True)
     evaluation.add_argument("--split", choices=("validation", "test"), default="validation")
@@ -146,6 +165,12 @@ def main():
         run.interpolate_independent(args.source_dir, args.output_dir, args.data_root,
                                     select_device(args.device), args.seeds, args.models,
                                     args.branch, args.steps, args.download)
+    elif args.command == "align-independent":
+        run.interpolate_aligned_independent(
+            args.source_dir, args.output_dir, args.raw_output_dir, args.data_root,
+            select_device(args.device), args.seeds, args.models,
+            args.branch, args.steps, args.download,
+        )
     elif args.command == "plot":
         run.plot(args.output_dir)
 

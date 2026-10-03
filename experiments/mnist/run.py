@@ -524,6 +524,252 @@ def interpolate_independent(source, output, root, device, seeds, families,
     write_json(output / "complete.json", dict(completed=total, total=total))
 
 
+@torch.inference_mode()
+def verify_aligned_endpoint(original_state, aligned_state, model_factory, loader, device):
+    """Check that a parameter permutation preserves logits and output invariance."""
+    original = model_factory().to(device=device, dtype=torch.float32).eval()
+    aligned = model_factory().to(device=device, dtype=torch.float32).eval()
+    original.load_state_dict(original_state, strict=True)
+    aligned.load_state_dict(aligned_state, strict=True)
+    max_logit_difference = 0.0
+    max_probability_difference = 0.0
+    invariance = [0.0, 0.0]
+    count = 0
+    for images, _ in loader:
+        images = images.to(device)
+        references = [None, None]
+        for _, action in rotation_actions():
+            logits = [original(action(images)), aligned(action(images))]
+            probabilities = [value.softmax(-1) for value in logits]
+            max_logit_difference = max(
+                max_logit_difference, (logits[0] - logits[1]).abs().max().item())
+            max_probability_difference = max(
+                max_probability_difference,
+                (probabilities[0] - probabilities[1]).abs().max().item())
+            for index in range(2):
+                if references[index] is None:
+                    references[index] = probabilities[index]
+                invariance[index] += (probabilities[index] - references[index]).square().sum().item()
+        count += len(images)
+    invariance = [value / (count * len(rotation_actions())) for value in invariance]
+    result = dict(
+        examples=count,
+        rotations=[0, 90, 180, 270],
+        max_logit_abs_difference=max_logit_difference,
+        max_probability_abs_difference=max_probability_difference,
+        original_invariance_error=invariance[0],
+        aligned_invariance_error=invariance[1],
+        invariance_error_abs_difference=abs(invariance[0] - invariance[1]),
+    )
+    if max_logit_difference > 5e-4 or max_probability_difference > 5e-5:
+        raise RuntimeError(f"Alignment changed endpoint predictions: {result}")
+    return result
+
+
+def interpolate_aligned_independent(source, output, raw_output, root, device, seeds,
+                                    families, branch=0, steps=11, download=False):
+    """Weight-match independent endpoints, verify them, then interpolate both ways."""
+    from experiments.mnist.alignment import align_state_dict
+
+    if len(seeds) < 2 or len(set(seeds)) != len(seeds) or steps < 2 or branch < 0:
+        raise ValueError("Need distinct seeds, at least two steps, and a nonnegative branch")
+    if set(families) - {"eq", "cnn"} or len(set(families)) != len(families):
+        raise ValueError("families must contain distinct eq and/or cnn entries")
+    alphas = [index / (steps - 1) for index in range(steps)]
+    pairs = list(itertools.combinations(seeds, 2))
+    protocol = dict(
+        kind="weight-matched bidirectional interpolation across independent initializations",
+        alignment="coordinate-ascent Hungarian weight matching",
+        eq_permutation_unit="complete regular-representation field",
+        source=str(source.resolve()), raw_output=str(raw_output.resolve()),
+        endpoint=f"branch_{branch}/last.pt", seeds=seeds, families=families,
+        pairs=[list(pair) for pair in pairs], alphas=alphas, split="validation",
+        rotations=[0, 90, 180, 270],
+    )
+    output.mkdir(parents=True, exist_ok=True)
+    protocol_file = output / "protocol.json"
+    if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
+        raise ValueError("Output directory contains a different aligned interpolation protocol")
+    write_json(protocol_file, protocol)
+    total = len(families) * len(pairs) * 2 * steps
+    completed = len(list(output.glob("*/pair_*/*/step_*.json")))
+
+    for family in families:
+        endpoints, metadata = {}, {}
+        for seed in seeds:
+            directory = source / f"seed_{seed}" / family / f"branch_{branch}"
+            if not (directory / "complete.json").exists():
+                raise FileNotFoundError(f"Incomplete endpoint: {directory}")
+            path = directory / "last.pt"
+            payload = torch.load(path, map_location="cpu", weights_only=True)
+            if (payload["base_seed"], payload["family"], payload["branch"]) != (
+                    seed, family, branch):
+                raise ValueError(f"Endpoint metadata mismatch: {path}")
+            endpoints[seed] = payload["state_dict"]
+            metadata[seed] = (payload, checkpoint_sha256(path), path)
+        reference = metadata[seeds[0]][0]
+        config = reference["config"]
+        validate_config(config)
+        protocol_config = {key: value for key, value in config.items()
+                           if key not in ("models", "seeds")}
+        for seed in seeds[1:]:
+            payload = metadata[seed][0]
+            compared = {key: value for key, value in payload["config"].items()
+                        if key not in ("models", "seeds")}
+            if compared != protocol_config or payload["architecture"] != reference["architecture"]:
+                raise ValueError("Independent endpoint protocols or architectures differ")
+            if payload["source_checkpoint_sha256"] == reference["source_checkpoint_sha256"]:
+                raise ValueError("Endpoints unexpectedly share a parent checkpoint")
+        torch.set_num_threads(config["threads"])
+        _, validation, _ = training_data(root, config, download)
+        loader = make_loader(validation, config, device, config["split_seed"])
+
+        def model_factory():
+            model, architecture = build_model(family, config["width_scale"])
+            if architecture != reference["architecture"]:
+                raise ValueError("Reconstructed architecture differs from endpoints")
+            return model
+
+        model = model_factory().to(device=device, dtype=torch.float32)
+        for seed_a, seed_b in pairs:
+            pair_dir = output / family / f"pair_{seed_a}_{seed_b}"
+            pair_dir.mkdir(parents=True, exist_ok=True)
+            alignment_file = pair_dir / "alignment.json"
+            aligned_b, alignment = align_state_dict(
+                endpoints[seed_a], endpoints[seed_b], model, family)
+            if alignment_file.exists():
+                previous = json.loads(alignment_file.read_text())
+                expected_hashes = {"reference": metadata[seed_a][1],
+                                   "aligned": metadata[seed_b][1]}
+                if previous["endpoint_sha256"] != expected_hashes:
+                    raise ValueError(f"Endpoints changed since alignment: {pair_dir}")
+                if previous["alignment"] != alignment:
+                    raise ValueError(f"Recomputed alignment differs: {pair_dir}")
+            else:
+                verification = verify_aligned_endpoint(
+                    endpoints[seed_b], aligned_b, model_factory, loader, device)
+                write_json(alignment_file, dict(
+                    reference_seed=seed_a, aligned_seed=seed_b,
+                    endpoint_sha256={"reference": metadata[seed_a][1],
+                                     "aligned": metadata[seed_b][1]},
+                    alignment=alignment, verification=verification,
+                ))
+            aligned = {seed_a: endpoints[seed_a], seed_b: aligned_b}
+            directions = (("a_to_b", seed_a, seed_b), ("b_to_a", seed_b, seed_a))
+            for direction, start, end in directions:
+                direction_dir = pair_dir / direction
+                direction_dir.mkdir(parents=True, exist_ok=True)
+                for index, alpha in enumerate(alphas):
+                    result_file = direction_dir / f"step_{index:02d}.json"
+                    if result_file.exists():
+                        continue
+                    state = interpolate_state_dict(aligned[start], aligned[end], alpha)
+                    model.load_state_dict(state, strict=True)
+                    label = (f"aligned {family} seed {start}->{end} alpha={alpha:.2f} "
+                             f"[{completed + 1}/{total}]")
+                    metrics = evaluate(model, loader, device, rotation_actions(), progress_desc=label)
+                    write_json(result_file, dict(
+                        family=family, pair=[seed_a, seed_b], direction=direction,
+                        start_seed=start, end_seed=end, endpoint_branch=branch,
+                        step=index, alpha=alpha, start_weight=1.0 - alpha,
+                        end_weight=alpha, alignment_reference_seed=seed_a,
+                        metrics=metrics,
+                    ))
+                    completed += 1
+                    write_json(output / "status.json", dict(
+                        completed=completed, total=total, family=family,
+                        pair=[seed_a, seed_b], direction=direction, step=index, alpha=alpha,
+                    ))
+                    print(f"  {label}: CE={metrics['cross_entropy']:.5f} "
+                          f"acc={metrics['accuracy']:.2%} "
+                          f"inv={metrics['invariance_error']:.3e}", flush=True)
+            forward = [json.loads((pair_dir / "a_to_b" / f"step_{i:02d}.json").read_text())
+                       for i in range(steps)]
+            reverse = [json.loads((pair_dir / "b_to_a" / f"step_{i:02d}.json").read_text())
+                       for i in range(steps)]
+            state_differences = []
+            metric_differences = {key: [] for key in
+                                  ("cross_entropy", "accuracy", "invariance_error")}
+            for index, alpha in enumerate(alphas):
+                forward_state = interpolate_state_dict(aligned[seed_a], aligned[seed_b], alpha)
+                reverse_state = interpolate_state_dict(aligned[seed_b], aligned[seed_a], 1.0 - alpha)
+                state_differences.append(state_max_abs_difference(forward_state, reverse_state))
+                for key in metric_differences:
+                    metric_differences[key].append(abs(
+                        forward[index]["metrics"][key] -
+                        reverse[steps - 1 - index]["metrics"][key]
+                    ))
+            write_json(pair_dir / "symmetry.json", dict(
+                comparison="aligned a_to_b(alpha) versus b_to_a(1-alpha)",
+                max_state_abs_difference=max(state_differences),
+                max_metric_abs_difference={key: max(values)
+                                           for key, values in metric_differences.items()},
+            ))
+    plot_independent_interpolations(output)
+    plot_independent_interpolations(raw_output)
+    compare_raw_and_aligned(raw_output, output)
+    write_json(output / "complete.json", dict(completed=total, total=total))
+
+
+def compare_raw_and_aligned(raw_output, aligned_output):
+    """Write a direct raw/aligned grouped comparison without changing raw artifacts."""
+    raw_file = raw_output / "grouped_summary.json"
+    aligned_file = aligned_output / "grouped_summary.json"
+    if not raw_file.exists():
+        raise FileNotFoundError(f"Missing raw comparison summary: {raw_file}")
+    raw = json.loads(raw_file.read_text())
+    aligned = json.loads(aligned_file.read_text())
+    records = []
+    for aligned_row in aligned:
+        match = next((row for row in raw
+                      if row["family"] == aligned_row["family"]
+                      and row["direction"] == aligned_row["direction"]
+                      and abs(row["alpha"] - aligned_row["alpha"]) < 1e-12), None)
+        if match is None:
+            raise ValueError("Raw and aligned summaries use different grids")
+        records.append(dict(
+            family=aligned_row["family"], direction=aligned_row["direction"],
+            alpha=aligned_row["alpha"], raw=match, aligned=aligned_row,
+        ))
+    write_json(aligned_output / "raw_vs_aligned.json", records)
+
+    import os
+    os.environ.setdefault("MPLCONFIGDIR", str(Path(".cache/matplotlib").resolve()))
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    metrics = ("cross_entropy", "accuracy", "invariance_error")
+    titles = {"cross_entropy": "Validation cross-entropy",
+              "accuracy": "Validation accuracy",
+              "invariance_error": "Output invariance error"}
+    colors = {"eq": "C0", "cnn": "C1"}
+    for direction in ("a_to_b", "b_to_a"):
+        figure, axes = plt.subplots(1, 3, figsize=(14, 4))
+        for axis, metric in zip(axes, metrics):
+            for family in ("eq", "cnn"):
+                selected = [row for row in records if row["family"] == family
+                            and row["direction"] == direction]
+                for condition, linestyle in (("raw", "--"), ("aligned", "-")):
+                    means = [row[condition][f"{metric}_mean"] for row in selected]
+                    deviations = [row[condition][f"{metric}_sd"] for row in selected]
+                    alphas = [row["alpha"] for row in selected]
+                    axis.plot(alphas, means, color=colors[family], linestyle=linestyle,
+                              marker="o" if condition == "aligned" else None,
+                              label=f"{family.upper()} {condition}")
+                    axis.fill_between(alphas,
+                                      [mean - sd for mean, sd in zip(means, deviations)],
+                                      [mean + sd for mean, sd in zip(means, deviations)],
+                                      color=colors[family], alpha=0.10)
+            axis.set(title=titles[metric], xlabel=f"Alpha ({direction.replace('_', ' ')})")
+            axis.grid(alpha=0.2)
+        axes[2].set_yscale("log")
+        axes[0].legend(fontsize=8)
+        figure.suptitle("Independent initializations: raw versus weight-matched, mean ± SD")
+        figure.tight_layout(rect=(0, 0, 1, 0.94))
+        figure.savefig(aligned_output / f"raw_vs_aligned_{direction}.png", dpi=180)
+        plt.close(figure)
+
+
 def plot_independent_interpolations(output):
     """Plot all independent-seed pairs and their descriptive mean and range."""
     import csv
@@ -568,6 +814,8 @@ def plot_independent_interpolations(output):
                        for metric in metrics
                        for stat, number in (
                            ("mean", statistics.mean(row[metric] for row in values)),
+                           ("sd", statistics.stdev(row[metric] for row in values)
+                            if len(values) > 1 else 0.0),
                            ("min", min(row[metric] for row in values)),
                            ("max", max(row[metric] for row in values)),
                        )},

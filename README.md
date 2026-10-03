@@ -226,6 +226,24 @@ CSV, grouped curves, and explicit state/metric symmetry errors. Pair curves are
 first averaged within a base seed; grouped uncertainty is then computed across
 the three independent base seeds.
 
+For independent initializations, align branch-0 endpoints with weight-only
+Hungarian matching before interpolation:
+
+```bash
+python main.py align-independent --device auto
+```
+
+CNN hidden channels are permuted consistently across adjacent layers. In the
+equivariant model, only complete regular-representation fields are permuted;
+coordinates within a field are never freely rearranged. The command verifies
+that each aligned endpoint preserves predictions and invariance, evaluates all
+three seed pairs in both directions, checks interpolation symmetry, and writes
+raw-versus-aligned curves plus grouped mean and sample standard deviation under
+`results/mnist/interpolations_aligned_branch0`. It requires the existing raw
+independent interpolation directory for the direct comparison.
+
+Snellius environment and production submissions are provided in `jobs/`.
+
 ```text
 main.py                         CLI
 common/                         device, training, evaluation, artifact utilities

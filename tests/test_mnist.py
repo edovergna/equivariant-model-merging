@@ -11,6 +11,7 @@ from common.engine import evaluate
 from common.runtime import save_checkpoint, seed_everything, select_device
 from experiments.mnist.data import augment_c4, stratified_indices, training_data
 from experiments.mnist.models import build_model, count_parameters
+from experiments.mnist.alignment import apply_permutations, layer_specs
 from experiments.mnist.run import (interpolate_state_dict, rotation_actions,
                                    state_max_abs_difference)
 
@@ -65,6 +66,24 @@ class MnistTests(unittest.TestCase):
             self.assertLessEqual(state_max_abs_difference(forward, reverse), 2e-7)
         with self.assertRaises(ValueError):
             interpolate_state_dict(left, {**right, "count": torch.tensor(8)}, 0.5)
+
+    def test_hidden_permutations_preserve_predictions(self):
+        images = torch.randn(4, 1, 29, 29)
+        for family in ("cnn", "eq"):
+            model, _ = build_model(family, 0.125)
+            specs, final_weight = layer_specs(model, family)
+            permutations = [torch.arange(spec.units - 1, -1, -1) for spec in specs]
+            state = model.state_dict()
+            permuted = apply_permutations(state, specs, final_weight, permutations)
+            model.eval()
+            with torch.no_grad():
+                expected = model(images)
+            other, _ = build_model(family, 0.125)
+            other.load_state_dict(permuted, strict=True)
+            other.eval()
+            with torch.no_grad():
+                actual = other(images)
+            torch.testing.assert_close(actual, expected, atol=2e-5, rtol=2e-4)
 
     def test_eval_checkpoint_roundtrip_and_training_mode(self):
         for family in ("eq", "cnn"):

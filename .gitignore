@@ -12,3 +12,4 @@ data/
 results/
 checkpoints/
 *.log
+jobs/slurm-*.out
