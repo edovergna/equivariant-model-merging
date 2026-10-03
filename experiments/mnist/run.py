@@ -402,6 +402,221 @@ def interpolate_branches(source, output, root, device, seeds, families,
     write_json(output / "complete.json", dict(completed=total, total=total))
 
 
+def interpolate_independent(source, output, root, device, seeds, families,
+                            branch=0, steps=11, download=False):
+    """Interpolate matched endpoints descended from different initializations."""
+    if len(seeds) < 2 or len(set(seeds)) != len(seeds) or steps < 2 or branch < 0:
+        raise ValueError("Need distinct seeds, at least two steps, and a nonnegative branch")
+    if set(families) - {"eq", "cnn"} or len(set(families)) != len(families):
+        raise ValueError("families must contain distinct eq and/or cnn entries")
+    alphas = [index / (steps - 1) for index in range(steps)]
+    pairs = list(itertools.combinations(seeds, 2))
+    protocol = dict(
+        kind="bidirectional interpolation across independent initializations",
+        source=str(source.resolve()), endpoint=f"branch_{branch}/last.pt",
+        seeds=seeds, families=families, pairs=[list(pair) for pair in pairs],
+        alphas=alphas, split="validation", rotations=[0, 90, 180, 270],
+        state="all floating parameters and buffers; equal non-floating buffers copied",
+        symmetry="seed A->B(alpha) compared with seed B->A(1-alpha)",
+    )
+    output.mkdir(parents=True, exist_ok=True)
+    protocol_file = output / "protocol.json"
+    if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
+        raise ValueError("Output directory contains a different interpolation protocol")
+    write_json(protocol_file, protocol)
+    total = len(families) * len(pairs) * 2 * steps
+    completed = len(list(output.glob("*/pair_*/*/step_*.json")))
+
+    for family in families:
+        endpoints, metadata = {}, {}
+        for seed in seeds:
+            directory = source / f"seed_{seed}" / family / f"branch_{branch}"
+            if not (directory / "complete.json").exists():
+                raise FileNotFoundError(f"Incomplete endpoint: {directory}")
+            path = directory / "last.pt"
+            payload = torch.load(path, map_location="cpu", weights_only=True)
+            if (payload["base_seed"], payload["family"], payload["branch"]) != (
+                    seed, family, branch):
+                raise ValueError(f"Endpoint metadata mismatch: {path}")
+            endpoints[seed] = payload["state_dict"]
+            metadata[seed] = (payload, checkpoint_sha256(path), path)
+        reference = metadata[seeds[0]][0]
+        config = reference["config"]
+        validate_config(config)
+        protocol_config = {key: value for key, value in config.items()
+                           if key not in ("models", "seeds")}
+        for seed in seeds[1:]:
+            payload = metadata[seed][0]
+            compared = {key: value for key, value in payload["config"].items()
+                        if key not in ("models", "seeds")}
+            if compared != protocol_config or payload["architecture"] != reference["architecture"]:
+                raise ValueError("Independent endpoint protocols or architectures differ")
+            if payload["source_checkpoint_sha256"] == reference["source_checkpoint_sha256"]:
+                raise ValueError("Endpoints unexpectedly share a parent checkpoint")
+        torch.set_num_threads(config["threads"])
+        _, validation, _ = training_data(root, config, download)
+        loader = make_loader(validation, config, device, config["split_seed"])
+        model, architecture = build_model(family, config["width_scale"])
+        if architecture != reference["architecture"]:
+            raise ValueError("Reconstructed architecture differs from endpoints")
+        model.to(device=device, dtype=torch.float32)
+
+        for seed_a, seed_b in pairs:
+            pair_dir = output / family / f"pair_{seed_a}_{seed_b}"
+            pair_dir.mkdir(parents=True, exist_ok=True)
+            write_json(pair_dir / "endpoints.json", {
+                "a": {"seed": seed_a, "branch": branch,
+                      "path": str(metadata[seed_a][2].resolve()), "sha256": metadata[seed_a][1]},
+                "b": {"seed": seed_b, "branch": branch,
+                      "path": str(metadata[seed_b][2].resolve()), "sha256": metadata[seed_b][1]},
+            })
+            directions = (("a_to_b", seed_a, seed_b), ("b_to_a", seed_b, seed_a))
+            for direction, start, end in directions:
+                (pair_dir / direction).mkdir(parents=True, exist_ok=True)
+                for index, alpha in enumerate(alphas):
+                    result_file = pair_dir / direction / f"step_{index:02d}.json"
+                    if result_file.exists():
+                        continue
+                    state = interpolate_state_dict(endpoints[start], endpoints[end], alpha)
+                    model.load_state_dict(state, strict=True)
+                    label = (f"{family} seed {start}->{end} alpha={alpha:.2f} "
+                             f"[{completed + 1}/{total}]")
+                    metrics = evaluate(model, loader, device, rotation_actions(), progress_desc=label)
+                    write_json(result_file, dict(
+                        family=family, pair=[seed_a, seed_b], direction=direction,
+                        start_seed=start, end_seed=end, endpoint_branch=branch,
+                        step=index, alpha=alpha, start_weight=1.0 - alpha, end_weight=alpha,
+                        endpoint_sha256={"start": metadata[start][1], "end": metadata[end][1]},
+                        metrics=metrics,
+                    ))
+                    completed += 1
+                    write_json(output / "status.json", dict(
+                        completed=completed, total=total, family=family,
+                        pair=[seed_a, seed_b], direction=direction, step=index, alpha=alpha,
+                    ))
+                    print(f"  {label}: CE={metrics['cross_entropy']:.5f} "
+                          f"acc={metrics['accuracy']:.2%} "
+                          f"inv={metrics['invariance_error']:.3e}", flush=True)
+
+            forward = [json.loads((pair_dir / "a_to_b" / f"step_{i:02d}.json").read_text())
+                       for i in range(steps)]
+            reverse = [json.loads((pair_dir / "b_to_a" / f"step_{i:02d}.json").read_text())
+                       for i in range(steps)]
+            state_differences = []
+            metric_differences = {key: [] for key in
+                                  ("cross_entropy", "accuracy", "invariance_error")}
+            for index, alpha in enumerate(alphas):
+                forward_state = interpolate_state_dict(endpoints[seed_a], endpoints[seed_b], alpha)
+                reverse_state = interpolate_state_dict(endpoints[seed_b], endpoints[seed_a], 1.0 - alpha)
+                state_differences.append(state_max_abs_difference(forward_state, reverse_state))
+                for key in metric_differences:
+                    metric_differences[key].append(abs(
+                        forward[index]["metrics"][key] -
+                        reverse[steps - 1 - index]["metrics"][key]
+                    ))
+            write_json(pair_dir / "symmetry.json", dict(
+                comparison="a_to_b(alpha) versus b_to_a(1-alpha)",
+                max_state_abs_difference=max(state_differences),
+                max_metric_abs_difference={key: max(values)
+                                           for key, values in metric_differences.items()},
+            ))
+    plot_independent_interpolations(output)
+    write_json(output / "complete.json", dict(completed=total, total=total))
+
+
+def plot_independent_interpolations(output):
+    """Plot all independent-seed pairs and their descriptive mean and range."""
+    import csv
+    import os
+    import statistics
+    os.environ.setdefault("MPLCONFIGDIR", str(Path(".cache/matplotlib").resolve()))
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    paths = sorted(output.glob("*/pair_*/*/step_*.json"))
+    if not paths:
+        raise FileNotFoundError(f"No independent interpolation results in {output}")
+    rows = []
+    for path in paths:
+        record = json.loads(path.read_text())
+        row = {key: record[key] for key in
+               ("family", "direction", "start_seed", "end_seed", "step", "alpha")}
+        row["pair"] = "-".join(map(str, record["pair"]))
+        row.update({key: record["metrics"][key] for key in
+                    ("cross_entropy", "accuracy", "invariance_error")})
+        rows.append(row)
+    with (output / "interpolations.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+    metrics = ("cross_entropy", "accuracy", "invariance_error")
+    colors = {"eq": "C0", "cnn": "C1"}
+    titles = {"cross_entropy": "Validation cross-entropy",
+              "accuracy": "Validation accuracy",
+              "invariance_error": "Output invariance error"}
+    summaries = []
+    for family in sorted({row["family"] for row in rows}):
+        for direction in ("a_to_b", "b_to_a"):
+            for alpha in sorted({row["alpha"] for row in rows}):
+                values = [row for row in rows if row["family"] == family
+                          and row["direction"] == direction and row["alpha"] == alpha]
+                summaries.append(dict(
+                    family=family, direction=direction, alpha=alpha, pairs=len(values),
+                    **{f"{metric}_{stat}": number
+                       for metric in metrics
+                       for stat, number in (
+                           ("mean", statistics.mean(row[metric] for row in values)),
+                           ("min", min(row[metric] for row in values)),
+                           ("max", max(row[metric] for row in values)),
+                       )},
+                ))
+    write_json(output / "grouped_summary.json", summaries)
+
+    for direction in ("a_to_b", "b_to_a"):
+        figure, axes = plt.subplots(1, 3, figsize=(14, 4))
+        for axis, metric in zip(axes, metrics):
+            for family in ("eq", "cnn"):
+                family_rows = [row for row in rows if row["family"] == family
+                               and row["direction"] == direction]
+                for pair in sorted({row["pair"] for row in family_rows}):
+                    pair_rows = sorted((row for row in family_rows if row["pair"] == pair),
+                                       key=lambda row: row["alpha"])
+                    axis.plot([row["alpha"] for row in pair_rows],
+                              [row[metric] for row in pair_rows], color=colors[family],
+                              alpha=0.3, linewidth=1)
+                summary = [row for row in summaries if row["family"] == family
+                           and row["direction"] == direction]
+                axis.plot([row["alpha"] for row in summary],
+                          [row[f"{metric}_mean"] for row in summary],
+                          color=colors[family], marker="o", linewidth=2, label=family.upper())
+                axis.fill_between([row["alpha"] for row in summary],
+                                  [row[f"{metric}_min"] for row in summary],
+                                  [row[f"{metric}_max"] for row in summary],
+                                  color=colors[family], alpha=0.12)
+            axis.set(title=titles[metric], xlabel=f"Alpha ({direction.replace('_', ' ')})")
+            axis.grid(alpha=0.2)
+        axes[2].set_yscale("log")
+        axes[0].legend()
+        figure.suptitle(
+            f"Independent-initialization interpolation {direction.replace('_', ' ')}; "
+            "three seed pairs (thin), mean and range"
+        )
+        figure.tight_layout(rect=(0, 0, 1, 0.94))
+        figure.savefig(output / f"independent_interpolations_{direction}.png", dpi=180)
+        plt.close(figure)
+
+    symmetry = [json.loads(path.read_text()) for path in output.glob("*/pair_*/symmetry.json")]
+    write_json(output / "symmetry_summary.json", dict(
+        pairs=len(symmetry),
+        max_state_abs_difference=max(item["max_state_abs_difference"] for item in symmetry),
+        max_metric_abs_difference={metric: max(
+            item["max_metric_abs_difference"][metric] for item in symmetry)
+            for metric in metrics},
+    ))
+
+
 def plot_interpolations(output):
     """Write tidy results and curves after averaging pairs within each seed."""
     import csv

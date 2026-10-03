@@ -52,6 +52,23 @@ def main():
                                default="auto")
     interpolation.add_argument("--data-root", type=Path, default=ROOT / "data")
     interpolation.add_argument("--download", action="store_true")
+    independent = commands.add_parser(
+        "interpolate-independent",
+        help="evaluate branch endpoints descended from different initializations",
+    )
+    independent.add_argument("--source-dir", type=Path,
+                             default=ROOT / "results/mnist/branches_2epoch")
+    independent.add_argument("--output-dir", type=Path,
+                             default=ROOT / "results/mnist/interpolations_independent_branch0")
+    independent.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    independent.add_argument("--models", choices=("eq", "cnn"), nargs="+",
+                             default=["eq", "cnn"])
+    independent.add_argument("--branch", type=int, default=0)
+    independent.add_argument("--steps", type=int, default=11)
+    independent.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"),
+                             default="auto")
+    independent.add_argument("--data-root", type=Path, default=ROOT / "data")
+    independent.add_argument("--download", action="store_true")
     evaluation = commands.add_parser("evaluate", help="evaluate one saved checkpoint")
     evaluation.add_argument("--checkpoint", type=Path, required=True)
     evaluation.add_argument("--split", choices=("validation", "test"), default="validation")
@@ -125,6 +142,10 @@ def main():
         run.interpolate_branches(args.source_dir, args.output_dir, args.data_root,
                                  select_device(args.device), args.seeds, args.models,
                                  args.branches, args.steps, args.download)
+    elif args.command == "interpolate-independent":
+        run.interpolate_independent(args.source_dir, args.output_dir, args.data_root,
+                                    select_device(args.device), args.seeds, args.models,
+                                    args.branch, args.steps, args.download)
     elif args.command == "plot":
         run.plot(args.output_dir)
 
