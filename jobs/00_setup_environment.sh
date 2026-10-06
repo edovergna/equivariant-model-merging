@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=equi-mm-setup
-#SBATCH --partition=cbuild
+#SBATCH --partition=rome
 #SBATCH --time=01:00:00
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=16G

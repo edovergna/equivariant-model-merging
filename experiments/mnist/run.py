@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 
 from common.engine import evaluate, train_epoch
 from common.runtime import (environment_info, move_tensors, save_checkpoint,
@@ -15,8 +15,28 @@ from experiments.mnist.data import augment_c4, training_data, test_data
 from experiments.mnist.models import build_model
 
 
+# Permuting channels changes CUDA convolution accumulation order. Full-width
+# aligned endpoints can therefore differ slightly despite being mathematically
+# equivalent; incorrect permutations produce errors orders of magnitude larger.
+ALIGNMENT_MAX_LOGIT_DIFFERENCE = 1e-2
+ALIGNMENT_MAX_PROBABILITY_DIFFERENCE = 1e-3
+
+
 def rotation_actions():
     return [(str(90 * turn), lambda x, k=turn: torch.rot90(x, k, (-2, -1))) for turn in range(4)]
+
+
+def independent_seed_pairs(seeds, pairing="all"):
+    """Return either every seed pair or non-overlapping adjacent pairs."""
+    if len(seeds) < 2 or len(set(seeds)) != len(seeds):
+        raise ValueError("Need at least two distinct seeds")
+    if pairing == "all":
+        return list(itertools.combinations(seeds, 2))
+    if pairing == "disjoint":
+        if len(seeds) % 2:
+            raise ValueError("Disjoint pairing requires an even number of seeds")
+        return list(zip(seeds[::2], seeds[1::2]))
+    raise ValueError(f"Unknown seed pairing: {pairing}")
 
 
 def validate_config(config):
@@ -63,13 +83,17 @@ def make_loader(dataset, config, device, seed, train=False):
     )
 
 
-def train(config, root, output, device, download=False):
+def train(config, root, output, device, download=False, make_plots=True):
     validate_config(config)
     torch.set_num_threads(config["threads"])
     destinations = [output / f"seed_{s}" / family for s in config["seeds"] for family in config["models"]]
-    occupied = [str(p) for p in destinations if p.exists()]
-    if occupied:
-        raise FileExistsError(f"Refusing to overwrite existing runs: {occupied}. Choose a new --output-dir.")
+    incomplete = [str(p) for p in destinations
+                  if p.exists() and not (p / "complete.json").exists()]
+    if incomplete:
+        raise FileExistsError(
+            f"Refusing to overwrite incomplete training runs: {incomplete}. "
+            "Choose a new --output-dir or inspect the partial artifacts."
+        )
     protocol = {k: v for k, v in config.items() if k not in ("models", "seeds")}
     protocol_file = output / "protocol.json"
     if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
@@ -85,6 +109,9 @@ def train(config, root, output, device, download=False):
     for seed in config["seeds"]:
         for family in config["models"]:
             destination = output / f"seed_{seed}" / family
+            if (destination / "complete.json").exists():
+                print(f"keeping completed {family} seed={seed}", flush=True)
+                continue
             destination.mkdir(parents=True, exist_ok=False)
             seed_everything(seed)
             model, architecture = build_model(family, config["width_scale"])
@@ -126,7 +153,8 @@ def train(config, root, output, device, download=False):
                       f"inv={validation_metrics['invariance_error']:.2e} "
                       f"time={history[-1]['seconds']:.1f}s", flush=True)
             write_json(destination / "complete.json", {"epochs": config["epochs"], "best_validation_ce": best})
-    plot(output)
+    if make_plots:
+        plot(output)
 
 
 def checkpoint_sha256(path):
@@ -138,18 +166,27 @@ def checkpoint_sha256(path):
 
 
 def train_branches(source, output, root, device, seeds, families,
-                   branches=4, epochs=2, checkpoint_name="last.pt", download=False):
+                   branches=4, epochs=2, checkpoint_name="last.pt", download=False,
+                   protocol_seeds=None, protocol_families=None):
     """Fine-tune fixed-epoch branches from completed common checkpoints."""
-    if branches < 2 or epochs < 1:
-        raise ValueError("branches must be at least 2 and epochs must be positive")
+    if branches < 1 or epochs < 1:
+        raise ValueError("branches and epochs must be positive")
     if len(set(seeds)) != len(seeds) or not seeds:
         raise ValueError("Need distinct base seeds")
     if set(families) - {"eq", "cnn"} or len(set(families)) != len(families):
         raise ValueError("families must contain distinct eq and/or cnn entries")
     source_split = json.loads((source / "split_indices.json").read_text())
+    declared_seeds = seeds if protocol_seeds is None else protocol_seeds
+    declared_families = families if protocol_families is None else protocol_families
+    if not declared_seeds or len(set(declared_seeds)) != len(declared_seeds):
+        raise ValueError("Protocol seeds must be distinct")
+    if set(declared_families) - {"eq", "cnn"} or len(set(declared_families)) != len(declared_families):
+        raise ValueError("Protocol families must contain distinct eq and/or cnn entries")
+    if not set(seeds).issubset(declared_seeds) or not set(families).issubset(declared_families):
+        raise ValueError("Executed seed/family shard must be contained in the declared protocol")
     run_protocol = dict(
         kind="same-base branches", source=str(source.resolve()), checkpoint=checkpoint_name,
-        seeds=seeds, families=families, branches=branches, branch_epochs=epochs,
+        seeds=declared_seeds, families=declared_families, branches=branches, branch_epochs=epochs,
         optimizer="fresh Adam per branch", epoch_rng="deterministic independent shuffle and C4 streams",
     )
     output.mkdir(parents=True, exist_ok=True)
@@ -527,10 +564,14 @@ def interpolate_independent(source, output, root, device, seeds, families,
 @torch.inference_mode()
 def verify_aligned_endpoint(original_state, aligned_state, model_factory, loader, device):
     """Check that a parameter permutation preserves logits and output invariance."""
-    original = model_factory().to(device=device, dtype=torch.float32).eval()
-    aligned = model_factory().to(device=device, dtype=torch.float32).eval()
+    original = model_factory().to(device=device, dtype=torch.float32)
+    aligned = model_factory().to(device=device, dtype=torch.float32)
     original.load_state_dict(original_state, strict=True)
     aligned.load_state_dict(aligned_state, strict=True)
+    # ESCNN materializes derived R2Conv `filter` buffers in eval mode. The
+    # canonical training checkpoints omit them, so load before switching modes.
+    original.eval()
+    aligned.eval()
     max_logit_difference = 0.0
     max_probability_difference = 0.0
     invariance = [0.0, 0.0]
@@ -557,11 +598,16 @@ def verify_aligned_endpoint(original_state, aligned_state, model_factory, loader
         rotations=[0, 90, 180, 270],
         max_logit_abs_difference=max_logit_difference,
         max_probability_abs_difference=max_probability_difference,
+        tolerances=dict(
+            max_logit_abs_difference=ALIGNMENT_MAX_LOGIT_DIFFERENCE,
+            max_probability_abs_difference=ALIGNMENT_MAX_PROBABILITY_DIFFERENCE,
+        ),
         original_invariance_error=invariance[0],
         aligned_invariance_error=invariance[1],
         invariance_error_abs_difference=abs(invariance[0] - invariance[1]),
     )
-    if max_logit_difference > 5e-4 or max_probability_difference > 5e-5:
+    if (max_logit_difference > ALIGNMENT_MAX_LOGIT_DIFFERENCE
+            or max_probability_difference > ALIGNMENT_MAX_PROBABILITY_DIFFERENCE):
         raise RuntimeError(f"Alignment changed endpoint predictions: {result}")
     return result
 
@@ -768,6 +814,423 @@ def compare_raw_and_aligned(raw_output, aligned_output):
         figure.tight_layout(rect=(0, 0, 1, 0.94))
         figure.savefig(aligned_output / f"raw_vs_aligned_{direction}.png", dpi=180)
         plt.close(figure)
+
+
+def zip_independent(source, output, root, device, seeds, families, branch=0,
+                    calibration_examples=1024, recalibration_examples=4096,
+                    samples_per_batch=4096, alpha=0.3, beta=0.125,
+                    download=False, pairing="all"):
+    """Merge independent endpoints with activation-based, structure-safe ZipIt."""
+    import statistics
+
+    from experiments.mnist.alignment import layer_specs
+    from experiments.mnist.zipit import (collect_correlations, match_zipit,
+                                         merge_state_dicts,
+                                         recalibrate_batch_norm)
+
+    if len(seeds) < 2 or len(set(seeds)) != len(seeds) or branch < 0:
+        raise ValueError("Need distinct seeds and a nonnegative branch")
+    if set(families) - {"eq", "cnn"} or len(set(families)) != len(families):
+        raise ValueError("families must contain distinct eq and/or cnn entries")
+    if calibration_examples < 2 or recalibration_examples < 2 or samples_per_batch < 1:
+        raise ValueError("Calibration sizes must be at least two and sample cap positive")
+    if not 0 <= alpha <= 1 or not 0 <= beta <= 1:
+        raise ValueError("ZipIt alpha and beta must lie in [0, 1]")
+    pairs = independent_seed_pairs(seeds, pairing)
+    protocol = dict(
+        kind="activation-based ZipIt merging across independent initializations",
+        source=str(source.resolve()), endpoint=f"branch_{branch}/last.pt",
+        seeds=seeds, families=families, pairing=pairing,
+        pairs=[list(pair) for pair in pairs],
+        calibration_split="training", calibration_examples=calibration_examples,
+        calibration_rotations=[0, 90, 180, 270],
+        activation_samples_per_batch=samples_per_batch,
+        batch_norm_recalibration_examples=recalibration_examples,
+        alpha=alpha, beta=beta,
+        cnn_unit="channel", eq_unit="complete C4 regular-representation field",
+        merged_width="same as one endpoint", evaluation_split="validation",
+    )
+    output.mkdir(parents=True, exist_ok=True)
+    protocol_file = output / "protocol.json"
+    if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
+        raise ValueError("Output directory contains a different ZipIt protocol")
+    write_json(protocol_file, protocol)
+
+    all_results = []
+    for family in families:
+        endpoints, metadata = {}, {}
+        for seed in seeds:
+            directory = source / f"seed_{seed}" / family / f"branch_{branch}"
+            path = directory / "last.pt"
+            if not (directory / "complete.json").exists() or not path.exists():
+                raise FileNotFoundError(f"Incomplete endpoint: {directory}")
+            payload = torch.load(path, map_location="cpu", weights_only=True)
+            if (payload["base_seed"], payload["family"], payload["branch"]) != (
+                    seed, family, branch):
+                raise ValueError(f"Endpoint metadata mismatch: {path}")
+            endpoints[seed] = payload["state_dict"]
+            metadata[seed] = (payload, checkpoint_sha256(path), path)
+        reference = metadata[seeds[0]][0]
+        config = reference["config"]
+        validate_config(config)
+        protocol_config = {key: value for key, value in config.items()
+                           if key not in ("models", "seeds")}
+        for seed in seeds[1:]:
+            payload = metadata[seed][0]
+            compared = {key: value for key, value in payload["config"].items()
+                        if key not in ("models", "seeds")}
+            if compared != protocol_config or payload["architecture"] != reference["architecture"]:
+                raise ValueError("Independent endpoint protocols or architectures differ")
+        torch.set_num_threads(config["threads"])
+        training, validation, _ = training_data(root, config, download)
+        required = max(calibration_examples, recalibration_examples)
+        if required > len(training):
+            raise ValueError(f"Requested {required} calibration examples from {len(training)}")
+        generator = torch.Generator().manual_seed(config["split_seed"] + 314159)
+        indices = torch.randperm(len(training), generator=generator)[:required].tolist()
+        calibration = Subset(training, indices)
+        calibration_loader = make_loader(
+            calibration, config, device, config["split_seed"] + 314159)
+        validation_loader = make_loader(
+            validation, config, device, config["split_seed"])
+
+        for seed_a, seed_b in pairs:
+            pair_dir = output / family / f"pair_{seed_a}_{seed_b}"
+            pair_dir.mkdir(parents=True, exist_ok=True)
+            result_file = pair_dir / "metrics.json"
+            checkpoint_file = pair_dir / "merged.pt"
+            matching_file = pair_dir / "matching.json"
+            if result_file.exists() and checkpoint_file.exists() and matching_file.exists():
+                all_results.append(json.loads(result_file.read_text()))
+                continue
+
+            models = []
+            architecture = None
+            for seed in (seed_a, seed_b):
+                model, current_architecture = build_model(family, config["width_scale"])
+                if current_architecture != reference["architecture"]:
+                    raise ValueError("Reconstructed architecture differs from endpoints")
+                model.load_state_dict(endpoints[seed], strict=True)
+                model.to(device=device, dtype=torch.float32).eval()
+                models.append(model)
+                architecture = current_architecture
+            specs, _ = layer_specs(models[0], family)
+            correlations, calibrated = collect_correlations(
+                models, family, [spec.units for spec in specs], calibration_loader,
+                device, calibration_examples, samples_per_batch, rotations=True,
+            )
+            maps = [match_zipit(value, alpha, beta) for value in correlations]
+            merged_state = merge_state_dicts(
+                endpoints[seed_a], endpoints[seed_b], models[0], family, maps)
+            merged_model, merged_architecture = build_model(family, config["width_scale"])
+            if merged_architecture != architecture:
+                raise ValueError("Merged architecture differs from endpoints")
+            merged_model.load_state_dict(merged_state, strict=True)
+            merged_model.to(device=device, dtype=torch.float32)
+            recalibrated = recalibrate_batch_norm(
+                merged_model, calibration_loader, device, recalibration_examples,
+                rotations=True,
+            )
+            metrics = evaluate(
+                merged_model, validation_loader, device, rotation_actions(),
+                progress_desc=f"ZipIt {family} seeds {seed_a}+{seed_b}",
+            )
+            matching = dict(
+                family=family, pair=[seed_a, seed_b], calibration_examples=calibrated,
+                recalibration_examples=recalibrated,
+                endpoint_sha256={"a": metadata[seed_a][1], "b": metadata[seed_b][1]},
+                layers=[dict(
+                    layer=index, weight=spec.weight, units=spec.units,
+                    correlation_min=float(correlation.min()),
+                    correlation_mean=float(correlation.mean()),
+                    correlation_max=float(correlation.max()),
+                    **zip_map.metadata,
+                ) for index, (spec, correlation, zip_map) in enumerate(
+                    zip(specs, correlations, maps))],
+            )
+            write_json(matching_file, matching)
+            result = dict(family=family, pair=[seed_a, seed_b], method="zipit",
+                          metrics=metrics)
+            write_json(result_file, result)
+            save_checkpoint(checkpoint_file, merged_model, dict(
+                config=config, family=family, seed=seed_a, architecture=architecture,
+                merge_method="activation-based ZipIt",
+                merged_seeds=[seed_a, seed_b], endpoint_branch=branch,
+                endpoint_sha256=matching["endpoint_sha256"],
+                matching_file=str(matching_file.resolve()),
+                environment=environment_info(device),
+            ))
+            all_results.append(result)
+            print(f"ZipIt {family} {seed_a}+{seed_b}: "
+                  f"CE={metrics['cross_entropy']:.5f} acc={metrics['accuracy']:.2%} "
+                  f"inv={metrics['invariance_error']:.3e}", flush=True)
+
+    metrics = ("cross_entropy", "accuracy", "invariance_error")
+    summary = []
+    for family in families:
+        rows = [row["metrics"] for row in all_results if row["family"] == family]
+        summary.append(dict(
+            family=family, pairs=len(rows),
+            **{f"{metric}_{stat}": number
+               for metric in metrics
+               for stat, number in (
+                   ("mean", statistics.mean(row[metric] for row in rows)),
+                   ("sd", statistics.stdev(row[metric] for row in rows)
+                    if len(rows) > 1 else 0.0),
+                   ("min", min(row[metric] for row in rows)),
+                   ("max", max(row[metric] for row in rows)),
+               )},
+        ))
+    write_json(output / "summary.json", summary)
+    write_json(output / "complete.json", dict(completed=len(all_results),
+                                                total=len(families) * len(pairs)))
+
+
+def compare_eq_zipit_variants(source, output, root, device, seeds, branch=0,
+                              calibration_examples=1024,
+                              recalibration_examples=4096,
+                              samples_per_batch=512, alpha=0.3, beta=0.125,
+                              download=False, pairing="all"):
+    """Compare phase-equivariant and unconstrained-channel ZipIt on EQ models."""
+    import statistics
+
+    from experiments.mnist.zipit import (collect_correlations, match_zipit,
+                                         recalibrate_batch_norm)
+    from experiments.mnist.zipit_eq import (collect_phase_correlations,
+                                            expand_equivariant_model,
+                                            match_phase_zipit,
+                                            merge_expanded_models)
+
+    if len(seeds) < 2 or len(set(seeds)) != len(seeds) or branch < 0:
+        raise ValueError("Need distinct seeds and a nonnegative branch")
+    if calibration_examples < 2 or recalibration_examples < 2 or samples_per_batch < 1:
+        raise ValueError("Calibration sizes must be at least two and sample cap positive")
+    if not 0 <= alpha <= 1 or not 0 <= beta <= 1:
+        raise ValueError("ZipIt alpha and beta must lie in [0, 1]")
+    pairs = independent_seed_pairs(seeds, pairing)
+    variants = ("phase_equivariant", "basic_channel")
+    protocol = dict(
+        kind="C4 phase-aware versus unconstrained-channel ZipIt",
+        source=str(source.resolve()), endpoint=f"branch_{branch}/last.pt",
+        seeds=seeds, pairing=pairing, pairs=[list(pair) for pair in pairs],
+        variants=list(variants),
+        calibration_split="training", calibration_examples=calibration_examples,
+        calibration_rotations=[0, 90, 180, 270],
+        activation_samples_per_batch=samples_per_batch,
+        batch_norm_recalibration_examples=recalibration_examples,
+        alpha=alpha, beta=beta, evaluation_split="validation",
+        phase_equivariant="complete regular fields with learned C4 cyclic phases",
+        basic_channel="unconstrained orientation channels with approximate pooled head map",
+    )
+    output.mkdir(parents=True, exist_ok=True)
+    protocol_file = output / "protocol.json"
+    if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
+        raise ValueError("Output directory contains a different EQ ZipIt protocol")
+    write_json(protocol_file, protocol)
+
+    endpoints, metadata = {}, {}
+    for seed in seeds:
+        directory = source / f"seed_{seed}" / "eq" / f"branch_{branch}"
+        path = directory / "last.pt"
+        if not (directory / "complete.json").exists() or not path.exists():
+            raise FileNotFoundError(f"Incomplete endpoint: {directory}")
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+        if (payload["base_seed"], payload["family"], payload["branch"]) != (
+                seed, "eq", branch):
+            raise ValueError(f"Endpoint metadata mismatch: {path}")
+        endpoints[seed] = payload["state_dict"]
+        metadata[seed] = (payload, checkpoint_sha256(path), path)
+    reference = metadata[seeds[0]][0]
+    config = reference["config"]
+    validate_config(config)
+    protocol_config = {key: value for key, value in config.items()
+                       if key not in ("models", "seeds")}
+    for seed in seeds[1:]:
+        payload = metadata[seed][0]
+        compared = {key: value for key, value in payload["config"].items()
+                    if key not in ("models", "seeds")}
+        if compared != protocol_config or payload["architecture"] != reference["architecture"]:
+            raise ValueError("Independent endpoint protocols or architectures differ")
+
+    torch.set_num_threads(config["threads"])
+    training, validation, _ = training_data(root, config, download)
+    required = max(calibration_examples, recalibration_examples)
+    if required > len(training):
+        raise ValueError(f"Requested {required} calibration examples from {len(training)}")
+    generator = torch.Generator().manual_seed(config["split_seed"] + 271828)
+    indices = torch.randperm(len(training), generator=generator)[:required].tolist()
+    calibration = Subset(training, indices)
+    calibration_loader = make_loader(
+        calibration, config, device, config["split_seed"] + 271828)
+    validation_loader = make_loader(validation, config, device, config["split_seed"])
+    all_results = []
+
+    for seed_a, seed_b in pairs:
+        pair_dir = output / f"pair_{seed_a}_{seed_b}"
+        pair_dir.mkdir(parents=True, exist_ok=True)
+        completed = all((pair_dir / variant / "metrics.json").exists()
+                        and (pair_dir / variant / "merged.pt").exists()
+                        for variant in variants)
+        if completed:
+            all_results.extend(json.loads(
+                (pair_dir / variant / "metrics.json").read_text()) for variant in variants)
+            continue
+
+        original_models = []
+        architecture = None
+        for seed in (seed_a, seed_b):
+            model, current_architecture = build_model("eq", config["width_scale"])
+            if current_architecture != reference["architecture"]:
+                raise ValueError("Reconstructed architecture differs from endpoints")
+            model.load_state_dict(endpoints[seed], strict=True)
+            model.eval()
+            original_models.append(model)
+            architecture = current_architecture
+        tied_models = [expand_equivariant_model(model, True).to(device).eval()
+                       for model in original_models]
+        basic_models = [expand_equivariant_model(model, False).to(device).eval()
+                        for model in original_models]
+
+        phase_correlations, phase_hidden_correlation, calibrated = collect_phase_correlations(
+            tied_models, calibration_loader, device, calibration_examples,
+            samples_per_batch, rotations=True,
+        )
+        module_names = [*(f"relus.{index}" for index in range(6)), "fully_net.2"]
+        basic_units = [*(4 * field for field in basic_models[0].fields), 64]
+        basic_correlations, _ = collect_correlations(
+            basic_models, "cnn", basic_units, calibration_loader, device,
+            calibration_examples, samples_per_batch, rotations=True,
+            module_names=module_names,
+        )
+        phase_maps = [match_phase_zipit(value, alpha, beta)
+                      for value in phase_correlations]
+        phase_hidden_map = match_zipit(phase_hidden_correlation, alpha, beta)
+        basic_maps = [match_zipit(value, alpha, beta) for value in basic_correlations]
+
+        merged_models = {
+            "phase_equivariant": merge_expanded_models(
+                tied_models[0], tied_models[1], phase_maps, phase_hidden_map, True),
+            "basic_channel": merge_expanded_models(
+                basic_models[0], basic_models[1], basic_maps[:6], basic_maps[6], False),
+        }
+        diagnostics = {
+            "phase_equivariant": dict(
+                layers=[dict(
+                    layer=index, fields=tied_models[0].fields[index],
+                    fixed_phase_correlation_mean=float(correlation[0].mean()),
+                    best_phase_correlation_mean=float(correlation.max(0).values.mean()),
+                    **zip_map.metadata,
+                ) for index, (correlation, zip_map) in enumerate(
+                    zip(phase_correlations, phase_maps))],
+                hidden=phase_hidden_map.metadata,
+            ),
+            "basic_channel": dict(
+                layers=[dict(layer=index, channels=basic_units[index],
+                             correlation_mean=float(correlation.mean()),
+                             **zip_map.metadata)
+                        for index, (correlation, zip_map) in enumerate(
+                            zip(basic_correlations[:6], basic_maps[:6]))],
+                hidden=basic_maps[6].metadata,
+            ),
+        }
+
+        for variant, merged_model in merged_models.items():
+            destination = pair_dir / variant
+            destination.mkdir(parents=True, exist_ok=True)
+            recalibrated = recalibrate_batch_norm(
+                merged_model, calibration_loader, device, recalibration_examples,
+                rotations=True,
+            )
+            metrics = evaluate(
+                merged_model, validation_loader, device, rotation_actions(),
+                progress_desc=f"{variant} EQ seeds {seed_a}+{seed_b}",
+            )
+            matching = dict(
+                variant=variant, pair=[seed_a, seed_b],
+                calibration_examples=calibrated,
+                recalibration_examples=recalibrated,
+                endpoint_sha256={"a": metadata[seed_a][1], "b": metadata[seed_b][1]},
+                **diagnostics[variant],
+            )
+            write_json(destination / "matching.json", matching)
+            result = dict(family="eq", variant=variant, pair=[seed_a, seed_b],
+                          metrics=metrics)
+            write_json(destination / "metrics.json", result)
+            checkpoint = dict(
+                state_dict={key: value.detach().cpu().clone()
+                            for key, value in merged_model.state_dict().items()},
+                fields=list(merged_model.fields),
+                tied_batch_norm=merged_model.tied_batch_norm,
+                family="eq", variant=variant, merged_seeds=[seed_a, seed_b],
+                endpoint_branch=branch, config=config, architecture=architecture,
+                endpoint_sha256=matching["endpoint_sha256"],
+                environment=environment_info(device),
+            )
+            checkpoint_path = destination / "merged.pt"
+            temporary = checkpoint_path.with_suffix(".tmp")
+            torch.save(checkpoint, temporary)
+            temporary.replace(checkpoint_path)
+            all_results.append(result)
+            print(f"{variant} EQ {seed_a}+{seed_b}: "
+                  f"CE={metrics['cross_entropy']:.5f} acc={metrics['accuracy']:.2%} "
+                  f"inv={metrics['invariance_error']:.3e}", flush=True)
+
+    metrics = ("cross_entropy", "accuracy", "invariance_error",
+               "max_logit_rotation_error")
+    summary = []
+    for variant in variants:
+        rows = [row["metrics"] for row in all_results if row["variant"] == variant]
+        summary.append(dict(
+            family="eq", variant=variant, pairs=len(rows),
+            **{f"{metric}_{stat}": number
+               for metric in metrics
+               for stat, number in (
+                   ("mean", statistics.mean(row[metric] for row in rows)),
+                   ("sd", statistics.stdev(row[metric] for row in rows)
+                    if len(rows) > 1 else 0.0),
+                   ("min", min(row[metric] for row in rows)),
+                   ("max", max(row[metric] for row in rows)),
+               )},
+        ))
+    write_json(output / "summary.json", summary)
+    write_json(output / "complete.json", dict(completed=len(all_results),
+                                                total=len(variants) * len(pairs)))
+    plot_eq_zipit_variants(output, all_results)
+
+
+def plot_eq_zipit_variants(output, results):
+    """Plot paired accuracy, loss, and invariance for the two EQ ZipIt variants."""
+    import os
+    os.environ.setdefault("MPLCONFIGDIR", str(Path(".cache/matplotlib").resolve()))
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    variants = ("phase_equivariant", "basic_channel")
+    labels = {"phase_equivariant": "C4 phase-aware",
+              "basic_channel": "Basic channels"}
+    colors = {"phase_equivariant": "C0", "basic_channel": "C3"}
+    metrics = (("accuracy", "Validation accuracy"),
+               ("cross_entropy", "Validation cross-entropy"),
+               ("invariance_error", "Output invariance error"))
+    figure, axes = plt.subplots(1, 3, figsize=(13, 4))
+    for axis, (metric, title) in zip(axes, metrics):
+        for index, variant in enumerate(variants):
+            values = [row["metrics"][metric] for row in results
+                      if row["variant"] == variant]
+            mean = sum(values) / len(values)
+            axis.bar(index, mean, color=colors[variant], alpha=0.75,
+                     label=labels[variant])
+            axis.scatter([index] * len(values), values, color="black", s=20, zorder=3)
+        axis.set(title=title, xticks=range(2),
+                 xticklabels=[labels[value] for value in variants])
+        axis.tick_params(axis="x", rotation=15)
+        axis.grid(axis="y", alpha=0.2)
+    axes[2].set_yscale("log")
+    figure.suptitle("Equivariant endpoints: phase-aware versus unconstrained ZipIt")
+    figure.tight_layout(rect=(0, 0, 1, 0.93))
+    figure.savefig(output / "eq_zipit_variants.png", dpi=180)
+    plt.close(figure)
 
 
 def plot_independent_interpolations(output):

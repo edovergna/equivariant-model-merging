@@ -19,6 +19,8 @@ def main():
     training.add_argument("--seeds", type=int, nargs="+")
     training.add_argument("--epochs", type=int)
     training.add_argument("--width-scale", type=float)
+    training.add_argument("--skip-plot", action="store_true",
+                          help="skip shared summary plots (useful for parallel shards)")
     for command in (training,):
         command.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
         command.add_argument("--data-root", type=Path, default=ROOT / "data")
@@ -33,6 +35,10 @@ def main():
     branches.add_argument("--branches", type=int, default=4)
     branches.add_argument("--epochs", type=int, default=2)
     branches.add_argument("--checkpoint", choices=("last.pt", "best.pt"), default="last.pt")
+    branches.add_argument("--protocol-seeds", type=int, nargs="+",
+                          help="full seed set declared by parallel shards")
+    branches.add_argument("--protocol-models", choices=("eq", "cnn"), nargs="+",
+                          help="full family set declared by parallel shards")
     branches.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
     branches.add_argument("--data-root", type=Path, default=ROOT / "data")
     branches.add_argument("--download", action="store_true")
@@ -88,6 +94,48 @@ def main():
                          default="auto")
     aligned.add_argument("--data-root", type=Path, default=ROOT / "data")
     aligned.add_argument("--download", action="store_true")
+    zipped = commands.add_parser(
+        "zip-independent",
+        help="activation-match and ZipIt-merge endpoints from different initializations",
+    )
+    zipped.add_argument("--source-dir", type=Path,
+                        default=ROOT / "results/mnist/branches_2epoch")
+    zipped.add_argument("--output-dir", type=Path,
+                        default=ROOT / "results/mnist/zipit_branch0")
+    zipped.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    zipped.add_argument("--models", choices=("eq", "cnn"), nargs="+",
+                        default=["eq", "cnn"])
+    zipped.add_argument("--branch", type=int, default=0)
+    zipped.add_argument("--calibration-examples", type=int, default=1024)
+    zipped.add_argument("--recalibration-examples", type=int, default=4096)
+    zipped.add_argument("--samples-per-batch", type=int, default=4096)
+    zipped.add_argument("--alpha", type=float, default=0.3)
+    zipped.add_argument("--beta", type=float, default=0.125)
+    zipped.add_argument("--pairing", choices=("all", "disjoint"), default="all")
+    zipped.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"),
+                        default="auto")
+    zipped.add_argument("--data-root", type=Path, default=ROOT / "data")
+    zipped.add_argument("--download", action="store_true")
+    eq_zipped = commands.add_parser(
+        "zip-eq-variants",
+        help="compare phase-equivariant and unconstrained-channel ZipIt on EQ endpoints",
+    )
+    eq_zipped.add_argument("--source-dir", type=Path,
+                           default=ROOT / "results/mnist/branches_2epoch")
+    eq_zipped.add_argument("--output-dir", type=Path,
+                           default=ROOT / "results/mnist/zipit_eq_variants_branch0")
+    eq_zipped.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    eq_zipped.add_argument("--branch", type=int, default=0)
+    eq_zipped.add_argument("--calibration-examples", type=int, default=1024)
+    eq_zipped.add_argument("--recalibration-examples", type=int, default=4096)
+    eq_zipped.add_argument("--samples-per-batch", type=int, default=512)
+    eq_zipped.add_argument("--alpha", type=float, default=0.3)
+    eq_zipped.add_argument("--beta", type=float, default=0.125)
+    eq_zipped.add_argument("--pairing", choices=("all", "disjoint"), default="all")
+    eq_zipped.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"),
+                           default="auto")
+    eq_zipped.add_argument("--data-root", type=Path, default=ROOT / "data")
+    eq_zipped.add_argument("--download", action="store_true")
     evaluation = commands.add_parser("evaluate", help="evaluate one saved checkpoint")
     evaluation.add_argument("--checkpoint", type=Path, required=True)
     evaluation.add_argument("--split", choices=("validation", "test"), default="validation")
@@ -143,7 +191,8 @@ def main():
         for key in ("models", "seeds", "epochs", "width_scale"):
             if getattr(args, key) is not None:
                 config[key] = getattr(args, key)
-        run.train(config, args.data_root, args.output_dir, select_device(args.device), args.download)
+        run.train(config, args.data_root, args.output_dir, select_device(args.device),
+                  args.download, make_plots=not args.skip_plot)
     elif args.command == "evaluate":
         run.evaluate_checkpoint(args.checkpoint, args.data_root, select_device(args.device), args.split, args.download)
     elif args.command == "predict":
@@ -156,7 +205,8 @@ def main():
     elif args.command == "branch":
         run.train_branches(args.source_dir, args.output_dir, args.data_root,
                            select_device(args.device), args.seeds, args.models,
-                           args.branches, args.epochs, args.checkpoint, args.download)
+                           args.branches, args.epochs, args.checkpoint, args.download,
+                           args.protocol_seeds, args.protocol_models)
     elif args.command == "interpolate":
         run.interpolate_branches(args.source_dir, args.output_dir, args.data_root,
                                  select_device(args.device), args.seeds, args.models,
@@ -170,6 +220,22 @@ def main():
             args.source_dir, args.output_dir, args.raw_output_dir, args.data_root,
             select_device(args.device), args.seeds, args.models,
             args.branch, args.steps, args.download,
+        )
+    elif args.command == "zip-independent":
+        run.zip_independent(
+            args.source_dir, args.output_dir, args.data_root,
+            select_device(args.device), args.seeds, args.models, args.branch,
+            args.calibration_examples, args.recalibration_examples,
+            args.samples_per_batch, args.alpha, args.beta, args.download,
+            args.pairing,
+        )
+    elif args.command == "zip-eq-variants":
+        run.compare_eq_zipit_variants(
+            args.source_dir, args.output_dir, args.data_root,
+            select_device(args.device), args.seeds, args.branch,
+            args.calibration_examples, args.recalibration_examples,
+            args.samples_per_batch, args.alpha, args.beta, args.download,
+            args.pairing,
         )
     elif args.command == "plot":
         run.plot(args.output_dir)

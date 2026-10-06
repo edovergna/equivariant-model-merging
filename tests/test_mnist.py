@@ -13,7 +13,13 @@ from experiments.mnist.data import augment_c4, stratified_indices, training_data
 from experiments.mnist.models import build_model, count_parameters
 from experiments.mnist.alignment import apply_permutations, layer_specs
 from experiments.mnist.run import (interpolate_state_dict, rotation_actions,
-                                   state_max_abs_difference)
+                                   state_max_abs_difference, verify_aligned_endpoint,
+                                   independent_seed_pairs)
+from experiments.mnist.zipit import (ZipMap, collect_correlations, match_zipit,
+                                     merge_state_dicts)
+from experiments.mnist.zipit_eq import (expand_equivariant_model,
+                                        match_phase_zipit,
+                                        merge_expanded_models)
 
 
 class MnistTests(unittest.TestCase):
@@ -67,6 +73,16 @@ class MnistTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             interpolate_state_dict(left, {**right, "count": torch.tensor(8)}, 0.5)
 
+    def test_independent_seed_pairing(self):
+        seeds = list(range(10))
+        self.assertEqual(len(independent_seed_pairs(seeds, "all")), 45)
+        self.assertEqual(
+            independent_seed_pairs(seeds, "disjoint"),
+            [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)],
+        )
+        with self.assertRaises(ValueError):
+            independent_seed_pairs([0, 1, 2], "disjoint")
+
     def test_hidden_permutations_preserve_predictions(self):
         images = torch.randn(4, 1, 29, 29)
         for family in ("cnn", "eq"):
@@ -85,6 +101,141 @@ class MnistTests(unittest.TestCase):
                 actual = other(images)
             torch.testing.assert_close(actual, expected, atol=2e-5, rtol=2e-4)
 
+    def test_zipit_matches_correlated_features_across_models(self):
+        correlation = torch.eye(4)
+        correlation[0, 3] = correlation[3, 0] = 0.9
+        correlation[1, 2] = correlation[2, 1] = 0.8
+
+        result = match_zipit(correlation, alpha=0.0, beta=0.0)
+
+        clusters = {frozenset(torch.where(result.unmerge[:, column] > 0)[0].tolist())
+                    for column in range(2)}
+        self.assertEqual(clusters, {frozenset((0, 3)), frozenset((1, 2))})
+        torch.testing.assert_close(result.merge @ result.unmerge, torch.eye(2))
+        self.assertEqual(result.metadata["within_model_merges"], [0, 0])
+
+    def test_zipit_collects_layer_correlations_for_both_families(self):
+        loader = DataLoader(
+            TensorDataset(torch.randn(2, 1, 29, 29), torch.zeros(2, dtype=torch.long)),
+            batch_size=2,
+        )
+        for family in ("cnn", "eq"):
+            with self.subTest(family=family):
+                models = [build_model(family, 0.125)[0].eval() for _ in range(2)]
+                specs, _ = layer_specs(models[0], family)
+
+                correlations, seen = collect_correlations(
+                    models, family, [spec.units for spec in specs], loader,
+                    torch.device("cpu"), max_examples=2, samples_per_batch=32,
+                    rotations=False,
+                )
+
+                self.assertEqual(seen, 2)
+                self.assertEqual(len(correlations), len(specs))
+                for correlation, spec in zip(correlations, specs):
+                    self.assertEqual(correlation.shape, (2 * spec.units, 2 * spec.units))
+                    self.assertTrue(torch.isfinite(correlation).all())
+                    torch.testing.assert_close(correlation, correlation.T)
+
+    def test_identity_zip_preserves_both_model_families(self):
+        for family in ("cnn", "eq"):
+            with self.subTest(family=family):
+                model, _ = build_model(family, 0.125)
+                specs, _ = layer_specs(model, family)
+                maps = []
+                for spec in specs:
+                    identity = torch.eye(spec.units)
+                    maps.append(ZipMap(
+                        merge=torch.cat((0.5 * identity, 0.5 * identity), dim=1),
+                        unmerge=torch.cat((identity, identity), dim=0),
+                        metadata={},
+                    ))
+                state = model.state_dict()
+
+                merged = merge_state_dicts(state, state, model, family, maps)
+
+                self.assertEqual(merged.keys(), state.keys())
+                for key in state:
+                    torch.testing.assert_close(merged[key], state[key])
+                other, _ = build_model(family, 0.125)
+                other.load_state_dict(merged, strict=True)
+
+    def test_field_zip_preserves_eq_invariance(self):
+        seed_everything(0)
+        left, _ = build_model("eq", 0.125)
+        seed_everything(1)
+        right, _ = build_model("eq", 0.125)
+        specs, _ = layer_specs(left, "eq")
+        maps = []
+        generator = torch.Generator().manual_seed(2)
+        for spec in specs:
+            correlation = torch.rand(2 * spec.units, 2 * spec.units,
+                                     generator=generator)
+            correlation = 0.5 * (correlation + correlation.T)
+            correlation.fill_diagonal_(1.0)
+            maps.append(match_zipit(correlation))
+        merged = merge_state_dicts(left.state_dict(), right.state_dict(),
+                                   left, "eq", maps)
+        model, _ = build_model("eq", 0.125)
+        model.load_state_dict(merged, strict=True)
+        model.eval()
+        images = torch.randn(4, 1, 29, 29)
+
+        with torch.no_grad():
+            expected = model(images)
+            for turn in range(1, 4):
+                torch.testing.assert_close(
+                    model(torch.rot90(images, turn, (-2, -1))), expected,
+                    atol=2e-5, rtol=2e-4,
+                )
+
+    def test_expanded_eq_controls_reproduce_endpoint(self):
+        model, _ = build_model("eq", 0.125)
+        model.eval()
+        images = torch.randn(4, 1, 29, 29)
+        with torch.no_grad():
+            expected = model(images)
+            for tied in (True, False):
+                expanded = expand_equivariant_model(model, tied).eval()
+                torch.testing.assert_close(expanded(images), expected)
+
+    def test_phase_zip_preserves_invariance_but_basic_channels_need_not(self):
+        seed_everything(0)
+        original = [build_model("eq", 0.125)[0].eval() for _ in range(2)]
+        tied = [expand_equivariant_model(model, True) for model in original]
+        basic = [expand_equivariant_model(model, False) for model in original]
+        generator = torch.Generator().manual_seed(4)
+        phase_maps, basic_maps = [], []
+        for fields in tied[0].fields:
+            phase_maps.append(match_phase_zipit(
+                torch.rand(4, 2 * fields, 2 * fields, generator=generator)))
+            channels = 4 * fields
+            correlation = torch.rand(2 * channels, 2 * channels, generator=generator)
+            correlation = 0.5 * (correlation + correlation.T)
+            correlation.fill_diagonal_(1.0)
+            basic_maps.append(match_zipit(correlation))
+        hidden = torch.rand(128, 128, generator=generator)
+        hidden = 0.5 * (hidden + hidden.T)
+        hidden.fill_diagonal_(1.0)
+        hidden_map = match_zipit(hidden)
+        phase_model = merge_expanded_models(
+            tied[0], tied[1], phase_maps, hidden_map, True).eval()
+        basic_model = merge_expanded_models(
+            basic[0], basic[1], basic_maps, hidden_map, False).eval()
+        for zip_map in phase_maps:
+            torch.testing.assert_close(
+                zip_map.channel_merge @ zip_map.channel_unmerge,
+                torch.eye(zip_map.channel_merge.shape[0]),
+            )
+        images = torch.randn(4, 1, 29, 29)
+        with torch.no_grad():
+            phase_error = (phase_model(images) - phase_model(
+                torch.rot90(images, 1, (-2, -1)))).abs().max().item()
+            basic_error = (basic_model(images) - basic_model(
+                torch.rot90(images, 1, (-2, -1)))).abs().max().item()
+        self.assertLess(phase_error, 2e-5)
+        self.assertGreater(basic_error, 1e-4)
+
     def test_eval_checkpoint_roundtrip_and_training_mode(self):
         for family in ("eq", "cnn"):
             model, _ = build_model(family, 0.125)
@@ -102,6 +253,30 @@ class MnistTests(unittest.TestCase):
                 other.eval()
                 with torch.no_grad():
                     torch.testing.assert_close(other(images), expected)
+
+    def test_aligned_endpoint_verification_loads_eq_training_checkpoint(self):
+        model, _ = build_model("eq", 0.125)
+        state = model.state_dict()
+        loader = DataLoader(
+            TensorDataset(torch.randn(2, 1, 29, 29), torch.zeros(2, dtype=torch.long)),
+            batch_size=2,
+        )
+
+        result = verify_aligned_endpoint(
+            state, state, lambda: build_model("eq", 0.125)[0], loader,
+            torch.device("cpu"),
+        )
+
+        self.assertEqual(result["max_logit_abs_difference"], 0.0)
+        self.assertEqual(result["max_probability_abs_difference"], 0.0)
+
+        changed = {key: value.clone() for key, value in state.items()}
+        changed["fully_net.3.bias"][0] += 0.1
+        with self.assertRaisesRegex(RuntimeError, "Alignment changed endpoint predictions"):
+            verify_aligned_endpoint(
+                state, changed, lambda: build_model("eq", 0.125)[0], loader,
+                torch.device("cpu"),
+            )
 
     def test_metrics_count_all_rotations_and_restore_mode(self):
         model, _ = build_model("eq", 0.125)

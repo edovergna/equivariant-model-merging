@@ -242,6 +242,37 @@ raw-versus-aligned curves plus grouped mean and sample standard deviation under
 `results/mnist/interpolations_aligned_branch0`. It requires the existing raw
 independent interpolation directory for the direct comparison.
 
+As an activation-based alternative for independent initializations, merge each
+seed pair with a [ZipIt-style](https://arxiv.org/abs/2305.03053) feature
+compression:
+
+```bash
+python main.py zip-independent --device auto
+```
+
+The matcher estimates post-nonlinearity correlations on a fixed training
+subset, allows both within-model and cross-model feature merges, propagates
+unmerge maps through the following layer, and recalibrates batch-normalization
+statistics before validation. CNNs are zipped by channel. Equivariant models
+are zipped only by complete C4 regular-representation fields, which keeps all
+learned merge maps equivariant. Pair checkpoints, matching diagnostics, and a
+grouped summary are written under `results/mnist/zipit_branch0`.
+
+For the equivariant models, compare phase-aware field merging with a basic
+channel-wise ZipIt control using:
+
+```bash
+python main.py zip-eq-variants --device auto
+```
+
+The phase-aware variant learns one of four cyclic gauges for every merged C4
+regular field and constructs block-circulant merge maps that commute with the
+group action. The basic control treats orientation channels independently and
+therefore need not remain equivariant. Both variants start from tensor-expanded
+models that exactly reproduce the ESCNN endpoints, use identical calibration
+and BN-recalibration data, and report rotation invariance alongside accuracy in
+`results/mnist/zipit_eq_variants_branch0`.
+
 Snellius environment and production submissions are provided in `jobs/`.
 
 ```text

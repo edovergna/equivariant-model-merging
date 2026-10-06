@@ -41,7 +41,9 @@ def seed_worker(_):
 
 def write_json(path, content):
     path = Path(path)
-    temporary = path.with_suffix(path.suffix + ".tmp")
+    # Include the process id so independent Slurm array tasks can safely write
+    # the same shared protocol/split file before atomically replacing it.
+    temporary = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
     temporary.write_text(json.dumps(content, indent=2, allow_nan=False) + "\n")
     temporary.replace(path)
 

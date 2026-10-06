@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=equi-mm-eqzip
+#SBATCH --partition=gpu_a100
+#SBATCH --time=08:00:00
+#SBATCH --gpus=1
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=100G
+#SBATCH --output=jobs/slurm-%x-%j.out
+
+set -euo pipefail
+
+REPO_DIR="${SLURM_SUBMIT_DIR:?Submit this job from the repository root}"
+ENV_DIR="${EQUI_MM_ENV:-${HOME}/.venvs/equi-mm}"
+
+if [[ ! -x "${ENV_DIR}/bin/python" ]]; then
+    echo "Missing environment at ${ENV_DIR}; submit jobs/00_setup_environment.sh first" >&2
+    exit 2
+fi
+if [[ ! -f "${REPO_DIR}/results/mnist/branches_2epoch/protocol.json" ]]; then
+    echo "Missing results/mnist/branches_2epoch; copy the endpoint artifacts first" >&2
+    exit 2
+fi
+
+module purge
+module load 2023
+module load Python/3.11.3-GCCcore-12.3.0
+source "${ENV_DIR}/bin/activate"
+
+cd "${REPO_DIR}"
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
+export MPLCONFIGDIR="${TMPDIR:-/tmp}/equi-mm-matplotlib-${SLURM_JOB_ID}"
+
+python - <<'PY'
+import torch
+if not torch.cuda.is_available():
+    raise SystemExit("CUDA is not available in this allocation")
+print(f"torch={torch.__version__} cuda={torch.version.cuda} device={torch.cuda.get_device_name(0)}")
+PY
+
+python main.py zip-eq-variants \
+    --source-dir results/mnist/branches_2epoch \
+    --output-dir results/mnist/zipit_eq_variants_branch0 \
+    --seeds 0 1 2 \
+    --branch 0 \
+    --calibration-examples 1024 \
+    --recalibration-examples 4096 \
+    --samples-per-batch 512 \
+    --alpha 0.3 \
+    --beta 0.125 \
+    --data-root data \
+    --device cuda

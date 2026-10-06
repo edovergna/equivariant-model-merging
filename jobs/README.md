@@ -22,6 +22,54 @@ After that job succeeds, submit the alignment experiment:
 sbatch jobs/01_align_independent.sbatch
 ```
 
+To merge the independent endpoints with activation-based ZipIt instead:
+
+```bash
+sbatch jobs/02_zipit_independent.sh
+```
+
+This job does not depend on the raw or aligned interpolation outputs. It uses a
+fixed training subset for activation matching, recalibrates batch-normalization
+statistics, and writes resumable pair artifacts to
+`results/mnist/zipit_branch0`.
+
+To compare C4 phase-aware ZipIt against an intentionally unconstrained
+orientation-channel baseline on the equivariant endpoints:
+
+```bash
+sbatch jobs/03_zipit_eq_variants.sh
+```
+
+This writes paired accuracy and invariance results to
+`results/mnist/zipit_eq_variants_branch0`.
+
+To expand the independent endpoint set to ten seeds per architecture, submit
+the four-task array:
+
+```bash
+sbatch jobs/04_train_10seed_endpoints.sh
+```
+
+Tasks 0--1 train the equivariant endpoints and tasks 2--3 train the CNN
+endpoints, with five seeds assigned to each task. Existing completed seed 0--2
+base runs are retained. Every endpoint receives the same five base epochs and
+the same two-epoch `branch_0` continuation as the original study. The resulting
+twenty endpoints are written under
+`results/mnist/branches_10seeds_branch0`; this deliberately omits the three
+unused sibling branches.
+
+After the endpoint array completes, run the original ZipIt baselines and the
+equivariant variants concurrently:
+
+```bash
+sbatch jobs/05_zipit_10seeds_disjoint.sh
+sbatch jobs/06_zipit_eq_10seeds_disjoint.sh
+```
+
+These jobs use the five non-overlapping pairs `(0,1)`, `(2,3)`, `(4,5)`,
+`(6,7)`, and `(8,9)`. Consequently, every seed contributes to exactly one
+independent pair-level replicate.
+
 To submit both at once with a dependency:
 
 ```bash
@@ -34,6 +82,5 @@ filesystem location, export `EQUI_MM_ENV` before calling `sbatch --export=ALL`.
 The experiment is resumable: completed interpolation points are retained, so
 resubmitting the second job continues the same output directory.
 
-The production job uses one A100 GPU, 16 CPU cores, 100 GiB host memory, and an
-eight-hour wall time. Its output is written to
-`results/mnist/interpolations_aligned_branch0`; Slurm logs stay under `jobs/`.
+The production jobs use one A100 GPU, 16 CPU cores, 100 GiB host memory, and an
+eight-hour wall time. Slurm logs stay under `jobs/`.
