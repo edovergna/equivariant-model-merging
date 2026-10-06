@@ -70,6 +70,18 @@ These jobs use the five non-overlapping pairs `(0,1)`, `(2,3)`, `(4,5)`,
 `(6,7)`, and `(8,9)`. Consequently, every seed contributes to exactly one
 independent pair-level replicate.
 
+After fixing all choices from validation results, perform the one-time held-out
+test evaluation with:
+
+```bash
+sbatch jobs/07_evaluate_locked_zipit_test.sh
+```
+
+The immutable experiment description is
+`configs/mnist/zipit_c4_locked.json`. The evaluation writes a manifest with the
+SHA-256 digest of every merged checkpoint and resumable test results under
+`results/mnist/zipit_c4_locked_test`.
+
 To submit both at once with a dependency:
 
 ```bash

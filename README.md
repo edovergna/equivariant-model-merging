@@ -1,9 +1,9 @@
 # MNIST training validation: escnn EQ and matched CNN
 
 This branch establishes a real-data training and model-merging baseline. It uses
-the official escnn MNIST tutorial architecture, adapted to C4, and a
-parameter-matched ordinary CNN. Both train on the same MNIST images with uniform
-random quarter-turn augmentation.
+the official escnn MNIST tutorial architecture, adapted to C4 (the original
+experiment) or D4, and a parameter-matched ordinary CNN. Both train on the same
+MNIST images with uniform random actions from the selected symmetry group.
 
 ## Setup
 
@@ -34,7 +34,7 @@ Keep `.deps/` while using this environment; rerun setup after moving the checkou
 The original escnn notebook and license are preserved in `third_party/escnn/`.
 See [provenance and modifications](third_party/escnn/README.md).
 
-`py3nj` is intentionally omitted: C4 does not require its SO(3) coefficients.
+`py3nj` is intentionally omitted: C4 and D4 do not require its SO(3) coefficients.
 Escnn prints an optional-dependency warning, and `pip check` reports this one
 missing declared dependency. The library's numerical SO(3) fallback is not used
 in this experiment. Choose and pin that backend when adding spherical models.
@@ -46,20 +46,38 @@ must be writable by the environment's owner.
 ```bash
 python main.py download
 python main.py inspect --device auto
+python main.py inspect --group D4 --width-scale 0.125 --device auto
 python -m unittest discover -s tests -v
 python main.py train --config configs/mnist/smoke.json --output-dir results/mnist/smoke --device auto
+python main.py train --config configs/mnist/d4_smoke.json --output-dir results/mnist/d4_smoke --device auto
 ```
 
 The smoke run uses 512 training images, 128 validation images, reduced width,
 and two epochs. It checks execution and artifacts, **not classification quality
 or convergence**. Its accuracy should not be used to compare the architectures.
 
-Verified locally on 2026-10-01: eight focused tests pass; both families complete
-the two-epoch smoke run on CPU and MPS. CPU checkpoint reevaluation reproduces
-saved CE exactly; an MPS-trained EQ checkpoint loads on CPU with identical
-accuracy and CE differing by less than 5e-8. CUDA is supported by the code path
-but was unavailable for hardware testing. Full-width CPU forward passes were
-checked. Full 31-epoch convergence has not yet been evaluated.
+## D4 extension
+
+Set `"group": "D4"` in a training configuration, or pass `--group D4` to
+`train`/`inspect`. The ESCNN model keeps the original six-block tutorial layout
+and replaces only its planar gspace with `flipRot2dOnR2(N=4)`. Consequently,
+each regular field has eight channels: four rotations and four reflected
+rotations. The matched CNN is rebuilt from the resulting D4 model's parameter
+count and uses the same D4-compatible fixed mask and antialiased pooling.
+
+Training samples all eight exact square-grid actions uniformly. Evaluation and
+batch-normalization recalibration use all eight actions. The group-aware ZipIt
+path uses D4 multiplication and inverse tables and permits a learned relative
+D4 element for each field merge; its merge/unmerge maps commute with ESCNN's
+left-regular D4 action. The basic ZipIt control still treats the eight channels
+independently. Checkpoint metadata records `group: D4` and `group_order: 8`,
+while configurations without a `group` field remain C4-compatible.
+
+The original C4 CPU/MPS smoke checks were completed on 2026-10-01. On
+2026-10-06, all 23 tests passed and both D4 families completed a one-epoch CPU
+smoke run with strict checkpoint reload. The D4 EQ model's measured output
+invariance error was below `1e-14`; the unrestricted CNN remained non-invariant.
+CUDA is supported by the code path but has not yet been exercised for D4.
 
 `--device auto` selects CUDA, then MPS, then CPU. All three can be explicitly
 requested; unavailable devices produce an error rather than silently changing

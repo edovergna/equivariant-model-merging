@@ -5,9 +5,9 @@ Training" (ICLR 2024), https://arxiv.org/abs/2305.03053. This is a compact
 architecture-specific implementation, not a vendored copy of the reference.
 
 The ordinary CNN is merged channel-wise.  The equivariant network is merged
-field-wise: every coefficient in a merge/unmerge map acts on a complete C4
+field-wise: every coefficient in a merge/unmerge map acts on a complete
 regular-representation field, so the resulting R2Conv layers remain
-equivariant.
+equivariant for either C4 or D4.
 """
 from __future__ import annotations
 
@@ -52,8 +52,8 @@ def _as_observations(value, units, family):
             raise ValueError(f"Expected {units} CNN channels, got {tuple(value.shape)}")
         return value.permute(0, 2, 3, 1).reshape(-1, units)
     group_order = value.shape[1] // units
-    if group_order != 4:
-        raise ValueError(f"Expected {units} C4 regular fields, got {tuple(value.shape)}")
+    if group_order < 2 or group_order * units != value.shape[1]:
+        raise ValueError(f"Expected {units} complete regular fields, got {tuple(value.shape)}")
     return value.reshape(value.shape[0], units, group_order, *value.shape[2:]).permute(
         0, 2, 3, 4, 1).reshape(-1, units)
 
@@ -130,7 +130,7 @@ class ActivationCollector:
 
 def collect_correlations(models, family, units, loader, device, max_examples,
                          samples_per_batch=4096, rotations=True,
-                         module_names=None):
+                         module_names=None, input_actions=None):
     """Estimate joint activation correlations on a deterministic calibration set."""
     if max_examples < 2:
         raise ValueError("Need at least two calibration examples")
@@ -143,9 +143,13 @@ def collect_correlations(models, family, units, loader, device, max_examples,
             if remaining <= 0:
                 break
             images = images[:remaining].to(device)
-            actions = range(4) if rotations else range(1)
-            for turn in actions:
-                collector.add(torch.rot90(images, turn, (-2, -1)))
+            actions = input_actions
+            if actions is None:
+                turns = range(4) if rotations else range(1)
+                actions = [lambda value, turn=turn: torch.rot90(
+                    value, turn, (-2, -1)) for turn in turns]
+            for action in actions:
+                collector.add(action(images))
             seen += len(images)
     finally:
         collector.close()
@@ -282,7 +286,8 @@ def merge_state_dicts(left, right, model, family, maps):
 
 
 @torch.inference_mode()
-def recalibrate_batch_norm(model, loader, device, max_examples, rotations=True):
+def recalibrate_batch_norm(model, loader, device, max_examples, rotations=True,
+                           input_actions=None):
     """Re-estimate all BN running statistics without changing learned values."""
     batch_norms = [module for module in model.modules()
                    if isinstance(module, nn.modules.batchnorm._BatchNorm)]
@@ -302,8 +307,13 @@ def recalibrate_batch_norm(model, loader, device, max_examples, rotations=True):
             images = images[:remaining].to(device)
             if len(images) < 2:
                 continue
-            for turn in (range(4) if rotations else range(1)):
-                model(torch.rot90(images, turn, (-2, -1)))
+            actions = input_actions
+            if actions is None:
+                turns = range(4) if rotations else range(1)
+                actions = [lambda value, turn=turn: torch.rot90(
+                    value, turn, (-2, -1)) for turn in turns]
+            for action in actions:
+                model(action(images))
             seen += len(images)
     finally:
         for module, momentum in zip(batch_norms, momenta):

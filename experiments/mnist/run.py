@@ -11,7 +11,8 @@ from torch.utils.data import DataLoader, Subset
 from common.engine import evaluate, train_epoch
 from common.runtime import (environment_info, move_tensors, save_checkpoint,
                             seed_everything, seed_worker, write_json)
-from experiments.mnist.data import augment_c4, training_data, test_data
+from experiments.mnist.data import (augmentation_for_group, training_data,
+                                    test_data, transform_d4)
 from experiments.mnist.models import build_model
 
 
@@ -20,10 +21,42 @@ from experiments.mnist.models import build_model
 # equivalent; incorrect permutations produce errors orders of magnitude larger.
 ALIGNMENT_MAX_LOGIT_DIFFERENCE = 1e-2
 ALIGNMENT_MAX_PROBABILITY_DIFFERENCE = 1e-3
+D4_ACTION_LABELS = ("r0", "r90", "r180", "r270",
+                    "flip-r0", "flip-r90", "flip-r180", "flip-r270")
 
 
 def rotation_actions():
     return [(str(90 * turn), lambda x, k=turn: torch.rot90(x, k, (-2, -1))) for turn in range(4)]
+
+
+def symmetry_group(config):
+    return config.get("group", "C4").upper()
+
+
+def symmetry_actions(group="C4"):
+    group = group.upper()
+    if group == "C4":
+        return rotation_actions()
+    if group == "D4":
+        return [(label, lambda x, element=element: transform_d4(x, element))
+                for element, label in enumerate(D4_ACTION_LABELS)]
+    raise ValueError(f"Unsupported planar symmetry group: {group}")
+
+
+def add_symmetry_protocol(protocol, group, field="rotations"):
+    """Record actions while retaining the exact historical C4 schema."""
+    if group == "C4":
+        protocol[field] = [0, 90, 180, 270]
+    elif group == "D4":
+        protocol["group"] = group
+        protocol["actions"] = list(D4_ACTION_LABELS)
+    else:
+        raise ValueError(f"Unsupported planar symmetry group: {group}")
+    return protocol
+
+
+def build_configured_model(family, config):
+    return build_model(family, config["width_scale"], symmetry_group(config))
 
 
 def independent_seed_pairs(seeds, pairing="all"):
@@ -40,13 +73,18 @@ def independent_seed_pairs(seeds, pairing="all"):
 
 
 def validate_config(config):
-    expected = {"experiment", "models", "seeds", "epochs", "batch_size", "learning_rate",
+    required = {"experiment", "models", "seeds", "epochs", "batch_size", "learning_rate",
                 "weight_decay", "width_scale", "validation_size", "split_seed", "train_limit",
                 "validation_limit", "num_workers", "threads"}
-    if set(config) != expected:
-        raise ValueError(f"Config fields differ: missing={expected-set(config)}, extra={set(config)-expected}")
+    optional = {"group"}
+    if not required.issubset(config) or set(config) - required - optional:
+        raise ValueError(
+            f"Config fields differ: missing={required-set(config)}, "
+            f"extra={set(config)-required-optional}")
     if config["experiment"] != "mnist":
         raise ValueError("Only the planar mnist experiment is implemented")
+    if symmetry_group(config) not in ("C4", "D4"):
+        raise ValueError("group must be C4 or D4")
     if not config["models"] or set(config["models"]) - {"eq", "cnn"}:
         raise ValueError("models must contain eq and/or cnn")
     if len(set(config["models"])) != len(config["models"]):
@@ -99,6 +137,9 @@ def train(config, root, output, device, download=False, make_plots=True):
     if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
         raise ValueError("Output directory contains a different training protocol; choose a new --output-dir")
     training, validation, split = training_data(root, config, download)
+    group = symmetry_group(config)
+    actions = symmetry_actions(group)
+    augmentation = augmentation_for_group(group)
     # All families/seeds share one persisted split. Prevent mixing protocols.
     output.mkdir(parents=True, exist_ok=True)
     write_json(protocol_file, protocol)
@@ -114,7 +155,7 @@ def train(config, root, output, device, download=False, make_plots=True):
                 continue
             destination.mkdir(parents=True, exist_ok=False)
             seed_everything(seed)
-            model, architecture = build_model(family, config["width_scale"])
+            model, architecture = build_configured_model(family, config)
             model.to(device=device, dtype=torch.float32)
             metadata = dict(config=config, family=family, seed=seed, architecture=architecture,
                             environment=environment_info(device),
@@ -127,16 +168,16 @@ def train(config, root, output, device, download=False, make_plots=True):
                                          weight_decay=config["weight_decay"])
             print(f"{family} seed={seed}: {architecture['trainable_parameters']:,} parameters, "
                   f"device={device}, train={len(training)}, validation={len(validation)}", flush=True)
-            initial = evaluate(model, val_loader, device, rotation_actions(),
+            initial = evaluate(model, val_loader, device, actions,
                                progress_desc=f"{family} s{seed} initial validation")
             write_json(destination / "initial_validation.json", initial)
             history, best = [], float("inf")
             for epoch in range(1, config["epochs"] + 1):
                 start = time.monotonic()
                 label = f"{family} s{seed} epoch {epoch}/{config['epochs']}"
-                training_metrics = train_epoch(model, loader, optimizer, device, augment_c4,
+                training_metrics = train_epoch(model, loader, optimizer, device, augmentation,
                                                augmentation_rng, progress_desc=f"{label} train")
-                validation_metrics = evaluate(model, val_loader, device, rotation_actions(),
+                validation_metrics = evaluate(model, val_loader, device, actions,
                                               progress_desc=f"{label} validation")
                 history.append(dict(epoch=epoch, seconds=time.monotonic() - start,
                                     train=training_metrics, validation=validation_metrics))
@@ -184,10 +225,17 @@ def train_branches(source, output, root, device, seeds, families,
         raise ValueError("Protocol families must contain distinct eq and/or cnn entries")
     if not set(seeds).issubset(declared_seeds) or not set(families).issubset(declared_families):
         raise ValueError("Executed seed/family shard must be contained in the declared protocol")
+    preview_path = source / f"seed_{seeds[0]}" / families[0] / checkpoint_name
+    if not preview_path.exists():
+        raise FileNotFoundError(f"Missing base checkpoint: {preview_path}")
+    preview = torch.load(preview_path, map_location="cpu", weights_only=True)
+    validate_config(preview["config"])
+    run_group = symmetry_group(preview["config"])
     run_protocol = dict(
         kind="same-base branches", source=str(source.resolve()), checkpoint=checkpoint_name,
         seeds=declared_seeds, families=declared_families, branches=branches, branch_epochs=epochs,
-        optimizer="fresh Adam per branch", epoch_rng="deterministic independent shuffle and C4 streams",
+        optimizer="fresh Adam per branch",
+        epoch_rng=f"deterministic independent shuffle and {run_group} streams",
     )
     output.mkdir(parents=True, exist_ok=True)
     protocol_file = output / "protocol.json"
@@ -203,6 +251,11 @@ def train_branches(source, output, root, device, seeds, families,
             base = torch.load(base_path, map_location="cpu", weights_only=True)
             config = base["config"]
             validate_config(config)
+            group = symmetry_group(config)
+            if group != run_group:
+                raise ValueError("Base checkpoints use different symmetry groups")
+            actions = symmetry_actions(group)
+            augmentation = augmentation_for_group(group)
             if base["seed"] != base_seed or base["family"] != family:
                 raise ValueError(f"Checkpoint metadata mismatch: {base_path}")
             torch.set_num_threads(config["threads"])
@@ -233,7 +286,7 @@ def train_branches(source, output, root, device, seeds, families,
                 if config_file.exists() and json.loads(config_file.read_text()) != metadata:
                     raise ValueError(f"Existing branch metadata differs: {destination}")
                 write_json(config_file, metadata)
-                model, architecture = build_model(family, config["width_scale"])
+                model, architecture = build_configured_model(family, config)
                 if architecture != base["architecture"]:
                     raise ValueError("Reconstructed architecture differs from base checkpoint")
                 model.load_state_dict(base["state_dict"], strict=True)
@@ -261,11 +314,11 @@ def train_branches(source, output, root, device, seeds, families,
                     augmentation_rng = torch.Generator().manual_seed(branch_root + 10 * epoch + 2)
                     started = time.monotonic()
                     training_metrics = train_epoch(
-                        model, loader, optimizer, device, augment_c4, augmentation_rng,
+                        model, loader, optimizer, device, augmentation, augmentation_rng,
                         progress_desc=f"{label} train",
                     )
                     validation_metrics = evaluate(
-                        model, val_loader, device, rotation_actions(),
+                        model, val_loader, device, actions,
                         progress_desc=f"{label} validation",
                     )
                     history.append(dict(branch_epoch=epoch, seconds=time.monotonic() - started,
@@ -322,14 +375,21 @@ def interpolate_branches(source, output, root, device, seeds, families,
         raise ValueError("families must contain distinct eq and/or cnn entries")
     alphas = [index / (steps - 1) for index in range(steps)]
     pairs = list(itertools.combinations(range(branches), 2))
+    preview_path = source / f"seed_{seeds[0]}" / families[0] / "branch_0" / "last.pt"
+    if not preview_path.exists():
+        raise FileNotFoundError(f"Missing branch endpoint: {preview_path}")
+    preview = torch.load(preview_path, map_location="cpu", weights_only=True)
+    validate_config(preview["config"])
+    run_group = symmetry_group(preview["config"])
     protocol = dict(
         kind="bidirectional linear interpolation of same-base branches",
         source=str(source.resolve()), seeds=seeds, families=families,
         branches=branches, pairs=[list(pair) for pair in pairs], alphas=alphas,
-        checkpoint="last.pt", split="validation", rotations=[0, 90, 180, 270],
+        checkpoint="last.pt", split="validation",
         state="all floating parameters and buffers; equal non-floating buffers copied",
         symmetry="A->B(alpha) compared with B->A(1-alpha)",
     )
+    add_symmetry_protocol(protocol, run_group)
     output.mkdir(parents=True, exist_ok=True)
     protocol_file = output / "protocol.json"
     if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
@@ -356,6 +416,8 @@ def interpolate_branches(source, output, root, device, seeds, families,
                 raise ValueError(f"Branches do not share one parent: seed={base_seed}, family={family}")
             config = metadata[0][0]["config"]
             validate_config(config)
+            if symmetry_group(config) != run_group:
+                raise ValueError("Branch checkpoints use different symmetry groups")
             if any(item[0]["config"] != config or
                    item[0]["architecture"] != metadata[0][0]["architecture"]
                    for item in metadata[1:]):
@@ -363,7 +425,7 @@ def interpolate_branches(source, output, root, device, seeds, families,
             torch.set_num_threads(config["threads"])
             _, validation, _ = training_data(root, config, download)
             loader = make_loader(validation, config, device, config["split_seed"])
-            model, architecture = build_model(family, config["width_scale"])
+            model, architecture = build_configured_model(family, config)
             if architecture != metadata[0][0]["architecture"]:
                 raise ValueError("Reconstructed architecture differs from endpoints")
             model.to(device=device, dtype=torch.float32)
@@ -389,7 +451,8 @@ def interpolate_branches(source, output, root, device, seeds, families,
                         model.load_state_dict(state, strict=True)
                         label = (f"{family} s{base_seed} {start}->{end} "
                                  f"alpha={alpha:.2f} [{completed + 1}/{total}]")
-                        metrics = evaluate(model, loader, device, rotation_actions(),
+                        metrics = evaluate(model, loader, device,
+                                           symmetry_actions(symmetry_group(config)),
                                            progress_desc=label)
                         write_json(result_file, dict(
                             family=family, base_seed=base_seed, pair=[branch_a, branch_b],
@@ -448,14 +511,21 @@ def interpolate_independent(source, output, root, device, seeds, families,
         raise ValueError("families must contain distinct eq and/or cnn entries")
     alphas = [index / (steps - 1) for index in range(steps)]
     pairs = list(itertools.combinations(seeds, 2))
+    preview_path = source / f"seed_{seeds[0]}" / families[0] / f"branch_{branch}" / "last.pt"
+    if not preview_path.exists():
+        raise FileNotFoundError(f"Missing endpoint: {preview_path}")
+    preview = torch.load(preview_path, map_location="cpu", weights_only=True)
+    validate_config(preview["config"])
+    run_group = symmetry_group(preview["config"])
     protocol = dict(
         kind="bidirectional interpolation across independent initializations",
         source=str(source.resolve()), endpoint=f"branch_{branch}/last.pt",
         seeds=seeds, families=families, pairs=[list(pair) for pair in pairs],
-        alphas=alphas, split="validation", rotations=[0, 90, 180, 270],
+        alphas=alphas, split="validation",
         state="all floating parameters and buffers; equal non-floating buffers copied",
         symmetry="seed A->B(alpha) compared with seed B->A(1-alpha)",
     )
+    add_symmetry_protocol(protocol, run_group)
     output.mkdir(parents=True, exist_ok=True)
     protocol_file = output / "protocol.json"
     if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
@@ -480,6 +550,8 @@ def interpolate_independent(source, output, root, device, seeds, families,
         reference = metadata[seeds[0]][0]
         config = reference["config"]
         validate_config(config)
+        if symmetry_group(config) != run_group:
+            raise ValueError("Independent endpoints use different symmetry groups")
         protocol_config = {key: value for key, value in config.items()
                            if key not in ("models", "seeds")}
         for seed in seeds[1:]:
@@ -493,7 +565,7 @@ def interpolate_independent(source, output, root, device, seeds, families,
         torch.set_num_threads(config["threads"])
         _, validation, _ = training_data(root, config, download)
         loader = make_loader(validation, config, device, config["split_seed"])
-        model, architecture = build_model(family, config["width_scale"])
+        model, architecture = build_configured_model(family, config)
         if architecture != reference["architecture"]:
             raise ValueError("Reconstructed architecture differs from endpoints")
         model.to(device=device, dtype=torch.float32)
@@ -518,7 +590,9 @@ def interpolate_independent(source, output, root, device, seeds, families,
                     model.load_state_dict(state, strict=True)
                     label = (f"{family} seed {start}->{end} alpha={alpha:.2f} "
                              f"[{completed + 1}/{total}]")
-                    metrics = evaluate(model, loader, device, rotation_actions(), progress_desc=label)
+                    metrics = evaluate(
+                        model, loader, device, symmetry_actions(symmetry_group(config)),
+                        progress_desc=label)
                     write_json(result_file, dict(
                         family=family, pair=[seed_a, seed_b], direction=direction,
                         start_seed=start, end_seed=end, endpoint_branch=branch,
@@ -562,7 +636,8 @@ def interpolate_independent(source, output, root, device, seeds, families,
 
 
 @torch.inference_mode()
-def verify_aligned_endpoint(original_state, aligned_state, model_factory, loader, device):
+def verify_aligned_endpoint(original_state, aligned_state, model_factory, loader, device,
+                            actions=None):
     """Check that a parameter permutation preserves logits and output invariance."""
     original = model_factory().to(device=device, dtype=torch.float32)
     aligned = model_factory().to(device=device, dtype=torch.float32)
@@ -576,10 +651,11 @@ def verify_aligned_endpoint(original_state, aligned_state, model_factory, loader
     max_probability_difference = 0.0
     invariance = [0.0, 0.0]
     count = 0
+    actions = rotation_actions() if actions is None else actions
     for images, _ in loader:
         images = images.to(device)
         references = [None, None]
-        for _, action in rotation_actions():
+        for _, action in actions:
             logits = [original(action(images)), aligned(action(images))]
             probabilities = [value.softmax(-1) for value in logits]
             max_logit_difference = max(
@@ -592,10 +668,9 @@ def verify_aligned_endpoint(original_state, aligned_state, model_factory, loader
                     references[index] = probabilities[index]
                 invariance[index] += (probabilities[index] - references[index]).square().sum().item()
         count += len(images)
-    invariance = [value / (count * len(rotation_actions())) for value in invariance]
+    invariance = [value / (count * len(actions)) for value in invariance]
     result = dict(
         examples=count,
-        rotations=[0, 90, 180, 270],
         max_logit_abs_difference=max_logit_difference,
         max_probability_abs_difference=max_probability_difference,
         tolerances=dict(
@@ -606,6 +681,11 @@ def verify_aligned_endpoint(original_state, aligned_state, model_factory, loader
         aligned_invariance_error=invariance[1],
         invariance_error_abs_difference=abs(invariance[0] - invariance[1]),
     )
+    labels = [label for label, _ in actions]
+    if labels == ["0", "90", "180", "270"]:
+        result["rotations"] = [0, 90, 180, 270]
+    else:
+        result["actions"] = labels
     if (max_logit_difference > ALIGNMENT_MAX_LOGIT_DIFFERENCE
             or max_probability_difference > ALIGNMENT_MAX_PROBABILITY_DIFFERENCE):
         raise RuntimeError(f"Alignment changed endpoint predictions: {result}")
@@ -623,6 +703,12 @@ def interpolate_aligned_independent(source, output, raw_output, root, device, se
         raise ValueError("families must contain distinct eq and/or cnn entries")
     alphas = [index / (steps - 1) for index in range(steps)]
     pairs = list(itertools.combinations(seeds, 2))
+    preview_path = source / f"seed_{seeds[0]}" / families[0] / f"branch_{branch}" / "last.pt"
+    if not preview_path.exists():
+        raise FileNotFoundError(f"Missing endpoint: {preview_path}")
+    preview = torch.load(preview_path, map_location="cpu", weights_only=True)
+    validate_config(preview["config"])
+    run_group = symmetry_group(preview["config"])
     protocol = dict(
         kind="weight-matched bidirectional interpolation across independent initializations",
         alignment="coordinate-ascent Hungarian weight matching",
@@ -630,8 +716,8 @@ def interpolate_aligned_independent(source, output, raw_output, root, device, se
         source=str(source.resolve()), raw_output=str(raw_output.resolve()),
         endpoint=f"branch_{branch}/last.pt", seeds=seeds, families=families,
         pairs=[list(pair) for pair in pairs], alphas=alphas, split="validation",
-        rotations=[0, 90, 180, 270],
     )
+    add_symmetry_protocol(protocol, run_group)
     output.mkdir(parents=True, exist_ok=True)
     protocol_file = output / "protocol.json"
     if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
@@ -656,6 +742,8 @@ def interpolate_aligned_independent(source, output, raw_output, root, device, se
         reference = metadata[seeds[0]][0]
         config = reference["config"]
         validate_config(config)
+        if symmetry_group(config) != run_group:
+            raise ValueError("Independent endpoints use different symmetry groups")
         protocol_config = {key: value for key, value in config.items()
                            if key not in ("models", "seeds")}
         for seed in seeds[1:]:
@@ -671,7 +759,7 @@ def interpolate_aligned_independent(source, output, raw_output, root, device, se
         loader = make_loader(validation, config, device, config["split_seed"])
 
         def model_factory():
-            model, architecture = build_model(family, config["width_scale"])
+            model, architecture = build_configured_model(family, config)
             if architecture != reference["architecture"]:
                 raise ValueError("Reconstructed architecture differs from endpoints")
             return model
@@ -693,7 +781,8 @@ def interpolate_aligned_independent(source, output, raw_output, root, device, se
                     raise ValueError(f"Recomputed alignment differs: {pair_dir}")
             else:
                 verification = verify_aligned_endpoint(
-                    endpoints[seed_b], aligned_b, model_factory, loader, device)
+                    endpoints[seed_b], aligned_b, model_factory, loader, device,
+                    symmetry_actions(symmetry_group(config)))
                 write_json(alignment_file, dict(
                     reference_seed=seed_a, aligned_seed=seed_b,
                     endpoint_sha256={"reference": metadata[seed_a][1],
@@ -713,7 +802,9 @@ def interpolate_aligned_independent(source, output, raw_output, root, device, se
                     model.load_state_dict(state, strict=True)
                     label = (f"aligned {family} seed {start}->{end} alpha={alpha:.2f} "
                              f"[{completed + 1}/{total}]")
-                    metrics = evaluate(model, loader, device, rotation_actions(), progress_desc=label)
+                    metrics = evaluate(
+                        model, loader, device, symmetry_actions(symmetry_group(config)),
+                        progress_desc=label)
                     write_json(result_file, dict(
                         family=family, pair=[seed_a, seed_b], direction=direction,
                         start_seed=start, end_seed=end, endpoint_branch=branch,
@@ -837,19 +928,24 @@ def zip_independent(source, output, root, device, seeds, families, branch=0,
     if not 0 <= alpha <= 1 or not 0 <= beta <= 1:
         raise ValueError("ZipIt alpha and beta must lie in [0, 1]")
     pairs = independent_seed_pairs(seeds, pairing)
+    preview_path = source / f"seed_{seeds[0]}" / families[0] / f"branch_{branch}" / "last.pt"
+    if not preview_path.exists():
+        raise FileNotFoundError(f"Missing endpoint: {preview_path}")
+    preview = torch.load(preview_path, map_location="cpu", weights_only=True)
+    run_group = symmetry_group(preview["config"])
     protocol = dict(
         kind="activation-based ZipIt merging across independent initializations",
         source=str(source.resolve()), endpoint=f"branch_{branch}/last.pt",
         seeds=seeds, families=families, pairing=pairing,
         pairs=[list(pair) for pair in pairs],
         calibration_split="training", calibration_examples=calibration_examples,
-        calibration_rotations=[0, 90, 180, 270],
         activation_samples_per_batch=samples_per_batch,
         batch_norm_recalibration_examples=recalibration_examples,
         alpha=alpha, beta=beta,
-        cnn_unit="channel", eq_unit="complete C4 regular-representation field",
+        cnn_unit="channel", eq_unit=f"complete {run_group} regular-representation field",
         merged_width="same as one endpoint", evaluation_split="validation",
     )
+    add_symmetry_protocol(protocol, run_group, field="calibration_rotations")
     output.mkdir(parents=True, exist_ok=True)
     protocol_file = output / "protocol.json"
     if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
@@ -873,6 +969,10 @@ def zip_independent(source, output, root, device, seeds, families, branch=0,
         reference = metadata[seeds[0]][0]
         config = reference["config"]
         validate_config(config)
+        if symmetry_group(config) != run_group:
+            raise ValueError("Model families use different symmetry-group protocols")
+        actions = symmetry_actions(run_group)
+        input_actions = [action for _, action in actions]
         protocol_config = {key: value for key, value in config.items()
                            if key not in ("models", "seeds")}
         for seed in seeds[1:]:
@@ -907,7 +1007,7 @@ def zip_independent(source, output, root, device, seeds, families, branch=0,
             models = []
             architecture = None
             for seed in (seed_a, seed_b):
-                model, current_architecture = build_model(family, config["width_scale"])
+                model, current_architecture = build_configured_model(family, config)
                 if current_architecture != reference["architecture"]:
                     raise ValueError("Reconstructed architecture differs from endpoints")
                 model.load_state_dict(endpoints[seed], strict=True)
@@ -918,11 +1018,12 @@ def zip_independent(source, output, root, device, seeds, families, branch=0,
             correlations, calibrated = collect_correlations(
                 models, family, [spec.units for spec in specs], calibration_loader,
                 device, calibration_examples, samples_per_batch, rotations=True,
+                input_actions=input_actions,
             )
             maps = [match_zipit(value, alpha, beta) for value in correlations]
             merged_state = merge_state_dicts(
                 endpoints[seed_a], endpoints[seed_b], models[0], family, maps)
-            merged_model, merged_architecture = build_model(family, config["width_scale"])
+            merged_model, merged_architecture = build_configured_model(family, config)
             if merged_architecture != architecture:
                 raise ValueError("Merged architecture differs from endpoints")
             merged_model.load_state_dict(merged_state, strict=True)
@@ -930,9 +1031,10 @@ def zip_independent(source, output, root, device, seeds, families, branch=0,
             recalibrated = recalibrate_batch_norm(
                 merged_model, calibration_loader, device, recalibration_examples,
                 rotations=True,
+                input_actions=input_actions,
             )
             metrics = evaluate(
-                merged_model, validation_loader, device, rotation_actions(),
+                merged_model, validation_loader, device, actions,
                 progress_desc=f"ZipIt {family} seeds {seed_a}+{seed_b}",
             )
             matching = dict(
@@ -991,14 +1093,15 @@ def compare_eq_zipit_variants(source, output, root, device, seeds, branch=0,
                               recalibration_examples=4096,
                               samples_per_batch=512, alpha=0.3, beta=0.125,
                               download=False, pairing="all"):
-    """Compare phase-equivariant and unconstrained-channel ZipIt on EQ models."""
+    """Compare group-aware and unconstrained-channel ZipIt on EQ models."""
     import statistics
 
     from experiments.mnist.zipit import (collect_correlations, match_zipit,
                                          recalibrate_batch_norm)
-    from experiments.mnist.zipit_eq import (collect_phase_correlations,
+    from experiments.mnist.finite_group import planar_group
+    from experiments.mnist.zipit_eq import (collect_regular_correlations,
                                             expand_equivariant_model,
-                                            match_phase_zipit,
+                                            match_regular_zipit,
                                             merge_expanded_models)
 
     if len(seeds) < 2 or len(set(seeds)) != len(seeds) or branch < 0:
@@ -1009,19 +1112,31 @@ def compare_eq_zipit_variants(source, output, root, device, seeds, branch=0,
         raise ValueError("ZipIt alpha and beta must lie in [0, 1]")
     pairs = independent_seed_pairs(seeds, pairing)
     variants = ("phase_equivariant", "basic_channel")
+    preview_path = source / f"seed_{seeds[0]}" / "eq" / f"branch_{branch}" / "last.pt"
+    if not preview_path.exists():
+        raise FileNotFoundError(f"Missing endpoint: {preview_path}")
+    preview = torch.load(preview_path, map_location="cpu", weights_only=True)
+    run_group_name = symmetry_group(preview["config"])
+    group = planar_group(run_group_name)
+    actions = symmetry_actions(run_group_name)
+    input_actions = [action for _, action in actions]
     protocol = dict(
-        kind="C4 phase-aware versus unconstrained-channel ZipIt",
+        kind=("C4 phase-aware versus unconstrained-channel ZipIt"
+              if run_group_name == "C4" else
+              f"{run_group_name} group-aware versus unconstrained-channel ZipIt"),
         source=str(source.resolve()), endpoint=f"branch_{branch}/last.pt",
         seeds=seeds, pairing=pairing, pairs=[list(pair) for pair in pairs],
         variants=list(variants),
         calibration_split="training", calibration_examples=calibration_examples,
-        calibration_rotations=[0, 90, 180, 270],
         activation_samples_per_batch=samples_per_batch,
         batch_norm_recalibration_examples=recalibration_examples,
         alpha=alpha, beta=beta, evaluation_split="validation",
-        phase_equivariant="complete regular fields with learned C4 cyclic phases",
+        phase_equivariant=("complete regular fields with learned C4 cyclic phases"
+                           if run_group_name == "C4" else
+                           f"complete regular fields with learned relative {run_group_name} elements"),
         basic_channel="unconstrained orientation channels with approximate pooled head map",
     )
+    add_symmetry_protocol(protocol, run_group_name, field="calibration_rotations")
     output.mkdir(parents=True, exist_ok=True)
     protocol_file = output / "protocol.json"
     if protocol_file.exists() and json.loads(protocol_file.read_text()) != protocol:
@@ -1043,6 +1158,8 @@ def compare_eq_zipit_variants(source, output, root, device, seeds, branch=0,
     reference = metadata[seeds[0]][0]
     config = reference["config"]
     validate_config(config)
+    if symmetry_group(config) != run_group_name:
+        raise ValueError("Preview and endpoint symmetry groups differ")
     protocol_config = {key: value for key, value in config.items()
                        if key not in ("models", "seeds")}
     for seed in seeds[1:]:
@@ -1079,7 +1196,7 @@ def compare_eq_zipit_variants(source, output, root, device, seeds, branch=0,
         original_models = []
         architecture = None
         for seed in (seed_a, seed_b):
-            model, current_architecture = build_model("eq", config["width_scale"])
+            model, current_architecture = build_configured_model("eq", config)
             if current_architecture != reference["architecture"]:
                 raise ValueError("Reconstructed architecture differs from endpoints")
             model.load_state_dict(endpoints[seed], strict=True)
@@ -1091,18 +1208,18 @@ def compare_eq_zipit_variants(source, output, root, device, seeds, branch=0,
         basic_models = [expand_equivariant_model(model, False).to(device).eval()
                         for model in original_models]
 
-        phase_correlations, phase_hidden_correlation, calibrated = collect_phase_correlations(
+        phase_correlations, phase_hidden_correlation, calibrated = collect_regular_correlations(
             tied_models, calibration_loader, device, calibration_examples,
-            samples_per_batch, rotations=True,
+            group, input_actions, samples_per_batch,
         )
         module_names = [*(f"relus.{index}" for index in range(6)), "fully_net.2"]
-        basic_units = [*(4 * field for field in basic_models[0].fields), 64]
+        basic_units = [*(group.order * field for field in basic_models[0].fields), 64]
         basic_correlations, _ = collect_correlations(
             basic_models, "cnn", basic_units, calibration_loader, device,
             calibration_examples, samples_per_batch, rotations=True,
-            module_names=module_names,
+            module_names=module_names, input_actions=input_actions,
         )
-        phase_maps = [match_phase_zipit(value, alpha, beta)
+        phase_maps = [match_regular_zipit(value, group, alpha, beta)
                       for value in phase_correlations]
         phase_hidden_map = match_zipit(phase_hidden_correlation, alpha, beta)
         basic_maps = [match_zipit(value, alpha, beta) for value in basic_correlations]
@@ -1140,9 +1257,10 @@ def compare_eq_zipit_variants(source, output, root, device, seeds, branch=0,
             recalibrated = recalibrate_batch_norm(
                 merged_model, calibration_loader, device, recalibration_examples,
                 rotations=True,
+                input_actions=input_actions,
             )
             metrics = evaluate(
-                merged_model, validation_loader, device, rotation_actions(),
+                merged_model, validation_loader, device, actions,
                 progress_desc=f"{variant} EQ seeds {seed_a}+{seed_b}",
             )
             matching = dict(
@@ -1160,6 +1278,8 @@ def compare_eq_zipit_variants(source, output, root, device, seeds, branch=0,
                 state_dict={key: value.detach().cpu().clone()
                             for key, value in merged_model.state_dict().items()},
                 fields=list(merged_model.fields),
+                group_order=merged_model.group_order,
+                group=run_group_name,
                 tied_batch_norm=merged_model.tied_batch_norm,
                 family="eq", variant=variant, merged_seeds=[seed_a, seed_b],
                 endpoint_branch=branch, config=config, architecture=architecture,
@@ -1195,10 +1315,10 @@ def compare_eq_zipit_variants(source, output, root, device, seeds, branch=0,
     write_json(output / "summary.json", summary)
     write_json(output / "complete.json", dict(completed=len(all_results),
                                                 total=len(variants) * len(pairs)))
-    plot_eq_zipit_variants(output, all_results)
+    plot_eq_zipit_variants(output, all_results, run_group_name)
 
 
-def plot_eq_zipit_variants(output, results):
+def plot_eq_zipit_variants(output, results, group="C4"):
     """Plot paired accuracy, loss, and invariance for the two EQ ZipIt variants."""
     import os
     os.environ.setdefault("MPLCONFIGDIR", str(Path(".cache/matplotlib").resolve()))
@@ -1207,7 +1327,7 @@ def plot_eq_zipit_variants(output, results):
     import matplotlib.pyplot as plt
 
     variants = ("phase_equivariant", "basic_channel")
-    labels = {"phase_equivariant": "C4 phase-aware",
+    labels = {"phase_equivariant": f"{group} group-aware",
               "basic_channel": "Basic channels"}
     colors = {"phase_equivariant": "C0", "basic_channel": "C3"}
     metrics = (("accuracy", "Validation accuracy"),
@@ -1227,7 +1347,8 @@ def plot_eq_zipit_variants(output, results):
         axis.tick_params(axis="x", rotation=15)
         axis.grid(axis="y", alpha=0.2)
     axes[2].set_yscale("log")
-    figure.suptitle("Equivariant endpoints: phase-aware versus unconstrained ZipIt")
+    figure.suptitle(
+        f"{group}-equivariant endpoints: group-aware versus unconstrained ZipIt")
     figure.tight_layout(rect=(0, 0, 1, 0.93))
     figure.savefig(output / "eq_zipit_variants.png", dpi=180)
     plt.close(figure)
@@ -1474,7 +1595,7 @@ def evaluate_checkpoint(checkpoint, root, device, split="validation", download=F
     validate_config(config)
     torch.set_num_threads(config["threads"])
     seed_everything(payload["seed"])
-    model, architecture = build_model(payload["family"], config["width_scale"])
+    model, architecture = build_configured_model(payload["family"], config)
     if architecture != payload["architecture"]:
         raise ValueError("Reconstructed architecture differs from checkpoint")
     model.load_state_dict(payload["state_dict"], strict=True)
@@ -1483,7 +1604,9 @@ def evaluate_checkpoint(checkpoint, root, device, split="validation", download=F
         _, dataset, _ = training_data(root, config, download)
     else:
         dataset = test_data(root, download)
-    result = evaluate(model, make_loader(dataset, config, device, config["split_seed"]), device, rotation_actions())
+    result = evaluate(
+        model, make_loader(dataset, config, device, config["split_seed"]), device,
+        symmetry_actions(symmetry_group(config)))
     path = checkpoint.with_name(f"{checkpoint.stem}_{split}_evaluation.json")
     write_json(path, dict(checkpoint=str(checkpoint.resolve()), split=split,
                           environment=environment_info(device), **result))
@@ -1501,7 +1624,7 @@ def print_predictions(checkpoint, root, device, split="validation", count=20,
     validate_config(config)
     torch.set_num_threads(config["threads"])
     seed_everything(payload["seed"])
-    model, architecture = build_model(payload["family"], config["width_scale"])
+    model, architecture = build_configured_model(payload["family"], config)
     if architecture != payload["architecture"]:
         raise ValueError("Reconstructed architecture differs from checkpoint")
     model.load_state_dict(payload["state_dict"], strict=True)
@@ -1513,12 +1636,14 @@ def print_predictions(checkpoint, root, device, split="validation", count=20,
     if count > len(dataset):
         raise ValueError(f"Requested {count} predictions from a {len(dataset)}-image split")
     indices = torch.randperm(len(dataset), generator=torch.Generator().manual_seed(sample_seed))[:count]
+    actions = symmetry_actions(symmetry_group(config))
     print(f"checkpoint={checkpoint} family={payload['family']} split={split} device={device}")
-    print("index  true  pred@0  pred@90  pred@180  pred@270  conf@0")
+    print("index  true  " + "  ".join(f"pred@{label}" for label, _ in actions)
+          + "  conf@identity")
     for index in indices.tolist():
         image, label = dataset[index]
         batch = image.unsqueeze(0).to(device)
-        probabilities = [model(action(batch)).softmax(-1)[0] for _, action in rotation_actions()]
+        probabilities = [model(action(batch)).softmax(-1)[0] for _, action in actions]
         predictions = [probability.argmax().item() for probability in probabilities]
         confidence = probabilities[0][predictions[0]].item()
         print(f"{index:5d}  {label:4d}  " + "  ".join(f"{value:7d}" for value in predictions)
@@ -1540,7 +1665,7 @@ def save_prediction_grid(checkpoint, root, device, split="validation", rotation=
     validate_config(config)
     torch.set_num_threads(config["threads"])
     seed_everything(payload["seed"])
-    model, architecture = build_model(payload["family"], config["width_scale"])
+    model, architecture = build_configured_model(payload["family"], config)
     if architecture != payload["architecture"]:
         raise ValueError("Reconstructed architecture differs from checkpoint")
     model.load_state_dict(payload["state_dict"], strict=True)

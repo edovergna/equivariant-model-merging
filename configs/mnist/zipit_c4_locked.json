@@ -1,0 +1,21 @@
+{
+  "experiment": "mnist_c4_zipit_final",
+  "endpoint_source": "results/mnist/branches_10seeds_branch0",
+  "endpoint": "branch_0/last.pt",
+  "seeds": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  "pairs": [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9]],
+  "base_epochs": 5,
+  "branch_epochs": 2,
+  "calibration_examples": 1024,
+  "recalibration_examples": 4096,
+  "alpha": 0.3,
+  "beta": 0.125,
+  "validation_outputs": {
+    "standard": "results/mnist/zipit_10seeds_disjoint_branch0",
+    "equivariant_variants": "results/mnist/zipit_eq_10seeds_disjoint_branch0"
+  },
+  "methods": ["cnn", "field_no_phase", "basic_channel", "phase_equivariant"],
+  "selection_split": "validation",
+  "final_evaluation_split": "test",
+  "notes": "Protocol frozen before the first merged-model test-set evaluation."
+}

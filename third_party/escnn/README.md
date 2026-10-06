@@ -11,7 +11,9 @@ notebook SHA-256. The runtime dependency is pinned separately to `escnn==1.0.11`
 `tutorial_model.py` extracts the model from cell 4, with these changes:
 
 - Class renamed from `C8SteerableCNN` to `SteerableCNN`.
-- Group order is a constructor argument, defaulting to C4 rather than C8.
+- The planar group is a constructor argument: C4 remains the default, and D4
+  uses `flipRot2dOnR2(N=4)` for four rotations plus four reflections. The
+  upstream C8 model is therefore still reduced to four rotational steps.
 - Six field counts are constructor arguments; defaults remain
   `(24, 48, 48, 96, 96, 64)`. The smoke configuration scales these down.
 - Each `R2Conv` uses the public `recompute=True` option. Otherwise escnn shares
@@ -27,8 +29,10 @@ head retain the tutorial's structure. No escnn library code is modified.
 Experiment-level differences from the notebook (outside this model file):
 
 - torchvision's standard MNIST source images replace downloaded `.amat` files.
-- C4 augmentation uses exact `torch.rot90` after the same 29x29 padding, rather
-  than the tutorial's resize/continuous-angle rotation pipeline.
+- C4 augmentation uses exact `torch.rot90`; the D4 extension adds exact
+  horizontal reflection followed by a quarter turn. Both act after the same
+  29x29 padding rather than using the tutorial's resize/continuous-angle
+  rotation pipeline.
 - A fixed stratified validation holdout replaces repeated test evaluation.
 - Training batches are shuffled with explicit RNG streams; both families use
   the same data order and rotations for a given seed.

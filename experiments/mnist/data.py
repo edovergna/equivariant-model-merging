@@ -1,4 +1,4 @@
-"""torchvision MNIST; fixed stratified holdout and exact C4 rotations."""
+"""torchvision MNIST with fixed holdout and exact square-grid symmetries."""
 import torch
 from torch.utils.data import Subset
 from torchvision.datasets import MNIST
@@ -52,3 +52,31 @@ def augment_c4(images, generator):
         selected = turns == turn
         result[selected] = torch.rot90(images[selected], turn, (-2, -1))
     return result
+
+
+def transform_d4(images, element):
+    """Apply the exact grid action matching ESCNN D4 element ordering."""
+    if not 0 <= element < 8:
+        raise ValueError("D4 elements are indexed from 0 to 7")
+    if element >= 4:
+        images = torch.flip(images, dims=(-1,))
+    return torch.rot90(images, element % 4, (-2, -1))
+
+
+def augment_d4(images, generator):
+    """Uniform exact augmentation over four rotations and four reflections."""
+    elements = torch.randint(8, (len(images),), generator=generator)
+    result = images.clone()
+    for element in range(1, 8):
+        selected = elements == element
+        result[selected] = transform_d4(images[selected], element)
+    return result
+
+
+def augmentation_for_group(group):
+    group = group.upper()
+    if group == "C4":
+        return augment_c4
+    if group == "D4":
+        return augment_d4
+    raise ValueError(f"Unsupported planar symmetry group: {group}")

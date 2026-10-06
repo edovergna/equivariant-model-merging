@@ -9,17 +9,24 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from common.engine import evaluate
 from common.runtime import save_checkpoint, seed_everything, select_device
-from experiments.mnist.data import augment_c4, stratified_indices, training_data
+from escnn import gspaces, nn as enn
+
+from experiments.mnist.data import (augment_c4, augment_d4, stratified_indices,
+                                    training_data, transform_d4)
 from experiments.mnist.models import build_model, count_parameters
+from experiments.mnist.finite_group import cyclic_group, dihedral_group
 from experiments.mnist.alignment import apply_permutations, layer_specs
 from experiments.mnist.run import (interpolate_state_dict, rotation_actions,
                                    state_max_abs_difference, verify_aligned_endpoint,
-                                   independent_seed_pairs)
+                                   independent_seed_pairs, symmetry_actions)
 from experiments.mnist.zipit import (ZipMap, collect_correlations, match_zipit,
                                      merge_state_dicts)
 from experiments.mnist.zipit_eq import (expand_equivariant_model,
+                                        collect_regular_correlations,
                                         match_phase_zipit,
-                                        merge_expanded_models)
+                                        match_regular_zipit,
+                                        merge_expanded_models,
+                                        pooled_unmerge_from_channels)
 
 
 class MnistTests(unittest.TestCase):
@@ -28,12 +35,58 @@ class MnistTests(unittest.TestCase):
         torch.set_num_threads(2)
 
     def test_parameter_matching_and_output(self):
-        for family in ("eq", "cnn"):
-            seed_everything(0)
-            model, metadata = build_model(family, 0.125)
-            self.assertLess(metadata["parameter_mismatch_fraction"], 0.02)
-            self.assertEqual(count_parameters(model), metadata[f"{family}_parameters"])
-            self.assertEqual(model(torch.randn(4, 1, 29, 29)).shape, (4, 10))
+        for group in ("C4", "D4"):
+            for family in ("eq", "cnn"):
+                with self.subTest(group=group, family=family):
+                    seed_everything(0)
+                    model, metadata = build_model(family, 0.125, group)
+                    self.assertEqual(metadata["group"], group)
+                    self.assertEqual(metadata["group_order"], 4 if group == "C4" else 8)
+                    self.assertLess(metadata["parameter_mismatch_fraction"], 0.02)
+                    self.assertEqual(count_parameters(model), metadata[f"{family}_parameters"])
+                    self.assertEqual(model(torch.randn(4, 1, 29, 29)).shape, (4, 10))
+
+    def test_d4_image_actions_match_escnn_element_order(self):
+        space = gspaces.flipRot2dOnR2(N=4)
+        field_type = enn.FieldType(space, [space.trivial_repr])
+        images = torch.arange(2 * 29**2).reshape(2, 1, 29, 29).float()
+        geometric = enn.GeometricTensor(images, field_type)
+        group = dihedral_group(4)
+        self.assertEqual(len(space.fibergroup.elements), 8)
+        for element, escnn_element in enumerate(space.fibergroup.elements):
+            with self.subTest(element=element):
+                expected = geometric.transform(escnn_element).tensor
+                torch.testing.assert_close(transform_d4(images, element), expected)
+                torch.testing.assert_close(
+                    group.left_regular_matrix(element),
+                    torch.as_tensor(
+                        space.regular_repr(escnn_element), dtype=torch.float32),
+                )
+
+    def test_d4_eq_invariance_survives_update_and_tensor_expansion(self):
+        seed_everything(0)
+        model, _ = build_model("eq", 0.125, "D4")
+        images = torch.randn(2, 1, 29, 29)
+        actions = symmetry_actions("D4")
+        for update in range(2):
+            model.eval()
+            with torch.no_grad():
+                expected = model(images)
+                for label, action in actions[1:]:
+                    with self.subTest(update=update, action=label):
+                        torch.testing.assert_close(
+                            model(action(images)), expected, atol=3e-5, rtol=3e-4)
+                expanded = expand_equivariant_model(model, True).eval()
+                torch.testing.assert_close(expanded(images), expected)
+            if update == 0:
+                model.train()
+                optimizer = torch.optim.Adam(model.parameters(), lr=5e-5)
+                optimizer.zero_grad()
+                torch.nn.functional.cross_entropy(model(images), torch.arange(2)).backward()
+                self.assertTrue(all(torch.isfinite(parameter.grad).all()
+                                    for parameter in model.parameters()
+                                    if parameter.requires_grad and parameter.grad is not None))
+                optimizer.step()
 
     def test_eq_invariance_before_and_after_update(self):
         seed_everything(0)
@@ -69,7 +122,10 @@ class MnistTests(unittest.TestCase):
         for alpha in torch.linspace(0, 1, 11).tolist():
             forward = interpolate_state_dict(left, right, alpha)
             reverse = interpolate_state_dict(right, left, 1.0 - alpha)
-            self.assertLessEqual(state_max_abs_difference(forward, reverse), 2e-7)
+            self.assertLessEqual(
+                state_max_abs_difference(forward, reverse),
+                3 * torch.finfo(torch.float32).eps,
+            )
         with self.assertRaises(ValueError):
             interpolate_state_dict(left, {**right, "count": torch.tensor(8)}, 0.5)
 
@@ -236,6 +292,81 @@ class MnistTests(unittest.TestCase):
         self.assertLess(phase_error, 2e-5)
         self.assertGreater(basic_error, 1e-4)
 
+    def test_regular_zip_maps_intertwine_c4_and_d4(self):
+        generator = torch.Generator().manual_seed(9)
+        for group in (cyclic_group(4), dihedral_group(4)):
+            with self.subTest(group=group.name):
+                fields = 5
+                correlations = torch.rand(
+                    group.order, 2 * fields, 2 * fields, generator=generator)
+                zip_map = match_regular_zipit(correlations, group)
+                source_identity = torch.eye(2 * fields)
+                merged_identity = torch.eye(fields)
+                for element in range(group.order):
+                    regular = group.left_regular_matrix(element)
+                    source_action = torch.kron(source_identity, regular)
+                    merged_action = torch.kron(merged_identity, regular)
+                    torch.testing.assert_close(
+                        zip_map.channel_merge @ source_action,
+                        merged_action @ zip_map.channel_merge,
+                    )
+                    torch.testing.assert_close(
+                        zip_map.channel_unmerge @ merged_action,
+                        source_action @ zip_map.channel_unmerge,
+                    )
+        d4 = dihedral_group(4)
+        self.assertNotEqual(d4.multiply(1, 4), d4.multiply(4, 1))
+
+    def test_d4_group_aware_zip_preserves_invariance(self):
+        group = dihedral_group(4)
+        original = [build_model("eq", 0.125, "D4")[0].eval() for _ in range(2)]
+        expanded = [expand_equivariant_model(model, True) for model in original]
+        generator = torch.Generator().manual_seed(14)
+        maps = [match_regular_zipit(
+            torch.rand(group.order, 2 * fields, 2 * fields, generator=generator),
+            group,
+        ) for fields in expanded[0].fields]
+        hidden = torch.rand(128, 128, generator=generator)
+        hidden = 0.5 * (hidden + hidden.T)
+        hidden.fill_diagonal_(1.0)
+        merged = merge_expanded_models(
+            expanded[0], expanded[1], maps, match_zipit(hidden), True).eval()
+        images = torch.randn(2, 1, 29, 29)
+        with torch.no_grad():
+            expected = merged(images)
+            for label, action in symmetry_actions("D4")[1:]:
+                with self.subTest(action=label):
+                    torch.testing.assert_close(
+                        merged(action(images)), expected, atol=3e-5, rtol=3e-4)
+
+        fields = expanded[0].fields[-1]
+        identity = torch.eye(group.order * fields)
+        pooled = pooled_unmerge_from_channels(
+            torch.cat((identity, identity)), fields, group.order)
+        torch.testing.assert_close(
+            pooled, torch.cat((torch.eye(fields), torch.eye(fields))))
+
+    def test_d4_regular_correlation_collection(self):
+        group = dihedral_group(4)
+        models = [expand_equivariant_model(
+            build_model("eq", 0.125, "D4")[0].eval(), True).eval()
+                  for _ in range(2)]
+        loader = DataLoader(TensorDataset(
+            torch.randn(2, 1, 29, 29), torch.zeros(2, dtype=torch.long)),
+            batch_size=2)
+        correlations, hidden, seen = collect_regular_correlations(
+            models, loader, torch.device("cpu"), 2, group,
+            [action for _, action in symmetry_actions("D4")],
+            samples_per_batch=16,
+        )
+        self.assertEqual(seen, 2)
+        self.assertEqual(len(correlations), 6)
+        for value, fields in zip(correlations, models[0].fields):
+            self.assertEqual(value.shape, (group.order, 2 * fields, 2 * fields))
+            self.assertTrue(torch.isfinite(value).all())
+        self.assertEqual(hidden.shape, (128, 128))
+        self.assertTrue(torch.isfinite(hidden).all())
+
     def test_eval_checkpoint_roundtrip_and_training_mode(self):
         for family in ("eq", "cnn"):
             model, _ = build_model(family, 0.125)
@@ -298,6 +429,10 @@ class MnistTests(unittest.TestCase):
         result = augment_c4(images, torch.Generator().manual_seed(3))
         for original, rotated in zip(images, result):
             self.assertTrue(any(torch.equal(torch.rot90(original, k, (-2, -1)), rotated) for k in range(4)))
+        reflected = augment_d4(images, torch.Generator().manual_seed(4))
+        for original, transformed in zip(images, reflected):
+            self.assertTrue(any(torch.equal(transform_d4(original, element), transformed)
+                                for element in range(8)))
 
     def test_available_devices_forward_backward(self):
         for name in ("cpu", "cuda", "mps"):

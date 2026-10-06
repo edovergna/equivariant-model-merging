@@ -19,6 +19,7 @@ def main():
     training.add_argument("--seeds", type=int, nargs="+")
     training.add_argument("--epochs", type=int)
     training.add_argument("--width-scale", type=float)
+    training.add_argument("--group", choices=("C4", "D4"))
     training.add_argument("--skip-plot", action="store_true",
                           help="skip shared summary plots (useful for parallel shards)")
     for command in (training,):
@@ -118,7 +119,7 @@ def main():
     zipped.add_argument("--download", action="store_true")
     eq_zipped = commands.add_parser(
         "zip-eq-variants",
-        help="compare phase-equivariant and unconstrained-channel ZipIt on EQ endpoints",
+        help="compare group-aware and unconstrained-channel ZipIt on EQ endpoints",
     )
     eq_zipped.add_argument("--source-dir", type=Path,
                            default=ROOT / "results/mnist/branches_2epoch")
@@ -163,6 +164,7 @@ def main():
     plotting.add_argument("--output-dir", type=Path, default=ROOT / "results/mnist/validation")
     inspect = commands.add_parser("inspect", help="check matched model sizes and forward passes")
     inspect.add_argument("--width-scale", type=float, default=1.0)
+    inspect.add_argument("--group", choices=("C4", "D4"), default="C4")
     inspect.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
     download = commands.add_parser("download", help="download torchvision's original MNIST files")
     download.add_argument("--data-root", type=Path, default=ROOT / "data")
@@ -179,7 +181,7 @@ def main():
         torch.set_num_threads(2)
         device = select_device(args.device)
         for family in ("eq", "cnn"):
-            model, metadata = build_model(family, args.width_scale)
+            model, metadata = build_model(family, args.width_scale, args.group)
             model.to(device).eval()
             with torch.inference_mode():
                 logits = model(torch.zeros(2, 1, 29, 29, device=device))
@@ -188,7 +190,7 @@ def main():
     from experiments.mnist import run
     if args.command == "train":
         config = json.loads(args.config.read_text())
-        for key in ("models", "seeds", "epochs", "width_scale"):
+        for key in ("models", "seeds", "epochs", "width_scale", "group"):
             if getattr(args, key) is not None:
                 config[key] = getattr(args, key)
         run.train(config, args.data_root, args.output_dir, select_device(args.device),

@@ -1,4 +1,4 @@
-"""Phase-aware and unconstrained ZipIt controls for C4-regular MNIST models."""
+"""Group-aware and unconstrained ZipIt controls for regular-field MNIST models."""
 from __future__ import annotations
 
 import copy
@@ -8,7 +8,11 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from experiments.mnist.finite_group import FiniteGroup, cyclic_group
 from experiments.mnist.zipit import ZipMap, _merge_weight
+
+
+C4 = cyclic_group(4)
 
 
 class ExpandedEquivariantCNN(nn.Module):
@@ -17,11 +21,12 @@ class ExpandedEquivariantCNN(nn.Module):
     Tied BatchNorm3d preserves regular-field structure. Untied BatchNorm2d is
     used by the intentionally unconstrained channel-wise control.
     """
-    def __init__(self, fields, kernels, paddings, tied_batch_norm=True):
+    def __init__(self, fields, kernels, paddings, tied_batch_norm=True, group_order=4):
         super().__init__()
         self.fields = tuple(fields)
         self.tied_batch_norm = tied_batch_norm
-        channels = [4 * field for field in fields]
+        self.group_order = group_order
+        channels = [group_order * field for field in fields]
         inputs = [1, *channels[:-1]]
         self.convs = nn.ModuleList([
             nn.Conv2d(inp, out, kernel, padding=padding, bias=False)
@@ -45,8 +50,9 @@ class ExpandedEquivariantCNN(nn.Module):
         if not self.tied_batch_norm:
             return self.batch_norms[index](value)
         batch, _, height, width = value.shape
-        value = value.reshape(batch, self.fields[index], 4, height, width)
-        return self.batch_norms[index](value).reshape(batch, 4 * self.fields[index],
+        value = value.reshape(batch, self.fields[index], self.group_order, height, width)
+        return self.batch_norms[index](value).reshape(
+            batch, self.group_order * self.fields[index],
                                                        height, width)
 
     @staticmethod
@@ -64,7 +70,8 @@ class ExpandedEquivariantCNN(nn.Module):
                 value = self._pool(value, self.pool2_filter, 2, 2)
         value = self._pool(value, self.pool3_filter, 1, 0)
         batch, _, height, width = value.shape
-        value = value.reshape(batch, self.fields[-1], 4, height, width).max(2).values
+        value = value.reshape(
+            batch, self.fields[-1], self.group_order, height, width).max(2).values
         return self.fully_net(value.flatten(1))
 
 
@@ -89,7 +96,15 @@ def expand_equivariant_model(model, tied_batch_norm=True):
     inner_norms = [model.block1[2], model.block2[1], model.block3[1],
                    model.block4[1], model.block5[1], model.block6[1]]
     fields = [len(conv.out_type.representations) for conv in convolutions]
-    expanded = ExpandedEquivariantCNN(fields, KERNELS, PADDINGS, tied_batch_norm)
+    orders = {representation.size for conv in convolutions
+              for representation in conv.out_type.representations}
+    if len(orders) != 1:
+        raise ValueError(f"Expected one regular-representation order, got {orders}")
+    group_order = orders.pop()
+    if group_order not in (C4.order, 8):
+        raise ValueError(f"Unsupported regular-representation order: {group_order}")
+    expanded = ExpandedEquivariantCNN(
+        fields, KERNELS, PADDINGS, tied_batch_norm, group_order)
     with torch.no_grad():
         expanded.mask = model.block1[0].mask.detach().clone()
         for target, source in zip(expanded.convs, convolutions):
@@ -97,7 +112,8 @@ def expand_equivariant_model(model, tied_batch_norm=True):
         for target, source in zip(expanded.batch_norms, inner_norms):
             internal = next(module for module in source.modules()
                             if isinstance(module, nn.BatchNorm3d))
-            _copy_batch_norm(internal, target, repeat=1 if tied_batch_norm else 4)
+            _copy_batch_norm(
+                internal, target, repeat=1 if tied_batch_norm else group_order)
         expanded.pool1_filter = model.pool1[0].filter.detach().clone()
         expanded.pool2_filter = model.pool2[0].filter.detach().clone()
         expanded.pool3_filter = model.pool3.filter.detach().clone()
@@ -109,7 +125,7 @@ def expand_equivariant_model(model, tied_batch_norm=True):
 
 
 @dataclass(frozen=True)
-class PhaseZipMap:
+class RegularZipMap:
     field_merge: torch.Tensor
     field_unmerge: torch.Tensor
     channel_merge: torch.Tensor
@@ -117,18 +133,23 @@ class PhaseZipMap:
     metadata: dict
 
 
+# Retained for checkpoint/code compatibility with the original C4 experiment.
+PhaseZipMap = RegularZipMap
+
+
 class PhaseCorrelationCollector:
-    """Accumulate all four relative C4 field correlations plus hidden units."""
-    def __init__(self, models, fields, samples_per_batch=512):
+    """Accumulate relative regular-field correlations plus hidden units."""
+    def __init__(self, models, fields, samples_per_batch=512, group=C4):
         if len(models) != 2 or samples_per_batch < 1:
             raise ValueError("Need two models and a positive sample cap")
         self.models = models
         self.fields = tuple(fields)
+        self.group = group
         self.samples_per_batch = samples_per_batch
         self.values = [[None] * 7 for _ in models]
         self.sums = [torch.zeros(2 * field, dtype=torch.float64) for field in fields]
         self.squares = [torch.zeros(2 * field, dtype=torch.float64) for field in fields]
-        self.products = [torch.zeros(4, 2 * field, 2 * field, dtype=torch.float64)
+        self.products = [torch.zeros(group.order, 2 * field, 2 * field, dtype=torch.float64)
                          for field in fields]
         self.counts = [0] * len(fields)
         self.hidden_sum = torch.zeros(128, dtype=torch.float64)
@@ -156,10 +177,10 @@ class PhaseCorrelationCollector:
             for model_index in range(2):
                 value = self.values[model_index][layer]
                 batch, channels, height, width = value.shape
-                if channels != 4 * fields:
+                if channels != self.group.order * fields:
                     raise ValueError(f"Unexpected regular-field activation {tuple(value.shape)}")
-                value = value.reshape(batch, fields, 4, height, width).permute(
-                    0, 3, 4, 1, 2).reshape(-1, fields, 4)
+                value = value.reshape(batch, fields, self.group.order, height, width).permute(
+                    0, 3, 4, 1, 2).reshape(-1, fields, self.group.order)
                 observations.append(value)
             count = min(len(observations[0]), self.samples_per_batch)
             indices = torch.linspace(0, len(observations[0]) - 1, count,
@@ -168,11 +189,13 @@ class PhaseCorrelationCollector:
                                for value in observations], dim=1).float()
             self.sums[layer] += joint.sum((0, 2)).double().cpu()
             self.squares[layer] += joint.square().sum((0, 2)).double().cpu()
-            for phase in range(4):
+            for phase in range(self.group.order):
+                shifted = joint.index_select(
+                    2, self.group.right_action_indices(phase).to(joint.device))
                 product = torch.einsum("nig,njg->ij", joint,
-                                       joint.roll(phase, dims=2))
+                                       shifted)
                 self.products[layer][phase] += product.double().cpu()
-            self.counts[layer] += count * 4
+            self.counts[layer] += count * self.group.order
 
         hidden = torch.cat((self.values[0][6], self.values[1][6]), dim=1).float()
         self.hidden_sum += hidden.sum(0).double().cpu()
@@ -206,10 +229,11 @@ class PhaseCorrelationCollector:
             handle.remove()
 
 
-def collect_phase_correlations(models, loader, device, max_examples,
-                               samples_per_batch=512, rotations=True):
+def collect_regular_correlations(models, loader, device, max_examples, group,
+                                 input_actions, samples_per_batch=512):
+    """Collect relative-gauge correlations for a finite regular representation."""
     collector = PhaseCorrelationCollector(models, models[0].fields,
-                                          samples_per_batch)
+                                          samples_per_batch, group)
     seen = 0
     try:
         for images, _ in loader:
@@ -217,32 +241,44 @@ def collect_phase_correlations(models, loader, device, max_examples,
             if remaining <= 0:
                 break
             images = images[:remaining].to(device)
-            for turn in (range(4) if rotations else range(1)):
-                collector.add(torch.rot90(images, turn, (-2, -1)))
+            for action in input_actions:
+                collector.add(action(images))
             seen += len(images)
     finally:
         collector.close()
     if seen < max_examples:
         raise ValueError(f"Requested {max_examples} calibration examples, found {seen}")
-    phase, hidden = collector.correlations()
-    return phase, hidden, seen
+    correlations, hidden = collector.correlations()
+    return correlations, hidden, seen
 
 
-def match_phase_zipit(correlations, alpha=0.3, beta=0.125):
-    """Zip 2F regular fields into F clusters with a C4 phase per member.
+def collect_phase_correlations(models, loader, device, max_examples,
+                               samples_per_batch=512, rotations=True):
+    """Backward-compatible C4 correlation collector."""
+    turns = range(C4.order) if rotations else range(1)
+    actions = [lambda images, turn=turn: torch.rot90(
+        images, turn, (-2, -1)) for turn in turns]
+    return collect_regular_correlations(
+        models, loader, device, max_examples, C4, actions, samples_per_batch)
 
-    ``correlations[q, i, j]`` compares field i with field j cyclically shifted
-    by q. The resulting channel maps are intertwiners of the C4 regular action.
+
+def match_regular_zipit(correlations, group: FiniteGroup, alpha=0.3, beta=0.125):
+    """Zip 2F regular fields into F clusters with a group element per member.
+
+    ``correlations[q, i, j]`` compares field i with ``T_q`` applied to field j,
+    where ``(T_q f)[h] = f[h q^{-1}]``. These right actions commute with the
+    left-regular action used by an equivariant network, including for
+    non-commutative groups such as D4.
     """
-    if correlations.ndim != 3 or correlations.shape[0] != 4:
-        raise ValueError("Expected four C4 phase-correlation matrices")
+    if correlations.ndim != 3 or correlations.shape[0] != group.order:
+        raise ValueError(f"Expected {group.order} {group.name} correlation matrices")
     total = correlations.shape[1]
     if correlations.shape[2] != total or total % 2:
         raise ValueError("Phase correlations must describe two equal-width models")
     if not 0 <= alpha <= 1 or not 0 <= beta <= 1:
         raise ValueError("alpha and beta must lie in [0, 1]")
     width = total // 2
-    clusters = [{index: 0} for index in range(total)]
+    clusters = [{index: group.identity} for index in range(total)]
     penalties = [1.0] * total
     within_budget = [int((width // 2) * beta + 1e-9)] * 2
     within_used = [0, 0]
@@ -250,8 +286,11 @@ def match_phase_zipit(correlations, alpha=0.3, beta=0.125):
 
     def score(left, right):
         best_score, best_phase = -float("inf"), 0
-        for relative in range(4):
-            values = [correlations[(right_phase + relative - left_phase) % 4,
+        for relative in range(group.order):
+            values = [correlations[
+                                   group.multiply(
+                                       group.multiply(right_phase, relative),
+                                       group.inverse(left_phase)),
                                    left_index, right_index].item()
                       for left_index, left_phase in left.items()
                       for right_index, right_phase in right.items()]
@@ -283,25 +322,25 @@ def match_phase_zipit(correlations, alpha=0.3, beta=0.125):
             origin = next(iter({index // width for index in left_members}))
             within_used[origin] += 1
         history.append(dict(
-            similarity=raw, relative_phase=phase,
+            similarity=raw, relative_group_element=phase, relative_phase=phase,
             left=sorted(left_members), right=sorted(right_members),
             within_model=bool(same),
         ))
-        left_members.update({index: (member_phase + phase) % 4
+        left_members.update({index: group.multiply(member_phase, phase)
                              for index, member_phase in right_members.items()})
         penalties[left] *= penalties[right] * alpha
         clusters.pop(right)
         penalties.pop(right)
 
     field_unmerge = torch.zeros(total, width)
-    channel_unmerge = torch.zeros(4 * total, 4 * width)
+    channel_unmerge = torch.zeros(group.order * total, group.order * width)
     for output, members in enumerate(clusters):
         for source, phase in members.items():
             field_unmerge[source, output] = 1.0
-            for source_channel in range(4):
-                merged_channel = (source_channel + phase) % 4
-                channel_unmerge[4 * source + source_channel,
-                                4 * output + merged_channel] = 1.0
+            for source_channel in range(group.order):
+                merged_channel = group.multiply(source_channel, phase)
+                channel_unmerge[group.order * source + source_channel,
+                                group.order * output + merged_channel] = 1.0
     field_merge = (field_unmerge / field_unmerge.sum(0, keepdim=True)).T
     channel_merge = (channel_unmerge / channel_unmerge.sum(0, keepdim=True)).T
     metadata = dict(
@@ -309,22 +348,31 @@ def match_phase_zipit(correlations, alpha=0.3, beta=0.125):
         within_model_merges=within_used,
         cross_or_mixed_merges=sum(not item["within_model"] for item in history),
         mean_selected_correlation=sum(item["similarity"] for item in history) / len(history),
-        nonzero_phase_merges=sum(item["relative_phase"] != 0 for item in history),
+        group=group.name,
+        nonidentity_group_merges=sum(
+            item["relative_phase"] != group.identity for item in history),
         cluster_sizes=[len(cluster) for cluster in clusters], history=history,
     )
-    return PhaseZipMap(field_merge, field_unmerge, channel_merge,
-                       channel_unmerge, metadata)
+    metadata["nonzero_phase_merges"] = metadata["nonidentity_group_merges"]
+    return RegularZipMap(field_merge, field_unmerge, channel_merge,
+                         channel_unmerge, metadata)
 
 
-def pooled_unmerge_from_channels(channel_unmerge, fields):
+def match_phase_zipit(correlations, alpha=0.3, beta=0.125):
+    """Backward-compatible C4 wrapper around finite-group-aware matching."""
+    return match_regular_zipit(correlations, C4, alpha, beta)
+
+
+def pooled_unmerge_from_channels(channel_unmerge, fields, group_order=4):
     """Approximate a field map after unconstrained channels pass through max pooling."""
-    blocks = channel_unmerge.reshape(2, fields, 4, fields, 4)
-    return blocks.sum((2, 4)).reshape(2 * fields, fields) / 4.0
+    blocks = channel_unmerge.reshape(2, fields, group_order, fields, group_order)
+    return blocks.sum((2, 4)).reshape(2 * fields, fields) / float(group_order)
 
 
 def merge_expanded_models(left, right, conv_maps, hidden_map, tied_batch_norm):
     """Merge two expanded models using channel maps and a hidden-unit map."""
-    if left.fields != right.fields or left.tied_batch_norm != tied_batch_norm:
+    if (left.fields != right.fields or left.tied_batch_norm != tied_batch_norm
+            or left.group_order != right.group_order):
         raise ValueError("Expanded endpoint structures differ")
     merged = copy.deepcopy(left)
     device = left.convs[0].weight.device
@@ -356,7 +404,8 @@ def merge_expanded_models(left, right, conv_maps, hidden_map, tied_batch_norm):
         if tied_batch_norm:
             pooled_previous = conv_maps[-1].field_unmerge.to(device)
         else:
-            pooled_previous = pooled_unmerge_from_channels(previous, left.fields[-1])
+            pooled_previous = pooled_unmerge_from_channels(
+                previous, left.fields[-1], left.group_order)
         hidden_weight = merged.fully_net[0].weight
         hidden_merge = hidden_map.merge.to(device=device, dtype=hidden_weight.dtype)
         hidden_unmerge = hidden_map.unmerge.to(device=device, dtype=hidden_weight.dtype)
