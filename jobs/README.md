@@ -82,6 +82,40 @@ The immutable experiment description is
 SHA-256 digest of every merged checkpoint and resumable test results under
 `results/mnist/zipit_c4_locked_test`.
 
+For the D4 extension, first run the full-width seed-0 CUDA pilot:
+
+```bash
+sbatch jobs/08_train_d4_pilot.sh
+```
+
+This trains both D4 architectures for five base epochs and continues each one
+for the two-epoch `branch_0` protocol. Outputs are isolated under
+`results/mnist/d4_validation_5epoch` and
+`results/mnist/d4_branches_10seeds_branch0`. The branch protocol declares all
+ten eventual seeds, so a later production array can retain the completed pilot
+without changing the experiment definition.
+
+After the pilot passes inspection, train D4 seeds 1--9 with four parallel tasks:
+
+```bash
+sbatch jobs/09_train_d4_10seed_endpoints.sh
+```
+
+The array divides EQ and CNN training into balanced seed shards, retains seed 0,
+and writes into the pilot's existing ten-seed protocol directories.
+
+Once all ten D4 branch endpoints exist, reproduce the two C4 ZipIt comparisons
+on the same five disjoint pairs:
+
+```bash
+sbatch jobs/10_zipit_d4_10seeds_disjoint.sh
+sbatch jobs/11_zipit_d4_eq_10seeds_disjoint.sh
+```
+
+These write to `results/mnist/d4_zipit_10seeds_disjoint_branch0` and
+`results/mnist/d4_zipit_eq_10seeds_disjoint_branch0`, leaving the C4 artifacts
+untouched.
+
 To submit both at once with a dependency:
 
 ```bash
