@@ -14,3 +14,4 @@ checkpoints/
 *.log
 jobs/slurm-*.out
 *.tex
+overleaf/

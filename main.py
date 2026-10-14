@@ -137,6 +137,50 @@ def main():
                            default="auto")
     eq_zipped.add_argument("--data-root", type=Path, default=ROOT / "data")
     eq_zipped.add_argument("--download", action="store_true")
+    projected = commands.add_parser(
+        "project-eq-zipit",
+        help="project saved unconstrained-channel ZipIt merges onto the equivariant subspace",
+    )
+    projected.add_argument("--source-dir", type=Path, required=True)
+    projected.add_argument("--output-dir", type=Path, required=True)
+    projected.add_argument("--recalibration-examples", type=int, default=4096)
+    projected.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"),
+                           default="auto")
+    projected.add_argument("--data-root", type=Path, default=ROOT / "data")
+    projected.add_argument("--download", action="store_true")
+    disjoint_training = commands.add_parser(
+        "train-disjoint-tasks",
+        help="train one class-disjoint MNIST endpoint family/task shard",
+    )
+    disjoint_training.add_argument(
+        "--config", type=Path, default=ROOT / "configs/mnist/disjoint_tasks_c4.json")
+    disjoint_training.add_argument("--output-dir", type=Path, required=True)
+    disjoint_training.add_argument("--family", choices=("eq", "cnn"), required=True)
+    disjoint_training.add_argument("--task", choices=("a", "b"), required=True)
+    disjoint_training.add_argument("--seeds", type=int, nargs="+", required=True)
+    disjoint_training.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"),
+                                   default="auto")
+    disjoint_training.add_argument("--data-root", type=Path, default=ROOT / "data")
+    disjoint_training.add_argument("--download", action="store_true")
+    disjoint_merge = commands.add_parser(
+        "merge-disjoint-tasks",
+        help="merge class-disjoint endpoints while retaining both task heads",
+    )
+    disjoint_merge.add_argument(
+        "--config", type=Path, default=ROOT / "configs/mnist/disjoint_tasks_c4.json")
+    disjoint_merge.add_argument("--source-dir", type=Path, required=True)
+    disjoint_merge.add_argument("--output-dir", type=Path, required=True)
+    disjoint_merge.add_argument("--family", choices=("eq", "cnn"), required=True)
+    disjoint_merge.add_argument("--seeds", type=int, nargs="+", required=True)
+    disjoint_merge.add_argument("--calibration-examples", type=int, default=1024)
+    disjoint_merge.add_argument("--recalibration-examples", type=int, default=4096)
+    disjoint_merge.add_argument("--samples-per-batch", type=int, default=512)
+    disjoint_merge.add_argument("--alpha", type=float, default=0.3)
+    disjoint_merge.add_argument("--beta", type=float, default=0.125)
+    disjoint_merge.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"),
+                                default="auto")
+    disjoint_merge.add_argument("--data-root", type=Path, default=ROOT / "data")
+    disjoint_merge.add_argument("--download", action="store_true")
     evaluation = commands.add_parser("evaluate", help="evaluate one saved checkpoint")
     evaluation.add_argument("--checkpoint", type=Path, required=True)
     evaluation.add_argument("--split", choices=("validation", "test"), default="validation")
@@ -238,6 +282,27 @@ def main():
             args.calibration_examples, args.recalibration_examples,
             args.samples_per_batch, args.alpha, args.beta, args.download,
             args.pairing,
+        )
+    elif args.command == "project-eq-zipit":
+        run.project_unconstrained_zipit(
+            args.source_dir, args.output_dir, args.data_root,
+            select_device(args.device), args.recalibration_examples, args.download,
+        )
+    elif args.command == "train-disjoint-tasks":
+        from experiments.mnist import disjoint_tasks
+        config = json.loads(args.config.read_text())
+        disjoint_tasks.train_endpoints(
+            config, args.data_root, args.output_dir, select_device(args.device),
+            args.family, args.task, args.seeds, args.download,
+        )
+    elif args.command == "merge-disjoint-tasks":
+        from experiments.mnist import disjoint_tasks
+        config = json.loads(args.config.read_text())
+        disjoint_tasks.merge_tasks(
+            config, args.data_root, args.source_dir, args.output_dir,
+            select_device(args.device), args.family, args.seeds,
+            args.calibration_examples, args.recalibration_examples,
+            args.samples_per_batch, args.alpha, args.beta, args.download,
         )
     elif args.command == "plot":
         run.plot(args.output_dir)

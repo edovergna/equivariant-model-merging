@@ -1,0 +1,17 @@
+{
+  "experiment": "mnist",
+  "models": ["eq", "cnn"],
+  "seeds": [0, 1, 2, 3, 4],
+  "epochs": 7,
+  "batch_size": 64,
+  "learning_rate": 0.00005,
+  "weight_decay": 0.00001,
+  "width_scale": 1.0,
+  "validation_size": 5000,
+  "split_seed": 20261001,
+  "train_limit": null,
+  "validation_limit": null,
+  "num_workers": 0,
+  "threads": 4,
+  "group": "C4"
+}

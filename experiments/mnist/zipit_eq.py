@@ -9,6 +9,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from experiments.mnist.finite_group import FiniteGroup, cyclic_group
+from experiments.mnist.models import KERNELS, PADDINGS
 from experiments.mnist.zipit import ZipMap, _merge_weight
 
 
@@ -21,7 +22,8 @@ class ExpandedEquivariantCNN(nn.Module):
     Tied BatchNorm3d preserves regular-field structure. Untied BatchNorm2d is
     used by the intentionally unconstrained channel-wise control.
     """
-    def __init__(self, fields, kernels, paddings, tied_batch_norm=True, group_order=4):
+    def __init__(self, fields, kernels, paddings, tied_batch_norm=True, group_order=4,
+                 output_classes=10):
         super().__init__()
         self.fields = tuple(fields)
         self.tied_batch_norm = tied_batch_norm
@@ -39,7 +41,7 @@ class ExpandedEquivariantCNN(nn.Module):
         self.relus = nn.ModuleList([nn.ReLU(inplace=False) for _ in fields])
         self.fully_net = nn.Sequential(
             nn.Linear(fields[-1], 64), nn.BatchNorm1d(64),
-            nn.ELU(inplace=False), nn.Linear(64, 10),
+            nn.ELU(inplace=False), nn.Linear(64, output_classes),
         )
         self.register_buffer("mask", torch.empty(0))
         self.register_buffer("pool1_filter", torch.empty(0))
@@ -87,8 +89,6 @@ def _copy_batch_norm(source, target, repeat=1):
 
 def expand_equivariant_model(model, tied_batch_norm=True):
     """Expand a loaded SteerableCNN into an equivalent pure-tensor model."""
-    from experiments.mnist.models import KERNELS, PADDINGS
-
     previous = model.training
     model.eval()
     convolutions = [model.block1[1], model.block2[0], model.block3[0],
@@ -104,7 +104,8 @@ def expand_equivariant_model(model, tied_batch_norm=True):
     if group_order not in (C4.order, 8):
         raise ValueError(f"Unsupported regular-representation order: {group_order}")
     expanded = ExpandedEquivariantCNN(
-        fields, KERNELS, PADDINGS, tied_batch_norm, group_order)
+        fields, KERNELS, PADDINGS, tied_batch_norm, group_order,
+        output_classes=model.fully_net[3].out_features)
     with torch.no_grad():
         expanded.mask = model.block1[0].mask.detach().clone()
         for target, source in zip(expanded.convs, convolutions):
@@ -122,6 +123,111 @@ def expand_equivariant_model(model, tied_batch_norm=True):
         expanded.fully_net[3].load_state_dict(model.fully_net[3].state_dict())
     expanded.train(previous)
     return expanded
+
+
+def _spatial_group_action(value, element, group: FiniteGroup):
+    """Apply the exact square-grid action to the last two tensor dimensions."""
+    if group.name == "C4":
+        if not 0 <= element < 4:
+            raise ValueError("C4 elements are indexed from 0 to 3")
+        return torch.rot90(value, element, (-2, -1))
+    if group.name == "D4":
+        if not 0 <= element < 8:
+            raise ValueError("D4 elements are indexed from 0 to 7")
+        if element >= 4:
+            value = torch.flip(value, dims=(-1,))
+        return torch.rot90(value, element % 4, (-2, -1))
+    raise ValueError(f"No exact planar action registered for {group.name}")
+
+
+def project_regular_conv_weight(weight, group: FiniteGroup, output_fields,
+                                input_fields=None):
+    """Orthogonally project a dense kernel onto the regular-G equivariant subspace.
+
+    ``input_fields=None`` denotes the lifting convolution from a trivial scalar
+    input. Otherwise both input and output consist of regular fields.
+    """
+    order = group.order
+    expected_outputs = output_fields * order
+    expected_inputs = 1 if input_fields is None else input_fields * order
+    if weight.ndim != 4 or weight.shape[:2] != (expected_outputs, expected_inputs):
+        raise ValueError(
+            f"Kernel shape {tuple(weight.shape)} does not match "
+            f"{output_fields}x{input_fields} regular fields of {group.name}"
+        )
+    device, dtype = weight.device, weight.dtype
+    output_identity = torch.eye(output_fields, device=device, dtype=dtype)
+    input_identity = (None if input_fields is None else
+                      torch.eye(input_fields, device=device, dtype=dtype))
+    projected = torch.zeros_like(weight)
+    for element in range(order):
+        regular = group.left_regular_matrix(element).to(device=device, dtype=dtype)
+        output_action = torch.kron(output_identity, regular)
+        input_action = (torch.eye(1, device=device, dtype=dtype)
+                        if input_fields is None else
+                        torch.kron(input_identity, regular))
+        spatial = _spatial_group_action(weight, element, group)
+        projected.add_(torch.einsum(
+            "op,pqxy,qi->oixy", output_action, spatial, input_action.T,
+        ))
+    return projected / float(order)
+
+
+def _project_batch_norm(source, fields, group_order):
+    """Project per-orientation BatchNorm parameters to one value per field."""
+    if not isinstance(source, nn.BatchNorm2d) or source.num_features != fields * group_order:
+        raise ValueError("Expected an untied BatchNorm2d over regular-field channels")
+    target = nn.BatchNorm3d(
+        fields, eps=source.eps, momentum=source.momentum,
+        affine=source.affine, track_running_stats=source.track_running_stats,
+        device=source.weight.device if source.affine else source.running_mean.device,
+        dtype=source.weight.dtype if source.affine else source.running_mean.dtype,
+    )
+    with torch.no_grad():
+        if source.affine:
+            target.weight.copy_(source.weight.reshape(fields, group_order).mean(1))
+            target.bias.copy_(source.bias.reshape(fields, group_order).mean(1))
+        if source.track_running_stats:
+            target.running_mean.copy_(
+                source.running_mean.reshape(fields, group_order).mean(1))
+            target.running_var.copy_(
+                source.running_var.reshape(fields, group_order).mean(1))
+            target.num_batches_tracked.copy_(source.num_batches_tracked)
+    target.train(source.training)
+    return target
+
+
+def project_expanded_model_to_equivariant(model, group: FiniteGroup):
+    """Project an unconstrained expanded merge back to a regular group CNN."""
+    if model.tied_batch_norm or model.group_order != group.order:
+        raise ValueError("Projection expects an untied expanded model for the same group")
+    projected = copy.deepcopy(model)
+    relative_changes = []
+    with torch.no_grad():
+        for index, convolution in enumerate(projected.convs):
+            original = convolution.weight.detach().clone()
+            value = project_regular_conv_weight(
+                original, group, model.fields[index],
+                None if index == 0 else model.fields[index - 1],
+            )
+            convolution.weight.copy_(value)
+            denominator = original.norm().clamp_min(torch.finfo(original.dtype).eps)
+            relative_changes.append(float((value - original).norm() / denominator))
+    projected.batch_norms = nn.ModuleList([
+        _project_batch_norm(source, fields, group.order)
+        for source, fields in zip(model.batch_norms, model.fields)
+    ])
+    projected.tied_batch_norm = True
+    projected.train(model.training)
+    return projected, dict(
+        group=group.name,
+        projection="Reynolds average onto regular-group equivariant convolution kernels",
+        convolution_relative_frobenius_changes=relative_changes,
+        convolution_relative_frobenius_change_mean=(
+            sum(relative_changes) / len(relative_changes)),
+        batch_norm="orientation parameters averaged within each regular field",
+        invariant_head="unchanged after group max pooling",
+    )
 
 
 @dataclass(frozen=True)

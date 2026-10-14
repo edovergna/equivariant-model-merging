@@ -1318,6 +1318,220 @@ def compare_eq_zipit_variants(source, output, root, device, seeds, branch=0,
     plot_eq_zipit_variants(output, all_results, run_group_name)
 
 
+def project_unconstrained_zipit(source, output, root, device,
+                                recalibration_examples=4096, download=False):
+    """Project saved unconstrained-channel ZipIt merges onto the G-equivariant subspace."""
+    import statistics
+
+    from experiments.mnist.finite_group import planar_group
+    from experiments.mnist.models import KERNELS, PADDINGS
+    from experiments.mnist.zipit import recalibrate_batch_norm
+    from experiments.mnist.zipit_eq import (ExpandedEquivariantCNN,
+                                            project_expanded_model_to_equivariant)
+
+    if recalibration_examples < 2:
+        raise ValueError("BatchNorm recalibration requires at least two examples")
+    source_protocol_path = source / "protocol.json"
+    if not source_protocol_path.exists():
+        raise FileNotFoundError(f"Missing source protocol: {source_protocol_path}")
+    source_protocol = json.loads(source_protocol_path.read_text())
+    if "basic_channel" not in source_protocol.get("variants", []):
+        raise ValueError("Source does not contain the unconstrained-channel control")
+    pairs = [tuple(pair) for pair in source_protocol["pairs"]]
+    if not pairs:
+        raise ValueError("Source protocol contains no pairs")
+
+    first_path = source / f"pair_{pairs[0][0]}_{pairs[0][1]}" / "basic_channel" / "merged.pt"
+    if not first_path.exists():
+        raise FileNotFoundError(f"Missing unconstrained checkpoint: {first_path}")
+    first = torch.load(first_path, map_location="cpu", weights_only=True)
+    config = first["config"]
+    validate_config(config)
+    group_name = first.get("group", symmetry_group(config)).upper()
+    group = planar_group(group_name)
+    # The original C4 ZipIt checkpoints predate explicit group metadata.  They
+    # are nevertheless unambiguous: the experiment protocol/config selects C4
+    # and their expanded channel count uses the regular representation of C4.
+    if (first.get("group_order", group.order) != group.order
+            or first.get("tied_batch_norm", True)):
+        raise ValueError("Source checkpoint is not an untied regular-channel merge")
+    actions = symmetry_actions(group_name)
+    input_actions = [action for _, action in actions]
+
+    protocol = dict(
+        kind="post-hoc projection of unconstrained-channel ZipIt",
+        source=str(source.resolve()),
+        source_protocol_sha256=checkpoint_sha256(source_protocol_path),
+        source_variant="basic_channel",
+        output_variant="projected_channel",
+        group=group_name,
+        pairs=[list(pair) for pair in pairs],
+        projection=("Reynolds average of every dense convolution kernel over the "
+                    "finite regular group"),
+        batch_norm="average learned orientation parameters, then recalibrate tied statistics",
+        recalibration_examples=recalibration_examples,
+        evaluation_split="validation",
+    )
+    add_symmetry_protocol(protocol, group_name, field="recalibration_rotations")
+    output.mkdir(parents=True, exist_ok=True)
+    protocol_path = output / "protocol.json"
+    if protocol_path.exists() and json.loads(protocol_path.read_text()) != protocol:
+        raise ValueError("Output directory contains a different projection protocol")
+    write_json(protocol_path, protocol)
+
+    torch.set_num_threads(config["threads"])
+    training, validation, _ = training_data(root, config, download)
+    original_required = max(
+        source_protocol.get("calibration_examples", 0),
+        source_protocol.get("batch_norm_recalibration_examples", 0),
+        recalibration_examples,
+    )
+    if original_required > len(training):
+        raise ValueError(
+            f"Requested {original_required} calibration examples from {len(training)}")
+    generator = torch.Generator().manual_seed(config["split_seed"] + 271828)
+    indices = torch.randperm(len(training), generator=generator)[:original_required].tolist()
+    calibration = Subset(training, indices)
+    calibration_loader = make_loader(
+        calibration, config, device, config["split_seed"] + 271828)
+    validation_loader = make_loader(validation, config, device, config["split_seed"])
+
+    results = []
+    comparison = []
+    for seed_a, seed_b in pairs:
+        source_dir = source / f"pair_{seed_a}_{seed_b}" / "basic_channel"
+        source_checkpoint = source_dir / "merged.pt"
+        source_metrics = source_dir / "metrics.json"
+        if not source_checkpoint.exists() or not source_metrics.exists():
+            raise FileNotFoundError(f"Incomplete unconstrained merge: {source_dir}")
+        destination = output / f"pair_{seed_a}_{seed_b}" / "projected_channel"
+        metrics_path = destination / "metrics.json"
+        checkpoint_path = destination / "merged.pt"
+        if metrics_path.exists() and checkpoint_path.exists():
+            result = json.loads(metrics_path.read_text())
+            results.append(result)
+            comparison.append(json.loads(source_metrics.read_text()))
+            phase_metrics = source / f"pair_{seed_a}_{seed_b}" / "phase_equivariant" / "metrics.json"
+            comparison.append(json.loads(phase_metrics.read_text()))
+            comparison.append(result)
+            continue
+
+        payload = torch.load(source_checkpoint, map_location="cpu", weights_only=True)
+        if (payload.get("variant"), payload.get("group", group_name),
+                payload.get("group_order", group.order),
+                payload.get("tied_batch_norm")) != (
+                "basic_channel", group_name, group.order, False):
+            raise ValueError(f"Unexpected unconstrained checkpoint metadata: {source_checkpoint}")
+        model = ExpandedEquivariantCNN(
+            payload["fields"], KERNELS, PADDINGS, tied_batch_norm=False,
+            group_order=group.order,
+        )
+        # ESCNN materializes these fixed buffers only when the source model is
+        # expanded.  The lightweight constructor intentionally starts with
+        # empty placeholders, so restore their checkpoint shapes before the
+        # strict state-dict load.
+        for name in ("mask", "pool1_filter", "pool2_filter", "pool3_filter"):
+            setattr(model, name, payload["state_dict"][name].detach().clone())
+        model.load_state_dict(payload["state_dict"], strict=True)
+        model.to(device).eval()
+        projected, diagnostics = project_expanded_model_to_equivariant(model, group)
+        projected.to(device).eval()
+        recalibrated = recalibrate_batch_norm(
+            projected, calibration_loader, device, recalibration_examples,
+            rotations=True, input_actions=input_actions,
+        )
+        metrics = evaluate(
+            projected, validation_loader, device, actions,
+            progress_desc=f"projected_channel EQ seeds {seed_a}+{seed_b}",
+        )
+        destination.mkdir(parents=True, exist_ok=True)
+        source_hash = checkpoint_sha256(source_checkpoint)
+        write_json(destination / "projection.json", dict(
+            pair=[seed_a, seed_b], source_checkpoint=str(source_checkpoint.resolve()),
+            source_sha256=source_hash, recalibration_examples=recalibrated,
+            **diagnostics,
+        ))
+        result = dict(family="eq", variant="projected_channel",
+                      pair=[seed_a, seed_b], metrics=metrics)
+        write_json(metrics_path, result)
+        checkpoint = dict(
+            state_dict={key: value.detach().cpu().clone()
+                        for key, value in projected.state_dict().items()},
+            fields=list(projected.fields), group_order=projected.group_order,
+            group=group_name, tied_batch_norm=True, family="eq",
+            variant="projected_channel", merged_seeds=[seed_a, seed_b],
+            config=config, architecture=payload["architecture"],
+            source_variant="basic_channel", source_sha256=source_hash,
+            environment=environment_info(device),
+        )
+        temporary = checkpoint_path.with_suffix(".tmp")
+        torch.save(checkpoint, temporary)
+        temporary.replace(checkpoint_path)
+        results.append(result)
+        comparison.append(json.loads(source_metrics.read_text()))
+        phase_metrics = source / f"pair_{seed_a}_{seed_b}" / "phase_equivariant" / "metrics.json"
+        comparison.append(json.loads(phase_metrics.read_text()))
+        comparison.append(result)
+        print(f"projected_channel EQ {seed_a}+{seed_b}: "
+              f"CE={metrics['cross_entropy']:.5f} acc={metrics['accuracy']:.2%} "
+              f"inv={metrics['invariance_error']:.3e}", flush=True)
+
+    metrics = ("cross_entropy", "accuracy", "invariance_error",
+               "max_logit_rotation_error")
+    rows = [row["metrics"] for row in results]
+    summary = dict(
+        family="eq", variant="projected_channel", pairs=len(rows),
+        **{f"{metric}_{stat}": number
+           for metric in metrics
+           for stat, number in (
+               ("mean", statistics.mean(row[metric] for row in rows)),
+               ("sd", statistics.stdev(row[metric] for row in rows)
+                if len(rows) > 1 else 0.0),
+               ("min", min(row[metric] for row in rows)),
+               ("max", max(row[metric] for row in rows)),
+           )},
+    )
+    write_json(output / "summary.json", summary)
+    write_json(output / "complete.json", dict(completed=len(results), total=len(pairs)))
+    plot_projected_zipit(output, comparison, group_name)
+
+
+def plot_projected_zipit(output, results, group="C4"):
+    """Plot group-aware, unconstrained and post-hoc projected ZipIt."""
+    import os
+    os.environ.setdefault("MPLCONFIGDIR", str(Path(".cache/matplotlib").resolve()))
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    variants = ("basic_channel", "projected_channel", "phase_equivariant")
+    labels = {
+        "basic_channel": "Unconstrained",
+        "projected_channel": "Unconstrained\nthen projected",
+        "phase_equivariant": f"{group} group-aware",
+    }
+    colors = {"basic_channel": "C3", "projected_channel": "C2",
+              "phase_equivariant": "C0"}
+    metrics = (("accuracy", "Validation accuracy"),
+               ("cross_entropy", "Validation cross-entropy"),
+               ("invariance_error", "Output invariance error"))
+    figure, axes = plt.subplots(1, 3, figsize=(13, 4))
+    for axis, (metric, title) in zip(axes, metrics):
+        for index, variant in enumerate(variants):
+            values = [row["metrics"][metric] for row in results
+                      if row["variant"] == variant]
+            axis.bar(index, sum(values) / len(values), color=colors[variant], alpha=0.8)
+            axis.scatter([index] * len(values), values, color="black", s=20, zorder=3)
+        axis.set(title=title, xticks=range(len(variants)),
+                 xticklabels=[labels[value] for value in variants])
+        axis.grid(axis="y", alpha=0.2)
+    axes[2].set_yscale("log")
+    figure.suptitle(f"Post-hoc equivariant projection after {group} channel ZipIt")
+    figure.tight_layout(rect=(0, 0, 1, 0.93))
+    figure.savefig(output / "projected_zipit_comparison.png", dpi=180)
+    plt.close(figure)
+
+
 def plot_eq_zipit_variants(output, results, group="C4"):
     """Plot paired accuracy, loss, and invariance for the two EQ ZipIt variants."""
     import os

@@ -249,11 +249,12 @@ def merge_state_dicts(left, right, model, family, maps):
     if len(maps) != len(specs):
         raise ValueError("Need one ZipIt map per hidden layer")
     merged = {key: value.clone() for key, value in left.items()}
-    previous_unmerge = torch.cat((torch.eye(specs[0].inputs),
-                                  torch.eye(specs[0].inputs)), dim=0)
+    device = left[specs[0].weight].device
+    previous_unmerge = torch.cat((torch.eye(specs[0].inputs, device=device),
+                                  torch.eye(specs[0].inputs, device=device)), dim=0)
     for spec, zip_map in zip(specs, maps):
-        merge = zip_map.merge.to(dtype=left[spec.weight].dtype)
-        unmerge = zip_map.unmerge.to(dtype=left[spec.weight].dtype)
+        merge = zip_map.merge.to(device=device, dtype=left[spec.weight].dtype)
+        unmerge = zip_map.unmerge.to(device=device, dtype=left[spec.weight].dtype)
         if merge.shape != (spec.units, 2 * spec.units):
             raise ValueError(f"Invalid merge shape for {spec.weight}: {tuple(merge.shape)}")
         if previous_unmerge.shape != (2 * spec.inputs, spec.inputs):

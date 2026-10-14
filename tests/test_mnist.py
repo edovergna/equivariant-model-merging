@@ -13,6 +13,7 @@ from escnn import gspaces, nn as enn
 
 from experiments.mnist.data import (augment_c4, augment_d4, stratified_indices,
                                     training_data, transform_d4)
+from experiments.mnist.disjoint_tasks import _field_map, build_task_model
 from experiments.mnist.models import build_model, count_parameters
 from experiments.mnist.finite_group import cyclic_group, dihedral_group
 from experiments.mnist.alignment import apply_permutations, layer_specs
@@ -26,7 +27,9 @@ from experiments.mnist.zipit_eq import (expand_equivariant_model,
                                         match_phase_zipit,
                                         match_regular_zipit,
                                         merge_expanded_models,
-                                        pooled_unmerge_from_channels)
+                                        pooled_unmerge_from_channels,
+                                        project_expanded_model_to_equivariant,
+                                        project_regular_conv_weight)
 
 
 class MnistTests(unittest.TestCase):
@@ -255,6 +258,34 @@ class MnistTests(unittest.TestCase):
                 expanded = expand_equivariant_model(model, tied).eval()
                 torch.testing.assert_close(expanded(images), expected)
 
+    def test_disjoint_task_expansion_and_field_map(self):
+        endpoint, _ = build_task_model("eq", 0.125)
+        expanded = expand_equivariant_model(endpoint.eval(), True)
+        self.assertEqual(expanded.fully_net[3].out_features, 5)
+        base = match_zipit(torch.eye(6))
+        # ``match_zipit().merge`` is a transposed, non-contiguous view.
+        self.assertFalse(base.merge.is_contiguous())
+        regular = _field_map(base, 4)
+        self.assertEqual(regular.channel_merge.shape, (12, 24))
+        self.assertEqual(regular.channel_unmerge.shape, (24, 12))
+
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA device regression")
+    def test_zipit_state_merge_moves_maps_to_checkpoint_device(self):
+        model, _ = build_task_model("cnn", 0.125)
+        model = model.cuda()
+        specs, _ = layer_specs(model, "cnn")
+        maps = []
+        for spec in specs:
+            identity = torch.eye(spec.units)
+            maps.append(ZipMap(
+                torch.cat((0.5 * identity, 0.5 * identity), dim=1),
+                torch.cat((identity, identity), dim=0), {},
+            ))
+        merged = merge_state_dicts(
+            model.state_dict(), model.state_dict(), model, "cnn", maps)
+        self.assertTrue(all(not value.is_floating_point() or value.is_cuda
+                            for value in merged.values()))
+
     def test_phase_zip_preserves_invariance_but_basic_channels_need_not(self):
         seed_everything(0)
         original = [build_model("eq", 0.125)[0].eval() for _ in range(2)]
@@ -345,6 +376,54 @@ class MnistTests(unittest.TestCase):
             torch.cat((identity, identity)), fields, group.order)
         torch.testing.assert_close(
             pooled, torch.cat((torch.eye(fields), torch.eye(fields))))
+
+    def test_regular_kernel_projection_is_exact_and_idempotent(self):
+        for group_name, group in (("C4", cyclic_group(4)),
+                                  ("D4", dihedral_group(4))):
+            with self.subTest(group=group_name):
+                model = build_model("eq", 0.125, group_name)[0].eval()
+                expanded = expand_equivariant_model(model, True).eval()
+                for index, convolution in enumerate(expanded.convs):
+                    projected = project_regular_conv_weight(
+                        convolution.weight, group, expanded.fields[index],
+                        None if index == 0 else expanded.fields[index - 1],
+                    )
+                    torch.testing.assert_close(
+                        projected, convolution.weight, atol=2e-6, rtol=2e-5)
+                    torch.testing.assert_close(
+                        project_regular_conv_weight(
+                            projected, group, expanded.fields[index],
+                            None if index == 0 else expanded.fields[index - 1],
+                        ),
+                        projected, atol=2e-6, rtol=2e-5,
+                    )
+
+    def test_projected_unconstrained_model_recovers_invariance(self):
+        generator = torch.Generator().manual_seed(37)
+        for group_name, group in (("C4", cyclic_group(4)),
+                                  ("D4", dihedral_group(4))):
+            with self.subTest(group=group_name):
+                endpoint = build_model("eq", 0.125, group_name)[0].eval()
+                unconstrained = expand_equivariant_model(endpoint, False).eval()
+                with torch.no_grad():
+                    for convolution in unconstrained.convs:
+                        convolution.weight.add_(
+                            0.02 * torch.randn(
+                                convolution.weight.shape, generator=generator))
+                projected, diagnostics = project_expanded_model_to_equivariant(
+                    unconstrained, group)
+                projected.eval()
+                self.assertTrue(projected.tied_batch_norm)
+                self.assertGreater(
+                    diagnostics["convolution_relative_frobenius_change_mean"], 0)
+                images = torch.randn(2, 1, 29, 29, generator=generator)
+                with torch.no_grad():
+                    expected = projected(images)
+                    for label, action in symmetry_actions(group_name)[1:]:
+                        with self.subTest(group=group_name, action=label):
+                            torch.testing.assert_close(
+                                projected(action(images)), expected,
+                                atol=4e-5, rtol=4e-4)
 
     def test_d4_regular_correlation_collection(self):
         group = dihedral_group(4)
