@@ -1,0 +1,84 @@
+# Real-QM9 execution check only; not a model-quality experiment.
+seed: 0
+dataset:
+  name: qm9
+  data_dir: ./data/qm9
+  target: alpha
+  num_splits:
+  - 110000
+  - 10000
+  - 10831
+  use_k_hot_encoding: true
+  split_seed: 42
+  train_limit: 64
+  val_limit: 32
+model:
+  name: platoformer
+  hidden_dim: 96
+  num_layers: 1
+  num_heads: 24
+  solid_name: octahedron
+  spatial_dim: 3
+  dense_mode: false
+  scalar_task_level: graph
+  vector_task_level: graph
+  ffn_readout: true
+  mean_aggregation: false
+  attention: true
+  dropout: 0.0
+  drop_path_rate: 0.0
+  layer_scale_init_value: null
+  ffn_dim_factor: 4
+  rope_sigma: 1.5
+  ape_sigma: 0.5
+  learned_freqs: true
+  freq_init: spiral
+  use_key: false
+  rope_on_values: true
+  compile: false
+  attention_backend: scatter
+training:
+  epochs: 1
+  batch_size: 8
+  gradient_clip_val: 0.5
+  train_augm: true
+  ema_enabled: false
+  ema_decay: 0.99
+  ema_warmup_steps: 0
+optimizer:
+  name: adamw
+  lr: 0.0005
+  weight_decay: 1.0e-08
+scheduler:
+  name: cosine
+  warmup_epochs: 0
+  use_cosine: true
+logging:
+  enabled: false
+  project_name: Platonic-QM9-Regr
+  wandb_identity: null
+  log_every_n_steps: 50
+system:
+  gpus: 0
+  num_workers: 0
+  enable_progress_bar: true
+  timer: null
+  precision: '32'
+  float32_matmul_precision: highest
+  output_dir: results/qm9/smoke/seed_0
+testing:
+  test_ckpt: null
+  resume_ckpt: null
+  repeats: 1
+  run_test: false
+callbacks:
+  early_stopping:
+    enabled: false
+    monitor: val MAE
+    patience: 3
+    threshold: 0.8
+    grace_epochs: 10
+checkpoint:
+  monitor: valid MAE
+  mode: min
+  save_last: true

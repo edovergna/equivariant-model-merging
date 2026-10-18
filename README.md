@@ -310,3 +310,8 @@ The earlier toy code and reports were removed from this branch; they remain in
 git history. Ignored local legacy results were archived before cleanup at
 `/tmp/equivariant-model-merging-legacy-results-20261001.tar.gz` (temporary storage;
 copy elsewhere if you want to retain them long term).
+
+## QM9 Platonic Transformer pilot
+
+Pinned upstream training patch, isolated dependencies, two-seed Slurm jobs, and
+checkpoint checks are documented in [experiments/qm9/README.md](experiments/qm9/README.md).

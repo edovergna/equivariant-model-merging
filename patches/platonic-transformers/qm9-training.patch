@@ -1,0 +1,224 @@
+diff --git a/mains/main_qm9_regr.py b/mains/main_qm9_regr.py
+index 0625113..306e106 100644
+--- a/mains/main_qm9_regr.py
++++ b/mains/main_qm9_regr.py
+@@ -1,5 +1,8 @@
+ import os
+ import sys
++import json
++from pathlib import Path
++import subprocess
+ from typing import Tuple
+ 
+ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+@@ -48,6 +51,8 @@ class QM9Model(pl.LightningModule):
+ 
+     def __init__(self, config: ml_collections.ConfigDict) -> None:
+         super().__init__()
++        if isinstance(config, dict):
++            config = ml_collections.ConfigDict(config)
+         self.save_hyperparameters({'config': config.to_dict()})
+         self.config = config
+         
+@@ -105,6 +110,7 @@ class QM9Model(pl.LightningModule):
+         # Initialize normalization parameters
+         self.register_buffer('shift', torch.tensor(0.0, dtype=torch.float32))
+         self.register_buffer('scale', torch.tensor(1.0, dtype=torch.float32))
++        self.register_buffer('avg_num_nodes', torch.tensor(1.0, dtype=torch.float32))
+ 
+         # Setup metrics
+         self.train_metric = torchmetrics.MeanAbsoluteError()
+@@ -115,12 +121,7 @@ class QM9Model(pl.LightningModule):
+         self.test_metric = torchmetrics.MeanAbsoluteError()
+         self.test_metric_no_tta = torchmetrics.MeanAbsoluteError()
+ 
+-        # Allow non-strict checkpoint loading. The vector_readout has
+-        # output_dim_vec=0 here (regression is scalar-only), so its
+-        # parameters are dead weight; this lets us resume from older
+-        # checkpoints that were saved with a different vector_readout
+-        # depth without erroring on missing/extra keys.
+-        self.strict_loading = False
++        self.strict_loading = True
+ 
+     def _init_khot_embeddings(self) -> None:
+         """Initialize k-hot embedding tensor for fast lookup."""
+@@ -164,39 +165,20 @@ class QM9Model(pl.LightningModule):
+         return pred.squeeze(-1)  # Assuming output_dim is 1
+     
+     def set_dataset_statistics(self, dataloader: DataLoader) -> None:
+-        """
+-        Compute and cache or load the mean and standard deviation of the target property.
+-        
+-        The statistics are saved to a file named 'stats_{target_name}.npz' in the
+-        dataset's root directory to avoid re-computation on subsequent runs.
+-        """
+-        stats_file = os.path.join(self.config.dataset.data_dir, f"stats_{self.config.dataset.target}.npz")
+-
+-        if os.path.exists(stats_file):
+-            print(f"Loading dataset statistics from cached file: {stats_file}")
+-            stats = np.load(stats_file)
+-            self.shift = torch.tensor(stats['shift'])
+-            self.scale = torch.tensor(stats['scale'])
+-            self.avg_num_nodes = torch.tensor(stats['avg_num_nodes'])
+-        else:
+-            print('Computing dataset statistics...')
+-            ys = []
+-            total_num_nodes = 0
+-            for data in dataloader:
+-                ys.append(data.y)
+-                total_num_nodes += data.num_nodes
+-            ys = np.concatenate(ys)
+-            
+-            self.shift = torch.tensor(np.mean(ys))
+-            self.scale = torch.tensor(np.std(ys))
+-            self.avg_num_nodes = torch.tensor(total_num_nodes / len(dataloader.dataset))
+-
+-            print(f"Saving dataset statistics to {stats_file}")
+-            # Ensure the directory exists before saving
+-            os.makedirs(os.path.dirname(stats_file), exist_ok=True)
+-            np.savez(stats_file, shift=self.shift, scale=self.scale, avg_num_nodes=self.avg_num_nodes)
+-
+-        print(f'Target statistics - Mean: {self.shift:.4f}, Std: {self.scale:.4f}')
++        """Fit normalization on this run's training subset only; save in checkpoint."""
++        ys = torch.cat([data.y.reshape(-1).double() for data in dataloader.dataset])
++        self.shift.copy_(ys.mean().float())
++        self.scale.copy_(ys.std(unbiased=False).float())
++        if not torch.isfinite(self.scale) or self.scale <= 0:
++            raise ValueError("Training targets must have finite, positive standard deviation")
++        self.avg_num_nodes.fill_(
++            sum(data.num_nodes for data in dataloader.dataset) / len(dataloader.dataset)
++        )
++        stats = {name: float(getattr(self, name))
++                 for name in ("shift", "scale", "avg_num_nodes")}
++        Path(self.config.system.output_dir, "statistics.json").write_text(
++            json.dumps(stats, indent=2) + "\n"
++        )
+ 
+     def training_step(self, graph: Data, batch_idx: int) -> torch.Tensor:
+         # Apply rotation augmentation if enabled
+@@ -289,11 +271,26 @@ def load_data(config: ml_collections.ConfigDict) -> Tuple[DataLoader, DataLoader
+     # so use the actual processed length to avoid an out-of-range permutation.
+     n_total = len(dataset)
+     n_train, n_val, _ = config.dataset.num_splits
+-    random_state = np.random.RandomState(seed=42)
++    random_state = np.random.RandomState(seed=config.dataset.get("split_seed", 42))
+     perm = torch.from_numpy(random_state.permutation(np.arange(n_total)))
++    if n_train <= 0 or n_val <= 0 or n_train + n_val >= n_total:
++        raise ValueError("Split must leave nonempty training, validation and test sets")
+     train_idx = perm[:n_train]
+     val_idx = perm[n_train:n_train + n_val]
+     test_idx = perm[n_train + n_val:]
++    # Optional training/validation limits preserve the full split and never use test data.
++    train_idx = train_idx[:config.dataset.get("train_limit", len(train_idx))]
++    val_idx = val_idx[:config.dataset.get("val_limit", len(val_idx))]
++    if len(train_idx) == 0 or len(val_idx) == 0:
++        raise ValueError("Training/validation limits must be positive")
++    split_path = Path(config.system.output_dir, "split_indices.npz")
++    if split_path.exists():
++        with np.load(split_path) as saved:
++            for key, value in (("train", train_idx), ("val", val_idx), ("test", test_idx)):
++                if not np.array_equal(saved[key], value.numpy()):
++                    raise ValueError("Saved split differs from requested split")
++    else:
++        np.savez(split_path, train=train_idx.numpy(), val=val_idx.numpy(), test=test_idx.numpy())
+     datasets = {'train': dataset[train_idx], 'val': dataset[val_idx], 'test': dataset[test_idx]}
+     
+     # Create dataloaders
+@@ -312,7 +309,31 @@ def load_data(config: ml_collections.ConfigDict) -> Tuple[DataLoader, DataLoader
+ def main(config: ml_collections.ConfigDict) -> None:
+     """Train and evaluate the Platonic Transformer on QM9."""
+     print_config(config, "QM9 Training Configuration")
+-    pl.seed_everything(config.seed)
++    output_dir = Path(config.system.get("output_dir",
++        f"results/qm9/{config.dataset.target}/seed_{config.seed}")).resolve()
++    output_dir.mkdir(parents=True, exist_ok=True)
++    config.system.output_dir = str(output_dir)
++    # Refuse accidental reuse; resumption is explicit and keeps the effective config.
++    config_path = output_dir / "config.json"
++    effective = config.to_dict()
++    if config_path.exists():
++        previous = json.loads(config_path.read_text())
++        for cfg in (previous, effective):
++            cfg["testing"]["resume_ckpt"] = None
++            cfg["testing"]["test_ckpt"] = None
++        if previous != effective:
++            raise ValueError("Output directory belongs to a different configuration")
++        if not (config.testing.resume_ckpt or config.testing.test_ckpt):
++            raise FileExistsError(f"Run exists: {output_dir}; choose a new output_dir or resume_ckpt")
++    else:
++        config_path.write_text(json.dumps(config.to_dict(), indent=2) + "\n")
++    (output_dir / "provenance.json").write_text(json.dumps({
++        "upstream_revision": subprocess.check_output(
++            ["git", "-C", REPO_ROOT, "rev-parse", "HEAD"], text=True).strip(),
++        "torch": torch.__version__, "lightning": pl.__version__,
++        "command": sys.argv,
++    }, indent=2) + "\n")
++    pl.seed_everything(config.seed, workers=True)
+ 
+     torch.set_float32_matmul_precision(
+         config.system.get("float32_matmul_precision", "high")
+@@ -324,8 +345,10 @@ def main(config: ml_collections.ConfigDict) -> None:
+         accelerator = "gpu"
+         devices = config.system.gpus
+     else:
++        if config.system.gpus > 0:
++            raise RuntimeError("GPU requested but CUDA is unavailable")
+         accelerator = "cpu"
+-        devices = "auto"
++        devices = 1
+         
+     if config.logging.enabled:
+         save_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "logs")
+@@ -335,11 +358,12 @@ def main(config: ml_collections.ConfigDict) -> None:
+             save_dir=save_dir
+         )
+     else:
+-        logger = None
++        logger = pl.loggers.CSVLogger(save_dir=str(output_dir), name="metrics")
+ 
+     callbacks = [
+-        pl.callbacks.ModelCheckpoint(monitor='valid MAE', mode='min', 
+-                                   every_n_epochs=1, save_last=True),
++        pl.callbacks.ModelCheckpoint(dirpath=str(output_dir / 'checkpoints'),
++                                   filename='best-{epoch:04d}', monitor='valid MAE', mode='min',
++                                   every_n_epochs=1, save_last=True, save_top_k=1),
+         TimerCallback()
+     ]
+     if config.logging.enabled:
+@@ -375,7 +399,12 @@ def main(config: ml_collections.ConfigDict) -> None:
+         accelerator=accelerator,
+         devices=devices,
+         enable_progress_bar=config.system.enable_progress_bar,
+-        precision=config.system.precision
++        precision=config.system.precision,
++        default_root_dir=str(output_dir),
++        deterministic=config.system.get("deterministic", False),
++        limit_train_batches=config.system.get("limit_train_batches", 1.0),
++        limit_val_batches=config.system.get("limit_val_batches", 1.0),
++        num_sanity_val_steps=0,
+     )
+ 
+     test_ckpt = config.testing.test_ckpt
+@@ -386,12 +415,19 @@ def main(config: ml_collections.ConfigDict) -> None:
+         trainer.fit(model, train_loader, val_loader, ckpt_path=resume_ckpt)
+         # Test with the best checkpoint from training
+         best_ckpt_path = callbacks[0].best_model_path if callbacks[0].best_model_path else "last"
+-        trainer.test(model, test_loader, ckpt_path=best_ckpt_path)
++        (output_dir / "complete.json").write_text(json.dumps({
++            "best_checkpoint": callbacks[0].best_model_path,
++            "last_checkpoint": callbacks[0].last_model_path,
++            "best_validation_mae": float(callbacks[0].best_model_score)
++                if callbacks[0].best_model_score is not None else None,
++            "epochs_completed": trainer.current_epoch,
++        }, indent=2) + "\n")
++        if config.testing.get("run_test", False):
++            trainer.test(model, test_loader, ckpt_path=best_ckpt_path)
+ 
+     else:
+         # When loading from checkpoint
+-        model = QM9Model.load_from_checkpoint(test_ckpt)
+-        model.set_dataset_statistics(train_loader)  # Recompute stats or ensure they are loaded
++        model = QM9Model.load_from_checkpoint(test_ckpt, weights_only=False)
+         trainer.test(model, test_loader)
+ 
+ 
