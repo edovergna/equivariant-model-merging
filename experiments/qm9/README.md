@@ -18,6 +18,8 @@ From this repository's root:
 ```bash
 sbatch jobs/15_setup_platonic_qm9.sh
 # After setup and its real-data smoke run finish successfully:
+sbatch jobs/15b_time_platonic_qm9.sh
+# Inspect timing_summary.json and choose the full-training wall-time limit:
 sbatch jobs/16_train_platonic_qm9.sh
 ```
 
@@ -25,6 +27,22 @@ The setup job creates `.deps/platonic-qm9-env`, installs a separate CUDA 12.4
 PyTorch 2.6 environment, prepares QM9 once (avoiding concurrent processing by the
 seed jobs), and runs a one-epoch CPU smoke check. Override the environment path
 with `PLATONIC_QM9_ENV`. The existing MNIST environment is not modified.
+The intermediate timing job runs one complete epoch on an A100 using the pilot
+architecture, all 110,000 training molecules, and all 10,000 validation molecules.
+It keeps batch size, precision, augmentation, optimizer, and checkpointing settings;
+only the epoch count and output directory change. Its scheduler therefore has a
+one-epoch horizon, so this checkpoint is for timing only. It never evaluates test.
+
+`results/qm9/timing/job_<jobid>/timing_summary.json` reports the measured epoch
+(including validation/checkpointing), process startup/shutdown overhead, and the
+estimated 200-epoch duration per seed, with a separate 20% margin. It also reports
+the estimated GPU hours for both seeds. Two concurrently allocated GPUs should
+have similar elapsed training time to one seed, while GPU hours double. Queue
+time is excluded. A first epoch includes warmup and filesystem effects, so this
+is an estimate. The timing job has a two-hour allocation ceiling. After reviewing
+the estimate, override the training job's limit if needed, for example
+`sbatch --time=12:00:00 jobs/16_train_platonic_qm9.sh`.
+
 The training array runs seeds 0 and 1 on one A100 each. Its 24-hour limit is an
 allocation ceiling, not a measured runtime estimate. No full training jobs are
 submitted by the setup script.
