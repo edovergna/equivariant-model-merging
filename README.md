@@ -297,15 +297,15 @@ Snellius environment and production submissions are provided in `jobs/`.
 main.py                         CLI
 common/                         device, training, evaluation, artifact utilities
 experiments/mnist/              dataset, model pair, validation workflow
-experiments/spherical_mnist/    documented extension point; not implemented
+experiments/spherical_mnist/    pinned S2CNN/CNN classification, setup and training
 configs/mnist/                 full validation and small smoke configurations
 third_party/escnn/             upstream notebook, license, adapted model, provenance
 scripts/setup_environment.py   reproducible dependency setup
 tests/                         symmetry, matching, device and checkpoint checks
 ```
 
-Spherical MNIST will have its own dataset, transforms, model definitions and
-configs. See its [implementation boundary](experiments/spherical_mnist/README.md).
+Spherical MNIST has its own dataset projection, transforms, model adapters and
+configs. See its [setup and training protocol](experiments/spherical_mnist/README.md).
 The earlier toy code and reports were removed from this branch; they remain in
 git history. Ignored local legacy results were archived before cleanup at
 `/tmp/equivariant-model-merging-legacy-results-20261001.tar.gz` (temporary storage;

@@ -17,6 +17,6 @@ cd "${REPO_DIR}"
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
 python scripts/setup_platonic_qm9.py
 test -d data/qm9/processed
-python experiments/qm9/benchmark_training.py \
+python experiments/qm9/run.py benchmark \
     --config configs/qm9/pilot.yaml \
     --output-dir "results/qm9/timing/job_${SLURM_JOB_ID}"

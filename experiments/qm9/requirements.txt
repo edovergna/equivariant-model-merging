@@ -8,3 +8,5 @@ torch-geometric==2.6.1
 ml-collections==1.0.0
 PyYAML==6.0.2
 rdkit==2024.9.6
+scipy==1.15.2
+matplotlib==3.9.4

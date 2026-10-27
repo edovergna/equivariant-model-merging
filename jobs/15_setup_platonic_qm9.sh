@@ -19,7 +19,7 @@ python -m pip install --index-url https://download.pytorch.org/whl/cu124 torch==
 python -m pip install -r experiments/qm9/requirements.txt
 python scripts/setup_platonic_qm9.py
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
-python experiments/qm9/check_training.py
+python experiments/qm9/run.py check training
 python -c 'from torch_geometric.datasets import QM9; QM9(root="data/qm9")'
 python .deps/PlatonicTransformers/meta_main.py qm9_regr \
     --config configs/qm9/smoke.yaml \

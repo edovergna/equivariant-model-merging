@@ -11,6 +11,11 @@ set -euo pipefail
 REPO_DIR="${SLURM_SUBMIT_DIR:?Submit from the repository root}"
 ENV_DIR="${PLATONIC_QM9_ENV:-${REPO_DIR}/.deps/platonic-qm9-env}"
 SEED="${SLURM_ARRAY_TASK_ID:?Submit as an array}"
+TASK_TARGET="${QM9_TARGET:-alpha}"
+case "${TASK_TARGET}" in
+    mu|alpha|homo|lumo|gap|r2|zpve|U0|U|H|G|Cv|U0_atom|U_atom|H_atom|G_atom|A|B|C) ;;
+    *) printf 'Unsupported QM9 target: %s\n' "${TASK_TARGET}" >&2; exit 1 ;;
+esac
 module purge
 module load 2023
 module load Python/3.11.3-GCCcore-12.3.0
@@ -21,4 +26,5 @@ python scripts/setup_platonic_qm9.py
 python .deps/PlatonicTransformers/meta_main.py qm9_regr \
     --config configs/qm9/pilot.yaml \
     --seed "${SEED}" \
-    --system.output_dir "results/qm9/alpha_pilot/seed_${SEED}"
+    --dataset.target "${TASK_TARGET}" \
+    --system.output_dir "results/qm9/${TASK_TARGET}_pilot/seed_${SEED}"
