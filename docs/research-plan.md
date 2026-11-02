@@ -34,15 +34,16 @@ training-only calibration, common BN reset, both task accuracies, task-aware
 mean, joint prediction, symmetry, per-class errors, and resource accounting.
 Check specialist convergence before merging. After locking the protocol,
 evaluate every frozen condition on untouched test data without selecting a
-winner there. This is a proposed benchmark, not an implemented or launched run.
+winner there. The user authorized this benchmark on 2026-11-03; the pipeline is now implemented.
+See [the frozen Fashion-MNIST protocol and submission record](fashion-cnn.md).
 
 Fashion-MNIST changes the data while holding architecture/group fixed; it
 does not validate residual or non-abelian architectures. The source dataset
 and citation are verified against the
 [author repository](https://github.com/zalandoresearch/fashion-mnist) and
 [paper](https://arxiv.org/abs/1708.07747). Quarter-turn augmentation is our
-benchmark construction. The current data loader supports MNIST only and must
-be extended explicitly before any Fashion-MNIST submission.
+benchmark construction. The loader now selects Fashion-MNIST explicitly; existing configs still default
+to MNIST. Source config/protocol checks prevent mixing the two datasets.
 
 An additional no-source-retraining diagnostic could fit each later map on
 activations induced by the already merged prefix, comparing it with the

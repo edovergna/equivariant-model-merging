@@ -39,6 +39,186 @@ def load_orbit_maps(path):
     return plain(value)
 
 
+def summarize_comparison(baseline, orbit_dirs):
+    """Join completed baselines and frozen reconstruction runs by source pair."""
+    import json
+    import statistics
+    from collections import defaultdict
+    from pathlib import Path
+    from common.runtime import write_json
+
+    from experiments.mnist.task_study import same_training_recipe
+
+    manifest = json.loads((baseline / "summary_protocol.json").read_text())
+    recipe = manifest["recipe"]
+    protocol = dict(
+        config=dict(training=recipe["training"], merging=recipe["merging"]),
+        calibration_indices=recipe["calibration_indices"],
+    )
+    rows = json.loads((baseline / "results.json").read_text())
+    source_records = {}
+    for row in rows:
+        source_records.setdefault(row["replicate"], row["source_records"])
+    seen = set()
+    expected_depths = protocol["config"]["merging"]["prefix_depths"]
+    methods = ("orbit_ward_regular", "orbit_ward_mixed")
+    for directory in orbit_dirs:
+        current = json.loads((directory / "protocol.json").read_text())
+        complete = json.loads((directory / "complete.json").read_text())
+        values = json.loads((directory / "results.json").read_text())
+        pair = current["replicate"]
+        if pair in seen or pair not in source_records:
+            raise ValueError("Duplicate or unknown reconstruction source pair")
+        if (
+            not same_training_recipe(current["config"]["training"], protocol["config"]["training"])
+            or current["config"]["merging"] != protocol["config"]["merging"]
+            or complete["test_evaluated"]
+            or current["test_evaluated"]
+        ):
+            raise ValueError("Reconstruction comparison uses a different protocol")
+        if [r["sha256"] for r in current["sources"]] != [
+            r["sha256"] for r in source_records[pair]
+        ] or current["calibration_indices"] != protocol["calibration_indices"]:
+            raise ValueError("Reconstruction sources or calibration differ from baseline")
+        coverage = {(r["method"], r["prefix_depth"]) for r in values}
+        expected = {(m, d) for m in methods for d in expected_depths}
+        if coverage != expected or len(values) != len(expected) or complete["rows"] != len(values):
+            raise ValueError("Incomplete reconstruction depth comparison")
+        for row in values:
+            if row["kind"] != "shared" or not row["strict_reload_passed"]:
+                raise ValueError("Expected verified actual shared-prefix models")
+            rows.append(
+                dict(
+                    row,
+                    replicate=pair,
+                    beta=None,
+                    batch_norm_policy="training_reset",
+                    source_records=source_records[pair],
+                )
+            )
+        seen.add(pair)
+    if seen != set(source_records):
+        raise ValueError("Missing reconstruction source pairs")
+    groups = defaultdict(list)
+    for row in rows:
+        key = (row["method"], row["prefix_depth"], row.get("beta"), row["batch_norm_policy"])
+        groups[key].append(row)
+    aggregate = []
+    metrics = ("task_a_accuracy", "task_b_accuracy", "mean_task_accuracy", "joint_accuracy")
+    for (method, depth, beta, policy), values in sorted(
+        groups.items(), key=lambda item: str(item[0])
+    ):
+        if len(values) != len(seen) or len({r["replicate"] for r in values}) != len(seen):
+            raise ValueError("Candidate coverage differs across source pairs")
+        entry = dict(
+            method=method,
+            prefix_depth=depth,
+            beta=beta,
+            batch_norm_policy=policy,
+            pairs=len(values),
+            max_invariance_mse=max(r["mean_invariance_error"] for r in values),
+        )
+        for metric in metrics:
+            entry[metric] = dict(
+                mean=statistics.mean(r[metric] for r in values),
+                sd=statistics.stdev(r[metric] for r in values) if len(values) > 1 else 0.0,
+            )
+        aggregate.append(entry)
+    differences = []
+    for depth in expected_depths:
+        scalar = {
+            r["replicate"]: r
+            for r in rows
+            if r["method"] == "official_scalar"
+            and r["prefix_depth"] == depth
+            and r.get("beta") == 1.0
+        }
+        if set(scalar) != seen:
+            raise ValueError("Missing frozen beta=1 scalar reference")
+        for method in methods:
+            values = [
+                100 * (r["mean_task_accuracy"] - scalar[r["replicate"]]["mean_task_accuracy"])
+                for r in rows
+                if r["method"] == method and r["prefix_depth"] == depth
+            ]
+            differences.append(
+                dict(
+                    method=method,
+                    prefix_depth=depth,
+                    pairs=len(values),
+                    task_mean_delta_pp=statistics.mean(values),
+                    sample_sd_pp=statistics.stdev(values) if len(values) > 1 else 0.0,
+                    wins=sum(v > 0 for v in values),
+                )
+            )
+    recovery = []
+    for record in manifest.get("inputs", []):
+        directory = Path(record["directory"])
+        for pair in sorted(seen):
+            path = directory / f"pair_{pair}" / "checks.json"
+            if path.exists():
+                checks = json.loads(path.read_text())["official_automatic_duplicate_matching"]
+                recovery.append(
+                    dict(
+                        replicate=pair,
+                        fixtures=len(checks),
+                        failed=[r for r in checks if not r["recovery_passed"]],
+                    )
+                )
+    write_json(baseline / "comparison_rows.json", rows)
+    write_json(
+        baseline / "comparison.json",
+        dict(summary=aggregate, paired_differences=differences, official_duplicate_audits=recovery),
+    )
+    lines = [
+        "# Frozen scalar and equivariant reconstruction comparison",
+        "",
+        f"Dataset: {protocol['config']['training'].get('dataset', 'mnist')}; {len(seen)} independent source pairs. Validation only; no gradient-based merge fitting.",
+        "",
+        "| Shared convs | Method | Task A | Task B | Task mean +/- SD | Joint +/- SD | Maximum invariance MSE |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    primary = ("official_scalar", "phase_blind_fields", "group_aware", *methods)
+    for depth in expected_depths:
+        for method in primary:
+            r = next(
+                r
+                for r in aggregate
+                if r["method"] == method
+                and r["prefix_depth"] == depth
+                and r["beta"] == (None if method in methods else 1.0)
+            )
+            mean, joint = r["mean_task_accuracy"], r["joint_accuracy"]
+            lines.append(
+                f"| {depth}/6 | {method} | {100*r['task_a_accuracy']['mean']:.2f}% | {100*r['task_b_accuracy']['mean']:.2f}% | {100*mean['mean']:.2f} +/- {100*mean['sd']:.2f}% | {100*joint['mean']:.2f} +/- {100*joint['sd']:.2f}% | {r['max_invariance_mse']:.2e} |"
+            )
+    lines += [
+        "",
+        "Scalar/old field primary conditions use beta=1; beta=0.125, custom-scalar, unmerged sources and weight averaging are retained in comparison.json. Reconstruction rules have no alpha/beta penalty. Shared widths, source checkpoints and training-only calibration/BN policy are matched. Expanded filters do not establish native storage or latency savings.",
+        "",
+    ]
+    if recovery:
+        fixtures = sum(r["fixtures"] for r in recovery)
+        failed = sum(len(r["failed"]) for r in recovery)
+        lines += [
+            f"Official automatic duplicate recovery: {fixtures-failed}/{fixtures} passed. "
+            + (
+                "Pairs with failures remain diagnostic baseline comparisons; inspect their checks.json."
+                if failed
+                else "Explicit transport and automatic matching are separate checks."
+            ),
+            "",
+        ]
+    else:
+        lines += ["Automatic duplicate-recovery audit records were unavailable to this join.", ""]
+    (baseline / "comparison.md").write_text("\n".join(lines))
+    write_json(
+        baseline / "comparison_complete.json",
+        dict(pairs=len(seen), rows=len(rows), test_evaluated=False),
+    )
+    print(f"Saved frozen comparison to {baseline / 'comparison.md'}", flush=True)
+
+
 def action_orbits(action):
     permutation = action.argmax(0).tolist()
     remaining = set(range(len(permutation)))

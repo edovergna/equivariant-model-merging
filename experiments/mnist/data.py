@@ -1,7 +1,7 @@
-"""torchvision MNIST with fixed holdout and exact square-grid symmetries."""
+"""MNIST/Fashion-MNIST with fixed holdouts and exact square-grid symmetries."""
 import torch
 from torch.utils.data import Subset
-from torchvision.datasets import MNIST
+from torchvision.datasets import FashionMNIST, MNIST
 from torchvision.transforms import Compose, Pad, ToTensor
 
 
@@ -25,8 +25,15 @@ def stratified_indices(labels, count, seed):
     return indices[torch.randperm(len(indices), generator=generator)]
 
 
+def image_dataset(root, train, download=False, dataset="mnist"):
+    sources = {"mnist": MNIST, "fashion_mnist": FashionMNIST}
+    if dataset not in sources:
+        raise ValueError(f"Unsupported dataset: {dataset}")
+    return sources[dataset](root, train=train, transform=transform(), download=download)
+
+
 def training_data(root, config, download=False):
-    dataset = MNIST(root, train=True, transform=transform(), download=download)
+    dataset = image_dataset(root, True, download, config.get("dataset", "mnist"))
     validation = stratified_indices(dataset.targets, config["validation_size"], config["split_seed"])
     mask = torch.ones(len(dataset), dtype=torch.bool)
     mask[validation] = False
@@ -40,8 +47,8 @@ def training_data(root, config, download=False):
     }
 
 
-def test_data(root, download=False):
-    return MNIST(root, train=False, transform=transform(), download=download)
+def test_data(root, download=False, dataset="mnist"):
+    return image_dataset(root, False, download, dataset)
 
 
 def augment_c4(images, generator):

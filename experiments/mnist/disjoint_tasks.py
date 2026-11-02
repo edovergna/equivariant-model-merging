@@ -1,4 +1,4 @@
-"""Controlled class-disjoint MNIST merging with two retained task heads."""
+"""Class-disjoint MNIST/Fashion-MNIST merging with two retained task heads."""
 from __future__ import annotations
 
 import copy
@@ -124,7 +124,8 @@ def evaluate_task(model, loader, device, actions, task=None):
 
 
 def _protocol(config):
-    return dict(kind="class-disjoint multi-head MNIST", tasks={
+    dataset = "Fashion-MNIST" if config.get("dataset") == "fashion_mnist" else "MNIST"
+    return dict(kind=f"class-disjoint multi-head {dataset}", tasks={
         task: list(classes) for task, classes in TASKS.items()},
         task_identity_at_evaluation=True,
         calibration_labels_used=False,

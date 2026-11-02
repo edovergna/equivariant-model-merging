@@ -1,5 +1,31 @@
 # Jobs for the staged study
 
+## Fashion-MNIST frozen validation
+
+See [the frozen protocol](../docs/fashion-cnn.md). Reuse the existing job with
+these exports for all three submissions:
+
+```bash
+export TASK_STUDY_CONFIG=configs/mnist/stage1_fashion_c4_5pairs.json
+export STAGE1_TASK_ROOT=results/stage1/fashion_c4
+fashion_train=$(sbatch --parsable --array=0-9%4 --time=00:20:00 \
+  --job-name=equi-fashion-train --export=ALL,TASK_STUDY_STAGE=train-all-pairs \
+  jobs/stage1_disjoint_c4.sh)
+fashion_compare=$(sbatch --parsable --array=0-4%4 --time=00:20:00 \
+  --job-name=equi-fashion-merge --dependency="afterok:${fashion_train}" \
+  --export=ALL,TASK_STUDY_STAGE=compare-all-pairs jobs/stage1_disjoint_c4.sh)
+sbatch --partition=rome --gpus=0 --cpus-per-task=2 --mem=8G --array=0 \
+  --time=00:10:00 --job-name=equi-fashion-summary \
+  --dependency="afterok:${fashion_compare}" \
+  --export=ALL,TASK_STUDY_STAGE=summarize-all-pairs jobs/stage1_disjoint_c4.sh
+```
+
+Download/cache Fashion-MNIST before submission. All ten sources are new;
+the arrays never reuse MNIST checkpoints. Sources, per-pair baselines,
+reconstruction variants and the joined `summary/comparison.md` table live
+under the separate Fashion root. Run the preflight checks before launch;
+these commands do not constitute an accuracy/convergence check.
+
 Submit from the repository root. The existing planar environment is
 `${HOME}/.venvs/equi-mm`; override it with `EQUI_MM_ENV` if needed.
 

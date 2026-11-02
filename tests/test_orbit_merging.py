@@ -2,6 +2,9 @@
 
 import unittest
 import io
+import json
+from pathlib import Path
+import tempfile
 import numpy as np
 import torch
 from torch import nn
@@ -16,6 +19,7 @@ from experiments.mnist.orbit_merging import (
     orbit_ward,
     quotient_action,
     reachable,
+    summarize_comparison,
 )
 from experiments.mnist.task_study import identity_maps
 from experiments.mnist.zipit_eq import expand_equivariant_model
@@ -25,6 +29,67 @@ class OrbitMergingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_comparison_joins_exact_sources_and_rejects_wrong_provenance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            baseline, orbit = Path(temporary) / "baseline", Path(temporary) / "orbit"
+            baseline.mkdir()
+            orbit.mkdir()
+            sources = [{"sha256": "source-a"}, {"sha256": "source-b"}]
+            recipe = dict(
+                training={"dataset": "fashion_mnist"},
+                merging={"prefix_depths": [2]},
+                calibration_indices=[1, 2],
+            )
+            rows = [
+                dict(
+                    replicate=0,
+                    method=method,
+                    prefix_depth=2,
+                    beta=1.0,
+                    batch_norm_policy="training_reset",
+                    source_records=sources,
+                    task_a_accuracy=0.6,
+                    task_b_accuracy=0.6,
+                    mean_task_accuracy=0.6,
+                    joint_accuracy=0.4,
+                    mean_invariance_error=0.0,
+                )
+                for method in ("official_scalar", "phase_blind_fields", "group_aware")
+            ]
+            protocol = dict(
+                config={k: recipe[k] for k in ("training", "merging")},
+                sources=sources,
+                calibration_indices=[1, 2],
+                replicate=0,
+                test_evaluated=False,
+            )
+            variants = [
+                dict(
+                    rows[0],
+                    method=method,
+                    kind="shared",
+                    strict_reload_passed=True,
+                    mean_task_accuracy=score,
+                )
+                for method, score in (("orbit_ward_regular", 0.65), ("orbit_ward_mixed", 0.62))
+            ]
+            for path, value in [
+                (baseline / "summary_protocol.json", {"recipe": recipe}),
+                (baseline / "results.json", rows),
+                (orbit / "protocol.json", protocol),
+                (orbit / "results.json", variants),
+                (orbit / "complete.json", {"rows": 2, "test_evaluated": False}),
+            ]:
+                path.write_text(json.dumps(value))
+            summarize_comparison(baseline, [orbit])
+            result = json.loads((baseline / "comparison.json").read_text())
+            self.assertAlmostEqual(result["paired_differences"][0]["task_mean_delta_pp"], 5.0)
+            self.assertEqual(len(result["summary"]), 5)
+            protocol["sources"][0]["sha256"] = "wrong-source"
+            (orbit / "protocol.json").write_text(json.dumps(protocol))
+            with self.assertRaisesRegex(ValueError, "sources or calibration"):
+                summarize_comparison(baseline, [orbit])
 
     def test_old_numpy_metadata_loads_and_resaves_with_restricted_loader(self):
         original = {"merge": torch.eye(2), "metadata": {"history": [{"loss": np.float64(0.125)}]}}

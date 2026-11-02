@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-11-02. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
+Updated 2026-11-03. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
 Detailed stage gates and qualifications: [research plan](docs/research-plan.md).
 
 ## Current objective
@@ -18,10 +18,28 @@ and actual compactness are separate checks.
 | 1A: source convergence | Ten quarter-width disjoint-digit sources, five independent pairs | Completed: recalibrated A 99.44 +/- 0.14%, B 96.32 +/- 0.40% |
 | 1B: structured CNN compression | Official scalar, custom scalar, phase-blind and group-aware; 2/4/6 shared convolutions | Completed five pairs: depth 2/beta 1 group-aware 80.56 +/- 9.53%, scalar 84.80 +/- 3.26%; group-aware does not reliably beat scalar |
 | 1B: reconstruction variants | Same Ward-style rule, regular or mixed output orbits; 2/4/6 shared convolutions | Completed five pairs: regular 83.19/62.25/45.91%, mixed 83.79/59.24/44.53%; equivariance preserved |
-| 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and new initializations | Recommended next; not implemented or launched |
+| 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Implemented; preflight and submission described below |
 | 2: C4 Wide ResNet | Author CIFAR recipe adaptation; residual maps and mixed field types | Upstream sources inspected; execution gated |
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
+
+## Fashion-MNIST validation
+
+Authorized 2026-11-03. The existing runner and Slurm script now support a
+separate Fashion-MNIST root, with ten new specialists, five seed pairs and
+2/4/6 shared convolutions. Dataset identity is explicit in source and merge
+metadata; missing selection retains the MNIST default. Matching rules and
+hyperparameters are frozen. Full specification and outputs:
+[Fashion-MNIST protocol](docs/fashion-cnn.md).
+
+The task/orbit tests and legacy split regression passed. A real one-epoch
+end-to-end smoke trained both tasks, evaluated all old controls and six
+reconstruction models, and produced the joined table. This establishes
+execution only: automatic greedy duplicate recovery passed 20/24 smoke
+fixtures, with failures retained separately, not counted as passed controls.
+The full run repeats that audit and exposes failures in its summary.
+Submission metadata is recorded at
+`results/stage1/fashion_c4/submission.json` once the arrays are accepted.
 
 ## Report update
 

@@ -5,7 +5,17 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-## Active experiment: separate-task C4 CNNs
+## Active experiment: Fashion-MNIST validation
+
+The next experiment freezes the MNIST matching rules and changes the data to
+Fashion-MNIST: disjoint class IDs 0–4/5–9, ten independently trained sources,
+five pairs and 2/4/6 shared convolutions. The same scalar and equivariant
+controls, calibration, BN policy and evaluation are retained. See
+[the frozen protocol](docs/fashion-cnn.md) and [jobs](jobs/README.md).
+Outputs use a separate `results/stage1/fashion_c4/` root; the joined table will
+be `summary/comparison.md` there.
+
+## Completed experiment: separate-task MNIST C4 CNNs
 
 The five-pair disjoint-task experiment is complete: digits 0–4 and 5–9,
 independent initializations, and 2/4/6 shared convolutions. With two shared
@@ -19,9 +29,10 @@ The complete five-pair report is saved in
 `results/stage1/disjoint_c4/merging_5pairs/`.
 
 The reconstruction-based follow-up has now been replicated on all five pairs:
-regular fields reach 83.19 +/- 3.08% and mixed orbits reach 83.79 +/- 4.91%,
-while preserving equivariance. Four- and six-convolution sharing are the next
-requested depth-sweep conditions, reusing the same source checkpoints. See the
+regular fields reach 83.19 +/- 3.08% and mixed orbits reach 83.79 +/- 4.90%,
+while preserving equivariance. The completed four/six-convolution sweep gives
+regular reconstruction 62.25/45.91% and mixed reconstruction 59.24/44.53%,
+versus scalar 59.77/40.80%. See the
 [constraint audit and experiment](docs/weak-pair-constraints.md).
 
 ## Foundation: a small same-task C4 CNN

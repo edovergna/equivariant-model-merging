@@ -76,13 +76,15 @@ def validate_config(config):
     required = {"experiment", "models", "seeds", "epochs", "batch_size", "learning_rate",
                 "weight_decay", "width_scale", "validation_size", "split_seed", "train_limit",
                 "validation_limit", "num_workers", "threads"}
-    optional = {"group"}
+    optional = {"group", "dataset"}
     if not required.issubset(config) or set(config) - required - optional:
         raise ValueError(
             f"Config fields differ: missing={required-set(config)}, "
             f"extra={set(config)-required-optional}")
     if config["experiment"] != "mnist":
         raise ValueError("Only the planar mnist experiment is implemented")
+    if config.get("dataset", "mnist") not in ("mnist", "fashion_mnist"):
+        raise ValueError("dataset must be mnist or fashion_mnist")
     if symmetry_group(config) not in ("C4", "D4"):
         raise ValueError("group must be C4 or D4")
     if not config["models"] or set(config["models"]) - {"eq", "cnn"}:
@@ -1817,7 +1819,7 @@ def evaluate_checkpoint(checkpoint, root, device, split="validation", download=F
     if split == "validation":
         _, dataset, _ = training_data(root, config, download)
     else:
-        dataset = test_data(root, download)
+        dataset = test_data(root, download, dataset=config.get("dataset", "mnist"))
     result = evaluate(
         model, make_loader(dataset, config, device, config["split_seed"]), device,
         symmetry_actions(symmetry_group(config)))
@@ -1846,7 +1848,7 @@ def print_predictions(checkpoint, root, device, split="validation", count=20,
     if split == "validation":
         _, dataset, _ = training_data(root, config, download)
     else:
-        dataset = test_data(root, download)
+        dataset = test_data(root, download, dataset=config.get("dataset", "mnist"))
     if count > len(dataset):
         raise ValueError(f"Requested {count} predictions from a {len(dataset)}-image split")
     indices = torch.randperm(len(dataset), generator=torch.Generator().manual_seed(sample_seed))[:count]
@@ -1887,7 +1889,7 @@ def save_prediction_grid(checkpoint, root, device, split="validation", rotation=
     if split == "validation":
         _, dataset, _ = training_data(root, config, download)
     else:
-        dataset = test_data(root, download)
+        dataset = test_data(root, download, dataset=config.get("dataset", "mnist"))
     if len(dataset) < 100:
         raise ValueError(f"Need 100 images for a 10x10 grid; {split} has {len(dataset)}")
     indices = torch.randperm(len(dataset), generator=torch.Generator().manual_seed(sample_seed))[:100]

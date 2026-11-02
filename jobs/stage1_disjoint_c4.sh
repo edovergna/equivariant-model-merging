@@ -13,13 +13,43 @@ REPO_DIR="${SLURM_SUBMIT_DIR:?Submit from the repository root}"
 ENV_DIR="${EQUI_MM_ENV:-${HOME}/.venvs/equi-mm}"
 STUDY_ROOT="${STAGE1_TASK_ROOT:-results/stage1/disjoint_c4}"
 STUDY_STAGE="${TASK_STUDY_STAGE:-train}"
+STUDY_CONFIG="${TASK_STUDY_CONFIG:-configs/mnist/stage1_disjoint_c4_5pairs.json}"
 module purge
 module load 2023 Python/3.11.3-GCCcore-12.3.0
 source "${ENV_DIR}/bin/activate"
 cd "${REPO_DIR}"
 export OMP_NUM_THREADS=4
 python -m unittest discover -s tests -p 'test_task_study.py' -v
-if [[ "${STUDY_STAGE}" == train ]]; then
+if [[ "${STUDY_STAGE}" == train-all-pairs ]]; then
+    TASK_INDEX="${SLURM_ARRAY_TASK_ID:?}"
+    if (( TASK_INDEX < 0 || TASK_INDEX > 9 )); then
+        echo "Expected training array indices 0..9" >&2; exit 2
+    fi
+    REPLICATE=$(( TASK_INDEX / 2 ))
+    if (( TASK_INDEX % 2 == 0 )); then TASK=a; else TASK=b; fi
+    python -m experiments.mnist.task_study train \
+        --config "${STUDY_CONFIG}" --task "${TASK}" --replicates "${REPLICATE}" \
+        --source-dir "${STUDY_ROOT}/sources" --device cuda
+elif [[ "${STUDY_STAGE}" == compare-all-pairs ]]; then
+    python -m unittest discover -s tests -p 'test_orbit_merging.py' -v
+    REPLICATE="${SLURM_ARRAY_TASK_ID:?}"
+    case "${REPLICATE}" in 0|1|2|3|4) ;; *) echo "Expected pair 0..4" >&2; exit 2 ;; esac
+    BASELINE="${STUDY_ROOT}/merging/pair_${REPLICATE}"
+    python -m experiments.mnist.task_study merge \
+        --config "${STUDY_CONFIG}" --replicates "${REPLICATE}" \
+        --source-dir "${STUDY_ROOT}/sources" --output-dir "${BASELINE}" --device cuda
+    python -m experiments.mnist.task_study diagnose \
+        --config "${STUDY_CONFIG}" --replicates "${REPLICATE}" \
+        --orbit-replication --orbit-depths 2 4 6 --baseline-dir "${BASELINE}" \
+        --source-dir "${STUDY_ROOT}/sources" \
+        --output-dir "${STUDY_ROOT}/reconstruction/pair_${REPLICATE}" --device cuda
+elif [[ "${STUDY_STAGE}" == summarize-all-pairs ]]; then
+    python -m experiments.mnist.task_study summarize \
+        --config "${STUDY_CONFIG}" \
+        --input-dirs "${STUDY_ROOT}"/merging/pair_{0,1,2,3,4} \
+        --orbit-input-dirs "${STUDY_ROOT}"/reconstruction/pair_{0,1,2,3,4} \
+        --output-dir "${STUDY_ROOT}/summary"
+elif [[ "${STUDY_STAGE}" == train ]]; then
     case "${SLURM_ARRAY_TASK_ID:?}" in
         0) TASK=a ;;
         1) TASK=b ;;

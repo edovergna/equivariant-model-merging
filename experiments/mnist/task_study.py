@@ -489,6 +489,8 @@ def merge(config, source, output, root, device, replicates=None):
                 ROOT / "common/zipit_reference.py",
                 ROOT / "experiments/mnist/zipit_eq.py",
                 ROOT / "experiments/mnist/disjoint_tasks.py",
+                ROOT / "experiments/mnist/data.py",
+                ROOT / "experiments/mnist/run.py",
             )
         },
     )
@@ -896,6 +898,7 @@ def summarize(input_dirs, output, expected_replicates):
         )
     if seen != set(expected_replicates):
         raise ValueError(f"Expected pairs {expected_replicates}, found {sorted(seen)}")
+    pilot_pair = 0 if reference["training"].get("dataset", "mnist") == "mnist" else None
     metrics = (
         "task_a_accuracy",
         "task_b_accuracy",
@@ -916,7 +919,7 @@ def summarize(input_dirs, output, expected_replicates):
         group = sorted(
             (row for row in rows if row["candidate"] == candidate), key=lambda row: row["replicate"]
         )
-        fresh = [row for row in group if row["replicate"] != 0]
+        fresh = [row for row in group if row["replicate"] != pilot_pair]
         grouped.append(
             dict(
                 candidate=candidate,
@@ -947,7 +950,7 @@ def summarize(input_dirs, output, expected_replicates):
                             joint_delta_pp=100 * (a["joint_accuracy"] - b["joint_accuracy"]),
                         )
                     )
-                fresh = [row for row in values if row["replicate"] != 0]
+                fresh = [row for row in values if row["replicate"] != pilot_pair]
                 paired.append(
                     dict(
                         baseline=baseline,
@@ -974,8 +977,12 @@ def summarize(input_dirs, output, expected_replicates):
             independent_source_checkpoints=len(sources),
             recipe=reference,
             uncertainty="sample SD over source pairs on the same fixed data split",
-            pilot_pair=0,
-            pilot_note="pair zero motivated replication; also report pairs 1..4 separately",
+            pilot_pair=pilot_pair,
+            pilot_note=(
+                "pair zero motivated replication; also report pairs 1..4 separately"
+                if pilot_pair is not None
+                else "all pairs use frozen rules from prior MNIST development"
+            ),
             implementation_note="runner extended for seed selection and aggregation; input runner hashes retained; merge operators unchanged",
         ),
     )
@@ -988,7 +995,13 @@ def summarize(input_dirs, output, expected_replicates):
     lines = [
         "# Separate-task C4 CNN seed replication",
         "",
-        f"{len(seen)} non-overlapping source pairs ({len(sources)} checkpoints). Values are validation means +/- sample SD across pairs, on a fixed split. Pair 0 is the original exploratory pair; pairs 1..4 are new replications. No test evaluation or merging hyperparameter retuning.",
+        f"{len(seen)} non-overlapping source pairs ({len(sources)} checkpoints). Values are validation means +/- sample SD across pairs, on a fixed split. "
+        + (
+            "Pair 0 is the original exploratory pair; pairs 1..4 are new replications. "
+            if pilot_pair is not None
+            else "All pairs use matching rules frozen on prior MNIST experiments. "
+        )
+        + "No test evaluation or merging hyperparameter retuning.",
         "",
         "| Candidate | Task A | Task B | Task mean | Joint |",
         "|---|---:|---:|---:|---:|",
@@ -1107,7 +1120,13 @@ def main():
         "--orbit-reference", type=Path, help="reuse frozen maps from a completed orbit run"
     )
     parser.add_argument(
+        "--baseline-dir", type=Path, help="completed scalar/whole-field comparison for diagnose"
+    )
+    parser.add_argument(
         "--input-dirs", type=Path, nargs="+", help="completed comparison directories to aggregate"
+    )
+    parser.add_argument(
+        "--orbit-input-dirs", type=Path, nargs="+", help="include frozen reconstruction comparisons"
     )
     parser.add_argument(
         "--source-dir", type=Path, default=ROOT / "results/stage1/disjoint_c4/sources"
@@ -1125,7 +1144,7 @@ def main():
             parser.error("diagnose requires exactly one --replicates ID")
         from experiments.mnist.orbit_merging import diagnose
 
-        baseline = (
+        baseline = args.baseline_dir or (
             args.source_dir.parent / "merging"
             if replicates[0] == 0
             else args.source_dir.parent / "merging_5pairs/pair_runs" / f"pair_{replicates[0]}"
@@ -1147,6 +1166,10 @@ def main():
         if not args.input_dirs:
             parser.error("summarize requires --input-dirs")
         summarize(args.input_dirs, args.output_dir, replicates)
+        if args.orbit_input_dirs:
+            from experiments.mnist.orbit_merging import summarize_comparison
+
+            summarize_comparison(args.output_dir, args.orbit_input_dirs)
         return
     device = select_device(args.device)
     if args.command == "train":
