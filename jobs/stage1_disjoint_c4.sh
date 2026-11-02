@@ -58,6 +58,16 @@ elif [[ "${STUDY_STAGE}" == summarize ]]; then
           "${STUDY_ROOT}/merging_5pairs/pair_runs/pair_3" \
           "${STUDY_ROOT}/merging_5pairs/pair_runs/pair_4" \
         --output-dir "${STUDY_ROOT}/merging_5pairs"
+elif [[ "${STUDY_STAGE}" == orbit-pairs ]]; then
+    python -m unittest discover -s tests -p 'test_orbit_merging.py' -v
+    REPLICATE="${SLURM_ARRAY_TASK_ID:?}"
+    case "${REPLICATE}" in 0|2|3|4) ;; *) echo "Expected replication pair 0,2,3,4" >&2; exit 2 ;; esac
+    python -m experiments.mnist.task_study diagnose \
+        --config configs/mnist/stage1_disjoint_c4_5pairs.json \
+        --replicates "${REPLICATE}" --orbit-replication \
+        --source-dir "${STUDY_ROOT}/sources" \
+        --output-dir "${STUDY_ROOT}/orbit_replication/pair_${REPLICATE}" \
+        --device cuda
 elif [[ "${STUDY_STAGE}" == weak-pair ]]; then
     python -m unittest discover -s tests -p 'test_orbit_merging.py' -v
     python -m experiments.mnist.task_study diagnose \

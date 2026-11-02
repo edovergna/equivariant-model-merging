@@ -284,7 +284,7 @@ class ProjectedSources(nn.Module):
         return torch.cat(outputs, 1)
 
 
-def diagnose(config, source, baseline, output, root, device, replicate):
+def diagnose(config, source, baseline, output, root, device, replicate, replication=False):
     """Audit one pair and compare regular-only/mixed-orbit restrictions separately."""
     import json
     import time
@@ -401,7 +401,12 @@ def diagnose(config, source, baseline, output, root, device, replicate):
         sources=sources,
         baseline=str(baseline.resolve()),
         calibration_indices=indices,
-        selection="weakest observed pair, exploratory",
+        selection=(
+            "replication of rules developed on pair 1"
+            if replication
+            else "weakest observed pair, exploratory"
+        ),
+        replication=replication,
         objective="same Ward objective for regular-only and mixed-orbit controls",
         test_evaluated=False,
         code_sha256=study.checkpoint_sha256(Path(__file__).resolve()),
@@ -432,13 +437,20 @@ def diagnose(config, source, baseline, output, root, device, replicate):
 
     results = []
     for method, maps in variants.items():
-        for kind, nodes in (
-            ("projection", (0,)),
-            ("projection", (1,)),
-            ("projection", (0, 1)),
-            ("shared", (0,)),
-            ("shared", (0, 1)),
-        ):
+        if replication and not method.startswith("orbit_ward"):
+            continue
+        profiles = (
+            (("shared", (0, 1)),)
+            if replication
+            else (
+                ("projection", (0,)),
+                ("projection", (1,)),
+                ("projection", (0, 1)),
+                ("shared", (0,)),
+                ("shared", (0, 1)),
+            )
+        )
+        for kind, nodes in profiles:
             label = f"{method}_{kind}_" + "".join(str(i + 1) for i in nodes)
             model = build(method, kind, nodes, maps)
             # All rows share the same training-only reset policy.
@@ -524,9 +536,15 @@ def diagnose(config, source, baseline, output, root, device, replicate):
                 flush=True,
             )
     lines = [
-        "# Weakest-pair compression and orbit diagnostics",
+        "# C4 compression and orbit comparison",
         "",
-        "Pair 1 (seeds 1/10001), development validation only. The pair was selected after examining results; all findings are exploratory. Projection rows retain both source computations. Shared rows physically share the listed prefix. Ward regular/mixed controls use identical standardized reconstruction objectives and no alpha/beta penalty.",
+        f"Pair {replicate} (seeds {replicate}/{10000+replicate}), development validation only. "
+        + (
+            "Replication of the matching rules developed on pair 1. "
+            if replication
+            else "The pair was selected after examining results; all findings are exploratory. "
+        )
+        + "Projection rows retain both source computations. Shared rows physically share the listed prefix. Ward regular/mixed controls use identical standardized reconstruction objectives and no alpha/beta penalty.",
         "",
         "| Method | Construction | Interfaces | Task A | Task B | Mean | Invariance MSE |",
         "|---|---|---|---:|---:|---:|---:|",

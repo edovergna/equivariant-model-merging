@@ -1090,6 +1090,11 @@ def main():
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--task", choices=("a", "b"))
     parser.add_argument(
+        "--orbit-replication",
+        action="store_true",
+        help="evaluate only the two frozen Ward two-convolution shared-prefix variants",
+    )
+    parser.add_argument(
         "--replicates",
         type=int,
         nargs="+",
@@ -1127,6 +1132,7 @@ def main():
             args.data_root,
             select_device(args.device),
             replicates[0],
+            replication=args.orbit_replication,
         )
         return
     if args.command == "summarize":
