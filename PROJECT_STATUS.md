@@ -115,14 +115,31 @@ orbits, versus 84.80 +/- 3.26% for the official scalar matcher. Both new variant
 retain invariance MSE below 2e-12. The chosen weak-pair improvement does not
 establish a consistent advantage over scalar across seeds.
 
-The user requested the missing depth curve. Both frozen variants are being
-extended to four and six shared convolutions on all five existing pairs.
-The exact first two maps are loaded from completed runs, and matching is
-extended only to later interfaces. Sources, calibration data, normalization
-policy and task readouts are unchanged. At depth six all convolution layers
-are shared; exact copying occurs before source group pooling/readouts.
-Results will be saved under `results/stage1/disjoint_c4/orbit_depths/pair_<id>/`.
-No source models are retrained.
+The depth sweep completed successfully in array `28834624` (all five tasks).
+All 20 new checkpoints passed strict reload. Task-aware validation accuracy,
+mean +/- sample SD over five source pairs:
+
+| Shared convolutions | Official scalar (beta=1) | Reconstruction, regular fields | Reconstruction, mixed orbits |
+|---|---:|---:|---:|
+| 2/6 | 84.80 +/- 3.26% | 83.19 +/- 3.08% | 83.79 +/- 4.90% |
+| 4/6 | 59.77 +/- 6.31% | 62.25 +/- 3.89% | 59.24 +/- 4.90% |
+| 6/6 | 40.80 +/- 6.84% | 45.91 +/- 3.95% | 44.53 +/- 6.10% |
+
+Regular reconstruction matching improves the aggregate mean over scalar by
+2.48 points at depth four and 5.11 at depth six, but deeper sharing remains
+substantially lossy. Mixed orbits do not improve the deeper means over regular
+fields. Both reconstruction variants preserve symmetry: maximum output
+invariance MSE is 2.67e-12 and hidden equivariance relative RMS is below 8.50e-7.
+These are validation/development results, including the pair used to develop
+the matching rule; they do not establish a general ranking of methods.
+
+The exact first two maps were reused from completed shallow runs. Sources,
+calibration data, normalization policy and task readouts were unchanged. At
+depth six all convolution layers are shared, with exact copying before source
+group pooling/readouts. No source models were retrained and no new jobs are
+launched. Artifacts: `results/stage1/disjoint_c4/orbit_depths/report.md`,
+`summary.json`, and `pair_<id>/`. Expanded dense storage still does not imply
+parameter savings relative to native equivariant source models.
 
 ## Completed weakest-pair constraint investigation
 
