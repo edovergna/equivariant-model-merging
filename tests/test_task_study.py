@@ -1,6 +1,9 @@
 """Prefix transport and exact reference checks for the separate-task CNN study."""
 
 import copy
+import json
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 
@@ -17,7 +20,10 @@ from experiments.mnist.task_study import (
     identity_maps,
     map_checks,
     resources,
+    same_training_recipe,
+    selected_replicates,
     similarities,
+    summarize,
 )
 from experiments.mnist.zipit import _merge_weight
 from experiments.mnist.zipit_eq import expand_equivariant_model, match_regular_zipit
@@ -146,6 +152,87 @@ class TaskStudyTests(unittest.TestCase):
         torch.testing.assert_close(reconstructed, joint, atol=1e-6, rtol=1e-6)
         self.assertGreater(mapping.metadata["nonidentity_group_merges"], 0)
         map_checks([mapping], [4], True)
+
+    def test_replicate_selection_preserves_training_recipe(self):
+        left = dict(seeds=[0], width_scale=0.25, epochs=31)
+        right = dict(left, seeds=[0, 1, 2, 3, 4])
+        self.assertTrue(same_training_recipe(left, right))
+        self.assertFalse(same_training_recipe(left, dict(right, epochs=30)))
+        self.assertEqual(selected_replicates(dict(training=right), [1, 4]), [1, 4])
+        with self.assertRaises(ValueError):
+            selected_replicates(dict(training=right), [5])
+        with self.assertRaises(ValueError):
+            selected_replicates(dict(training=right), [1, 1])
+
+    def test_summary_uses_independent_pairs_and_paired_sample_sd(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            inputs = []
+            for replicate in range(5):
+                directory = root / f"pair_{replicate}"
+                directory.mkdir()
+                inputs.append(directory)
+                sources = [
+                    dict(
+                        task=task,
+                        model_seed=replicate + (10000 if task == "b" else 0),
+                        sha256=f"{replicate}-{task}",
+                    )
+                    for task in ("a", "b")
+                ]
+                values = []
+                for beta in (0.125, 1.0):
+                    for depth in (2, 4, 6):
+                        for method in ("official_scalar", "phase_blind_fields", "group_aware"):
+                            accuracy = 0.6 + (
+                                0.01 * (replicate + 1) if method == "group_aware" else 0
+                            )
+                            values.append(
+                                dict(
+                                    replicate=replicate,
+                                    candidate=f"{method}_beta{beta}_depth{depth}",
+                                    method=method,
+                                    beta=beta,
+                                    prefix_depth=depth,
+                                    source_records=sources,
+                                    batch_norm_policy="training_reset",
+                                    task_a_accuracy=accuracy,
+                                    task_b_accuracy=accuracy,
+                                    mean_task_accuracy=accuracy,
+                                    joint_accuracy=accuracy - 0.1,
+                                    mean_invariance_error=0.0,
+                                )
+                            )
+                protocol = dict(
+                    config=dict(
+                        training=dict(seeds=[replicate], epochs=31),
+                        merging=dict(betas=[0.125, 1.0], prefix_depths=[2, 4, 6]),
+                    ),
+                    calibration_indices=[1, 2],
+                    official={"revision": "test"},
+                    implementation_sha256={"common/zipit_reference.py": "same"},
+                    test_evaluated=False,
+                )
+                for name, value in (
+                    ("protocol.json", protocol),
+                    ("results.json", values),
+                    ("complete.json", dict(rows=len(values), test_evaluated=False)),
+                ):
+                    (directory / name).write_text(json.dumps(value))
+            output = root / "summary"
+            summarize(inputs, output, list(range(5)))
+            differences = json.loads((output / "paired_differences.json").read_text())
+            self.assertAlmostEqual(differences[0]["task_mean_delta_pp"]["mean"], 3.0)
+            self.assertAlmostEqual(differences[0]["task_mean_delta_pp"]["sd"], 2.5**0.5)
+            self.assertAlmostEqual(differences[0]["new_pairs_task_mean_delta_pp"]["mean"], 3.5)
+            self.assertEqual(differences[0]["wins"], 5)
+            self.assertEqual(json.loads((output / "complete.json").read_text())["pairs"], 5)
+            values = json.loads((inputs[1] / "results.json").read_text())
+            for row in values:
+                row["source_records"][0]["sha256"] = "0-a"
+            (inputs[1] / "results.json").write_text(json.dumps(values))
+            with self.assertRaisesRegex(ValueError, "reused"):
+                summarize(inputs, root / "invalid_summary", list(range(5)))
 
 
 if __name__ == "__main__":

@@ -424,8 +424,25 @@ def prefix_equivariance(model, images):
     return error
 
 
-def merge(config, source, output, root, device):
+def selected_replicates(config, replicates=None):
+    selected = list(config["training"]["seeds"] if replicates is None else replicates)
+    if not selected or len(set(selected)) != len(selected):
+        raise ValueError("Select distinct replicate IDs")
+    if set(selected) - set(config["training"]["seeds"]):
+        raise ValueError("Selected replicate IDs are not declared in the config")
+    return selected
+
+
+def same_training_recipe(left, right):
+    # Replicate selection is experiment bookkeeping, not a model hyperparameter.
+    return {k: v for k, v in left.items() if k != "seeds"} == {
+        k: v for k, v in right.items() if k != "seeds"
+    }
+
+
+def merge(config, source, output, root, device, replicates=None):
     training, settings = config["training"], config["merging"]
+    replicates = selected_replicates(config, replicates)
     torch.set_num_threads(training["threads"])
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
@@ -455,6 +472,7 @@ def merge(config, source, output, root, device):
     output.mkdir(parents=True, exist_ok=True)
     protocol = dict(
         config=config,
+        selected_replicates=replicates,
         official=provenance,
         calibration_indices=indices,
         environment=environment_info(device),
@@ -479,20 +497,24 @@ def merge(config, source, output, root, device):
         previous = json.loads(protocol_path.read_text())
         if (
             previous["config"] != config
+            or previous.get("selected_replicates", previous["config"]["training"]["seeds"])
+            != replicates
             or previous["implementation_sha256"] != protocol["implementation_sha256"]
         ):
             raise ValueError("Output contains a different protocol or implementation")
     write_json(protocol_path, protocol)
     results = []
-    for replicate in training["seeds"]:
+    for replicate in replicates:
         seed_everything(replicate)
         directory = output / f"pair_{replicate}"
         directory.mkdir(exist_ok=True)
         native, source_records = [], []
         for task in TASKS:
             model, payload, digest = _load_endpoint(source, training, "eq", task, replicate, device)
-            if payload["config"] != training:
+            if not same_training_recipe(payload["config"], training):
                 raise ValueError("Source config differs")
+            if payload["model_seed"] != replicate + (10000 if task == "b" else 0):
+                raise ValueError("Source initialization seed differs")
             native.append(model)
             source_records.append(
                 dict(
@@ -797,7 +819,7 @@ def merge(config, source, output, root, device):
         "The official-scalar row uses unchanged upstream matching, not the full upstream graph runner. Current group-aware matching has different greedy bookkeeping; custom-scalar and no-phase controls are included. Candidates store persistent expanded filters, not native steerable coefficients. Count dense export storage separately from native source storage; sharing does not imply a smaller artifact than two native escnn checkpoints. Task readouts stay separate. All prefix convolutions are physically shared; suffixes are retained only after the listed depth. No map is approximated through group max-pooling.",
         "",
     ]
-    for replicate in training["seeds"]:
+    for replicate in replicates:
         audit = json.loads((output / f"pair_{replicate}/checks.json").read_text())[
             "official_automatic_duplicate_matching"
         ]
@@ -807,6 +829,220 @@ def merge(config, source, output, root, device):
         )
     (output / "report.md").write_text("\n".join(lines))
     write_json(output / "complete.json", dict(rows=len(results), test_evaluated=False))
+
+
+def summarize(input_dirs, output, expected_replicates):
+    """Aggregate independent pairs, keeping the exploratory pair identifiable."""
+    rows, manifests, seen, sources = [], [], set(), set()
+    reference, coverage, dependencies = None, None, None
+    for directory in input_dirs:
+        directory = directory.resolve()
+        if directory == output.resolve():
+            raise ValueError("Summary output must differ from every input")
+        completed = json.loads((directory / "complete.json").read_text())
+        protocol = json.loads((directory / "protocol.json").read_text())
+        values = json.loads((directory / "results.json").read_text())
+        recipe = dict(
+            training={
+                key: value
+                for key, value in protocol["config"]["training"].items()
+                if key != "seeds"
+            },
+            merging=protocol["config"]["merging"],
+            calibration_indices=protocol["calibration_indices"],
+            official=protocol["official"],
+        )
+        hashes = {
+            key: value
+            for key, value in protocol["implementation_sha256"].items()
+            if key != "experiments/mnist/task_study.py"
+        }
+        if reference is None:
+            reference, dependencies = recipe, hashes
+        if recipe != reference or hashes != dependencies or completed["rows"] != len(values):
+            raise ValueError("Inputs have different protocols, dependencies or incomplete results")
+        if completed["test_evaluated"] or protocol["test_evaluated"]:
+            raise ValueError("This summary is for validation-only comparisons")
+        for replicate in sorted({row["replicate"] for row in values}):
+            if replicate in seen:
+                raise ValueError(f"Replicate {replicate} is included more than once")
+            seen.add(replicate)
+            pair_rows = [row for row in values if row["replicate"] == replicate]
+            candidates = [row["candidate"] for row in pair_rows]
+            if len(set(candidates)) != len(candidates):
+                raise ValueError("Duplicate candidate within a pair")
+            if coverage is None:
+                coverage = set(candidates)
+            if set(candidates) != coverage:
+                raise ValueError("Candidate coverage differs between pairs")
+            source_records = pair_rows[0]["source_records"]
+            if any(row["source_records"] != source_records for row in pair_rows):
+                raise ValueError("Candidates within a pair use different sources")
+            for source in source_records:
+                if source["model_seed"] != replicate + (10000 if source["task"] == "b" else 0):
+                    raise ValueError("Unexpected initialization seed")
+                identity = source["sha256"]
+                if identity in sources:
+                    raise ValueError("A source checkpoint is reused between pairs")
+                sources.add(identity)
+        rows.extend(values)
+        manifests.append(
+            dict(
+                directory=str(directory),
+                protocol_sha256=checkpoint_sha256(directory / "protocol.json"),
+                results_sha256=checkpoint_sha256(directory / "results.json"),
+                implementation_sha256=protocol["implementation_sha256"],
+            )
+        )
+    if seen != set(expected_replicates):
+        raise ValueError(f"Expected pairs {expected_replicates}, found {sorted(seen)}")
+    metrics = (
+        "task_a_accuracy",
+        "task_b_accuracy",
+        "mean_task_accuracy",
+        "joint_accuracy",
+        "mean_invariance_error",
+    )
+
+    def moments(values):
+        return dict(
+            mean=statistics.mean(values),
+            sd=statistics.stdev(values) if len(values) > 1 else None,
+            n=len(values),
+        )
+
+    grouped = []
+    for candidate in sorted(coverage):
+        group = sorted(
+            (row for row in rows if row["candidate"] == candidate), key=lambda row: row["replicate"]
+        )
+        fresh = [row for row in group if row["replicate"] != 0]
+        grouped.append(
+            dict(
+                candidate=candidate,
+                method=group[0]["method"],
+                beta=group[0]["beta"],
+                prefix_depth=group[0]["prefix_depth"],
+                batch_norm_policy=group[0]["batch_norm_policy"],
+                metrics={key: moments([row[key] for row in group]) for key in metrics},
+                new_pairs_only=(
+                    {key: moments([row[key] for row in fresh]) for key in metrics} if fresh else {}
+                ),
+            )
+        )
+    lookup = {(row["replicate"], row["candidate"]): row for row in rows}
+    paired = []
+    for beta in reference["merging"]["betas"]:
+        for depth in reference["merging"]["prefix_depths"]:
+            for baseline in ("official_scalar", "phase_blind_fields"):
+                values = []
+                for replicate in sorted(seen):
+                    a = lookup[replicate, f"group_aware_beta{beta}_depth{depth}"]
+                    b = lookup[replicate, f"{baseline}_beta{beta}_depth{depth}"]
+                    values.append(
+                        dict(
+                            replicate=replicate,
+                            task_mean_delta_pp=100
+                            * (a["mean_task_accuracy"] - b["mean_task_accuracy"]),
+                            joint_delta_pp=100 * (a["joint_accuracy"] - b["joint_accuracy"]),
+                        )
+                    )
+                fresh = [row for row in values if row["replicate"] != 0]
+                paired.append(
+                    dict(
+                        baseline=baseline,
+                        beta=beta,
+                        prefix_depth=depth,
+                        pairs=values,
+                        task_mean_delta_pp=moments([row["task_mean_delta_pp"] for row in values]),
+                        joint_delta_pp=moments([row["joint_delta_pp"] for row in values]),
+                        new_pairs_task_mean_delta_pp=(
+                            moments([row["task_mean_delta_pp"] for row in fresh]) if fresh else None
+                        ),
+                        wins=sum(row["task_mean_delta_pp"] > 0 for row in values),
+                    )
+                )
+    output.mkdir(parents=True, exist_ok=True)
+    write_json(output / "results.json", rows)
+    write_json(output / "summary.json", grouped)
+    write_json(output / "paired_differences.json", paired)
+    write_json(
+        output / "summary_protocol.json",
+        dict(
+            inputs=manifests,
+            replicates=sorted(seen),
+            independent_source_checkpoints=len(sources),
+            recipe=reference,
+            uncertainty="sample SD over source pairs on the same fixed data split",
+            pilot_pair=0,
+            pilot_note="pair zero motivated replication; also report pairs 1..4 separately",
+            implementation_note="runner extended for seed selection and aggregation; input runner hashes retained; merge operators unchanged",
+        ),
+    )
+    columns = ["replicate", "candidate", "method", "beta", "prefix_depth", *metrics]
+    with (output / "results.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    flat = []
+    lines = [
+        "# Separate-task C4 CNN seed replication",
+        "",
+        f"{len(seen)} non-overlapping source pairs ({len(sources)} checkpoints). Values are validation means +/- sample SD across pairs, on a fixed split. Pair 0 is the original exploratory pair; pairs 1..4 are new replications. No test evaluation or merging hyperparameter retuning.",
+        "",
+        "| Candidate | Task A | Task B | Task mean | Joint |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for row in grouped:
+        numeric = dict(
+            candidate=row["candidate"],
+            method=row["method"],
+            beta=row["beta"],
+            prefix_depth=row["prefix_depth"],
+        )
+        for key in metrics:
+            numeric[f"{key}_mean"] = row["metrics"][key]["mean"]
+            numeric[f"{key}_sd"] = row["metrics"][key]["sd"]
+        flat.append(numeric)
+        values = [
+            (
+                f"{100*row['metrics'][key]['mean']:.2f} +/- {100*row['metrics'][key]['sd']:.2f}%"
+                if row["metrics"][key]["sd"] is not None
+                else f"{100*row['metrics'][key]['mean']:.2f}%"
+            )
+            for key in metrics[:4]
+        ]
+        lines.append(f"| {row['candidate']} | " + " | ".join(values) + " |")
+    with (output / "summary.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(flat[0]))
+        writer.writeheader()
+        writer.writerows(flat)
+    lines += [
+        "",
+        "## Paired group-aware advantage",
+        "",
+        "Positive differences favor group-aware merging. SD is over paired differences, not the separate method SDs.",
+        "",
+        "| Baseline | Beta | Shared convolutions | Mean difference (pp) | Wins | New-pair-only mean difference (pp) |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for row in paired:
+        delta, fresh = row["task_mean_delta_pp"], row["new_pairs_task_mean_delta_pp"]
+        spread = f" +/- {delta['sd']:.2f}" if delta["sd"] is not None else ""
+        new_value = f"{fresh['mean']:+.2f}" if fresh else "n/a"
+        lines.append(
+            f"| {row['baseline']} | {row['beta']} | {row['prefix_depth']}/6 | {delta['mean']:+.2f}{spread} | {row['wins']}/{len(seen)} | {new_value} |"
+        )
+    lines += [
+        "",
+        "Original missing task heads score zero by construction. Joint accuracy uses per-head softmax. All candidate checkpoints use persistent expanded filters; native checkpoint compression and latency gains are not established. Check each input report for automatic duplicate-recovery diagnostics. All raw input reports/checkpoints and their provenance remain unchanged.",
+        "",
+    ]
+    (output / "report.md").write_text("\n".join(lines))
+    write_json(
+        output / "complete.json", dict(pairs=len(seen), rows=len(rows), test_evaluated=False)
+    )
+    print(f"Saved {len(rows)} results for {len(seen)} pairs to {output}", flush=True)
 
 
 def load_config(path):
@@ -850,9 +1086,18 @@ def load_config(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("train", "merge"))
+    parser.add_argument("command", choices=("train", "merge", "summarize"))
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--task", choices=("a", "b"))
+    parser.add_argument(
+        "--replicates",
+        type=int,
+        nargs="+",
+        help="run only these configured replicate IDs, preserving the full config",
+    )
+    parser.add_argument(
+        "--input-dirs", type=Path, nargs="+", help="completed comparison directories to aggregate"
+    )
     parser.add_argument(
         "--source-dir", type=Path, default=ROOT / "results/stage1/disjoint_c4/sources"
     )
@@ -863,6 +1108,12 @@ def main():
     parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
     args = parser.parse_args()
     config = load_config(args.config)
+    replicates = selected_replicates(config, args.replicates)
+    if args.command == "summarize":
+        if not args.input_dirs:
+            parser.error("summarize requires --input-dirs")
+        summarize(args.input_dirs, args.output_dir, replicates)
+        return
     device = select_device(args.device)
     if args.command == "train":
         if args.task is None:
@@ -874,10 +1125,10 @@ def main():
             device,
             "eq",
             args.task,
-            config["training"]["seeds"],
+            replicates,
         )
     else:
-        merge(config, args.source_dir, args.output_dir, args.data_root, device)
+        merge(config, args.source_dir, args.output_dir, args.data_root, device, replicates)
 
 
 if __name__ == "__main__":

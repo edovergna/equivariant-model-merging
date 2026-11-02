@@ -13,6 +13,9 @@ At two shared convolutions and beta=1, group-aware merging reaches 91.12% mean
 task accuracy versus 89.37% for the official scalar-matcher baseline. This is
 one validation pair; deeper sharing remains substantially lossy. See
 [the findings and reproduction commands](docs/disjoint-cnn-findings.md).
+Four additional independent pairs (eight new models) are now scheduled with
+the same settings; their aggregate will be saved in
+`results/stage1/disjoint_c4/merging_5pairs/`.
 
 ## Foundation: a small same-task C4 CNN
 

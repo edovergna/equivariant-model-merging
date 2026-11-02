@@ -65,7 +65,17 @@ Prior evidence and protocol details remain in
 Three property-pair results reuse three seed-0 checkpoints; they are not
 independent seed replicates.
 
-## Latest separate-task result and next decision
+## Five-pair replication in progress
+
+Eight additional models are scheduled for pairs (1,10001), (2,10002),
+(3,10003), (4,10004), supplementing the existing (0,10000) pair. All settings
+are frozen. Training: `28822816`; dependent merge array: `28822946`;
+dependent CPU aggregation: `28822951`. Five-pair results will appear under
+`results/stage1/disjoint_c4/merging_5pairs/`, including means, sample SDs,
+paired differences and separate summaries of the four new pairs. Original
+pair-zero files are read for aggregation and remain unchanged.
+
+## Original separate-task result and next decision
 
 Completed jobs `28821419` (training) and `28821625` (merging). At matched
 alpha=0.3/beta=1, mean task accuracies for 2/4/6 shared convolutions are:
@@ -83,8 +93,9 @@ automatic duplicate reconstruction fixtures passed. Full details and scope:
 [separate-task CNN findings](docs/disjoint-cnn-findings.md).
 
 One validation pair establishes useful partial merging, not a robust ranking
-across seeds. Replicate the depth-two comparison, then localize the loss at
-later interfaces. The same-task convergence pilot remains configured but
+across seeds. The requested four additional pairs are now scheduled with the
+same full comparison; inspect their aggregated results before localizing the
+loss at later interfaces. The same-task convergence pilot remains configured but
 unlaunched; the user prioritized separate tasks within the small-CNN stage.
 
 For the WRN, inspect/port the actual CIFAR training recipe before running it.

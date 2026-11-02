@@ -46,3 +46,31 @@ markers. Override `STAGE1_TASK_ROOT` for a new experiment; the same value must
 be exported to both submissions. The job supports train and merge stages and
 does not install dependencies. The official ZipIt checkout must exist at
 `.deps/ZipIt` at the revision recorded in `patches/zipit/README.md`.
+
+## Five independent source pairs
+
+The original (0,10000) pair is reused. Config
+`configs/mnist/stage1_disjoint_c4_5pairs.json` declares replicates 0..4.
+The following submits exactly eight new models, four comparisons, and a CPU
+aggregation job; do not resubmit while the current jobs are active.
+
+```bash
+task_source_array=$(sbatch --parsable --array=0-7%4 --job-name=equi-c4-seeds \
+  --export=ALL,TASK_STUDY_STAGE=train-pairs jobs/stage1_disjoint_c4.sh)
+task_merge_array=$(sbatch --parsable --array=1-4%4 --time=00:30:00 \
+  --job-name=equi-c4-pairmerge --dependency="afterok:${task_source_array}" \
+  --export=ALL,TASK_STUDY_STAGE=merge-pairs jobs/stage1_disjoint_c4.sh)
+sbatch --partition=rome --gpus=0 --cpus-per-task=2 --mem=8G --array=0 \
+  --time=00:10:00 --job-name=equi-c4-summary \
+  --dependency="afterok:${task_merge_array}" \
+  --export=ALL,TASK_STUDY_STAGE=summarize jobs/stage1_disjoint_c4.sh
+```
+
+Current jobs: `28822816`, `28822946`, `28822951`, respectively. Source array
+indices 0/1 train A1/B10001, 2/3 A2/B10002, 4/5 A3/B10003, 6/7 A4/B10004.
+Each merge task writes an isolated output directory, so reports do not collide.
+The final summary reads the original result directory and all four new ones,
+verifies matching protocols and unique source checkpoint hashes, and reports
+sample SD and paired differences. Pair zero remains unchanged. Both all-five
+and new-four-only summaries are saved, since the original pair motivated the
+replication. `--replicates` selects a shard without changing training settings.

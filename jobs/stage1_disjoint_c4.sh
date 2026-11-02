@@ -28,6 +28,36 @@ if [[ "${STUDY_STAGE}" == train ]]; then
     python -m experiments.mnist.task_study train \
         --config configs/mnist/stage1_disjoint_c4.json \
         --task "${TASK}" --source-dir "${STUDY_ROOT}/sources" --device cuda
+elif [[ "${STUDY_STAGE}" == train-pairs ]]; then
+    TASK_INDEX="${SLURM_ARRAY_TASK_ID:?}"
+    if (( TASK_INDEX < 0 || TASK_INDEX > 7 )); then
+        echo "Expected training array indices 0..7" >&2; exit 2
+    fi
+    REPLICATE=$(( TASK_INDEX / 2 + 1 ))
+    if (( TASK_INDEX % 2 == 0 )); then TASK=a; else TASK=b; fi
+    python -m experiments.mnist.task_study train \
+        --config configs/mnist/stage1_disjoint_c4_5pairs.json \
+        --task "${TASK}" --replicates "${REPLICATE}" \
+        --source-dir "${STUDY_ROOT}/sources" --device cuda
+elif [[ "${STUDY_STAGE}" == merge-pairs ]]; then
+    REPLICATE="${SLURM_ARRAY_TASK_ID:?}"
+    if (( REPLICATE < 1 || REPLICATE > 4 )); then
+        echo "Expected merge array indices 1..4" >&2; exit 2
+    fi
+    python -m experiments.mnist.task_study merge \
+        --config configs/mnist/stage1_disjoint_c4_5pairs.json \
+        --replicates "${REPLICATE}" --source-dir "${STUDY_ROOT}/sources" \
+        --output-dir "${STUDY_ROOT}/merging_5pairs/pair_runs/pair_${REPLICATE}" \
+        --device cuda
+elif [[ "${STUDY_STAGE}" == summarize ]]; then
+    python -m experiments.mnist.task_study summarize \
+        --config configs/mnist/stage1_disjoint_c4_5pairs.json \
+        --input-dirs "${STUDY_ROOT}/merging" \
+          "${STUDY_ROOT}/merging_5pairs/pair_runs/pair_1" \
+          "${STUDY_ROOT}/merging_5pairs/pair_runs/pair_2" \
+          "${STUDY_ROOT}/merging_5pairs/pair_runs/pair_3" \
+          "${STUDY_ROOT}/merging_5pairs/pair_runs/pair_4" \
+        --output-dir "${STUDY_ROOT}/merging_5pairs"
 elif [[ "${STUDY_STAGE}" == merge ]]; then
     python -m experiments.mnist.task_study merge \
         --config configs/mnist/stage1_disjoint_c4.json \

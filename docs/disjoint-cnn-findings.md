@@ -69,6 +69,25 @@ python -m experiments.mnist.task_study merge --device cuda
 The source commands retain completed runs. Changed implementations/protocols
 require a fresh merge output directory. See the jobs README for submissions.
 
-Next: replicate the two-convolution comparison with additional independent
-source pairs before claiming a reliable advantage; inspect the next interface
-to understand the loss caused by sharing more layers. No new sweep is launched.
+## Five-pair replication launched
+
+The user requested five total non-overlapping source pairs, adding eight models.
+The original pair and its results remain intact. New pairs are (1, 10001),
+(2, 10002), (3, 10003), and (4, 10004), with A/B seeds listed in that order.
+The recipe, split, calibration samples, both betas and all depths are unchanged.
+The new config is
+[`stage1_disjoint_c4_5pairs.json`](../configs/mnist/stage1_disjoint_c4_5pairs.json).
+
+Jobs: training array `28822816` (eight new models, up to four simultaneously),
+merge array `28822946` (four comparisons after successful training), summary
+`28822951` (CPU-only, after successful merging). New per-pair results go to
+`results/stage1/disjoint_c4/merging_5pairs/pair_runs/`; the combined `report.md`,
+`summary.csv`, `summary.json`, raw combined `results.csv`/`results.json`, and
+`paired_differences.json` will be written in `merging_5pairs/`.
+
+Report mean and sample SD across independent source pairs, with paired
+within-pair advantages over the scalar and no-phase controls. The four new
+pairs are also summarized separately because pair zero motivated replication.
+No configurations are retuned and no test data are used. Checkpoint hashes
+ensure sources are not reused between pairs. Conclusions above remain those
+of the original pair until the new runs finish.
