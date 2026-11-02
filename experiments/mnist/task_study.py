@@ -1101,6 +1101,12 @@ def main():
         help="run only these configured replicate IDs, preserving the full config",
     )
     parser.add_argument(
+        "--orbit-depths", type=int, nargs="+", help="shared prefix depths for orbit replication"
+    )
+    parser.add_argument(
+        "--orbit-reference", type=Path, help="reuse frozen maps from a completed orbit run"
+    )
+    parser.add_argument(
         "--input-dirs", type=Path, nargs="+", help="completed comparison directories to aggregate"
     )
     parser.add_argument(
@@ -1133,6 +1139,8 @@ def main():
             select_device(args.device),
             replicates[0],
             replication=args.orbit_replication,
+            depths=args.orbit_depths,
+            reference=args.orbit_reference,
         )
         return
     if args.command == "summarize":

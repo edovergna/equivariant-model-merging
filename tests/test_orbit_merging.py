@@ -74,15 +74,46 @@ class OrbitMergingTests(unittest.TestCase):
         from experiments.mnist.task_study import channel_map
 
         maps = [channel_map(mapping) for mapping in maps]
-        model = mixed_orbit_prefix([expanded, expanded], maps, 2).eval()
         images = torch.randn(4, 1, 29, 29)
         with torch.no_grad():
             expected = torch.cat((native(images), native(images)), 1)
-            torch.testing.assert_close(model(images), expected, atol=3e-5, rtol=3e-4)
+            for depth in (2, 4, 6):
+                model = mixed_orbit_prefix([expanded, expanded], maps, depth).eval()
+                torch.testing.assert_close(model(images), expected, atol=3e-5, rtol=3e-4)
+                for turn in range(4):
+                    torch.testing.assert_close(
+                        model(images.rot90(turn, (-2, -1))), expected, atol=3e-5, rtol=3e-4
+                    )
+
+    def test_full_depth_mixed_orbits_decode_before_group_pooling(self):
+        from experiments.mnist.zipit import ZipMap
+
+        torch.manual_seed(31)
+        sources = [
+            expand_equivariant_model(build_task_model("eq", 0.125, "C4")[0], False).eval()
+            for _ in range(2)
+        ]
+        maps = []
+        for fields in sources[0].fields:
+            u = torch.zeros(8 * fields, 4 * fields)
+            for field in range(2 * fields):
+                for orientation in range(4):
+                    u[4 * field + orientation, 2 * field + orientation % 2] = 1
+            maps.append(ZipMap((u / u.sum(0, keepdim=True)).T, u, {}))
+        model = mixed_orbit_prefix(sources, maps, 6).eval()
+        images = torch.randn(4, 1, 29, 29)
+        with torch.no_grad():
+            expected = model(images)
             for turn in range(4):
                 torch.testing.assert_close(
                     model(images.rot90(turn, (-2, -1))), expected, atol=3e-5, rtol=3e-4
                 )
+        # Only the separate task readouts remain after the shared backbone;
+        # the copy decoder is a stored index map preceding their group pool.
+        self.assertTrue(
+            all(isinstance(conv, nn.Identity) for suffix in model.suffixes for conv in suffix.convs)
+        )
+        self.assertTrue(all(hasattr(suffix, "boundary_indices") for suffix in model.suffixes))
 
     def test_actual_mixed_orbit_shared_prefix_remains_equivariant(self):
         torch.manual_seed(9)

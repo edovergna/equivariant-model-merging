@@ -284,7 +284,18 @@ class ProjectedSources(nn.Module):
         return torch.cat(outputs, 1)
 
 
-def diagnose(config, source, baseline, output, root, device, replicate, replication=False):
+def diagnose(
+    config,
+    source,
+    baseline,
+    output,
+    root,
+    device,
+    replicate,
+    replication=False,
+    depths=None,
+    reference=None,
+):
     """Audit one pair and compare regular-only/mixed-orbit restrictions separately."""
     import json
     import time
@@ -299,6 +310,12 @@ def diagnose(config, source, baseline, output, root, device, replicate, replicat
         raise FileExistsError(f"Choose a fresh diagnostic directory: {output}")
     output.mkdir(parents=True)
     training, settings = config["training"], config["merging"]
+    depths = [2] if depths is None else list(depths)
+    if not depths or len(set(depths)) != len(depths) or any(d not in range(1, 7) for d in depths):
+        raise ValueError("Select distinct prefix depths in 1..6")
+    if not replication and depths != [2]:
+        raise ValueError("Custom prefix depths require replication mode")
+    max_depth = max(depths) if replication else 2
     torch.set_num_threads(training["threads"])
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
@@ -340,6 +357,16 @@ def diagnose(config, source, baseline, output, root, device, replicate, replicat
         map_location="cpu",
         weights_only=True,
     )
+    cached = None
+    if reference is not None:
+        ref_protocol = json.loads((reference / "protocol.json").read_text())
+        if (
+            ref_protocol["sources"] != sources
+            or ref_protocol["calibration_indices"] != indices
+            or ref_protocol["config"] != config
+        ):
+            raise ValueError("Reference maps use different sources, settings or calibration data")
+        cached = torch.load(reference / "maps.pt", map_location="cpu", weights_only=True)
     variants = {}
     audit = []
     for method in ("official_scalar", "phase_blind_fields", "group_aware"):
@@ -353,7 +380,17 @@ def diagnose(config, source, baseline, output, root, device, replicate, replicat
     for regular_only in (True, False):
         method = "orbit_ward_regular" if regular_only else "orbit_ward_mixed"
         maps = []
-        for index, record in enumerate(stats[:2]):
+        for index, record in enumerate(stats[:max_depth]):
+            if cached is not None and index < len(cached[method]):
+                item = cached[method][index]
+                mapping = ZipMap(
+                    item["merge"].clone(),
+                    item["unmerge"].clone(),
+                    dict(item["metadata"], reused_reference=True),
+                )
+                maps.append(mapping)
+                print(f"{method} layer {index+1}: reused frozen map", flush=True)
+                continue
             correlation, _, _ = study.similarities(record)
             started = time.perf_counter()
             mapping = orbit_ward(correlation, len(correlation) // 2, regular_only)
@@ -362,7 +399,7 @@ def diagnose(config, source, baseline, output, root, device, replicate, replicat
             print(f'{method} layer {index+1}: orbits={mapping.metadata["orbit_sizes"]}', flush=True)
         variants[method] = maps
     for method, maps in variants.items():
-        for index, mapping in enumerate(maps[:2]):
+        for index, mapping in enumerate(maps[:max_depth]):
             m, u = mapping.merge.double(), mapping.unmerge.double()
             moment = stats[index]["product"] / stats[index]["count"]
             error = u @ m - torch.eye(len(u), dtype=torch.float64)
@@ -407,6 +444,8 @@ def diagnose(config, source, baseline, output, root, device, replicate, replicat
             else "weakest observed pair, exploratory"
         ),
         replication=replication,
+        prefix_depths=depths,
+        reference_maps=str(reference.resolve()) if reference is not None else None,
         objective="same Ward objective for regular-only and mixed-orbit controls",
         test_evaluated=False,
         code_sha256=study.checkpoint_sha256(Path(__file__).resolve()),
@@ -440,7 +479,7 @@ def diagnose(config, source, baseline, output, root, device, replicate, replicat
         if replication and not method.startswith("orbit_ward"):
             continue
         profiles = (
-            (("shared", (0, 1)),)
+            tuple(("shared", tuple(range(depth))) for depth in depths)
             if replication
             else (
                 ("projection", (0,)),
@@ -522,6 +561,7 @@ def diagnose(config, source, baseline, output, root, device, replicate, replicat
                 method=method,
                 kind=kind,
                 nodes=nodes,
+                prefix_depth=max(nodes) + 1,
                 **metrics,
                 hidden_relative_rms=hidden,
                 **study.resources(restored),
@@ -555,7 +595,7 @@ def diagnose(config, source, baseline, output, root, device, replicate, replicat
         )
     lines += [
         "",
-        "Zero-based interfaces in the table correspond to convolutions 1 and 2. Mixed quotient actions, coordinate cluster sizes and reconstruction errors are recorded in map_audit.json. All orbit norms tie parameters and normalization sets over actual action orbits. No map is pushed through ReLU as an exact identity. These are lossy models.",
+        "Interfaces are zero-based convolution indices. Mixed quotient actions, coordinate cluster sizes and reconstruction errors are recorded in map_audit.json. All orbit norms tie parameters and normalization sets over actual action orbits. At depth six the decoder is applied before the original group pooling and task readouts. No map is pushed through ReLU as an exact identity. These are lossy models.",
         "",
     ]
     (output / "report.md").write_text("\n".join(lines))

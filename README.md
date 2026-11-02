@@ -18,10 +18,10 @@ remains substantially lossy. See
 The complete five-pair report is saved in
 `results/stage1/disjoint_c4/merging_5pairs/`.
 
-A completed follow-up on the weakest pair found that reconstruction-based
-matching reaches 85.06% while retaining regular fields, and relaxing output
-orbits to sizes 1/2/4 reaches 86.36%, with equivariance preserved. This is an
-exploratory single-pair result requiring replication. See the
+The reconstruction-based follow-up has now been replicated on all five pairs:
+regular fields reach 83.19 +/- 3.08% and mixed orbits reach 83.79 +/- 4.91%,
+while preserving equivariance. Four- and six-convolution sharing are the next
+requested depth-sweep conditions, reusing the same source checkpoints. See the
 [constraint audit and experiment](docs/weak-pair-constraints.md).
 
 ## Foundation: a small same-task C4 CNN

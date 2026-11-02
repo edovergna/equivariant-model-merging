@@ -89,3 +89,19 @@ sbatch --array=0 --time=00:30:00 --job-name=equi-c4-orbits \
 Outputs go to `results/stage1/disjoint_c4/weak_pair_orbits/`. Reruns must select a
 fresh directory through `STAGE1_DIAGNOSTIC_OUTPUT`; existing diagnostics are not
 overwritten. See [the constraint audit](../docs/weak-pair-constraints.md).
+
+## Reconstruction depth curve (four and six shared convolutions)
+
+Run both frozen variants on all five pairs without source training:
+
+```bash
+sbatch --array=0-4%4 --time=00:30:00 --job-name=equi-orbit-depths \
+  --export=ALL,TASK_STUDY_STAGE=orbit-depths jobs/stage1_disjoint_c4.sh
+```
+
+Each task reuses the exact first two maps from the completed two-layer run,
+extends matching to layers 3..6, and evaluates shared prefixes of depths four
+and six. Outputs are isolated under
+`results/stage1/disjoint_c4/orbit_depths/pair_<id>/`. Depth-six tests verify
+that copying occurs before the source group pooling, with a single shared
+convolution backbone and separate task readouts. Existing results are preserved.

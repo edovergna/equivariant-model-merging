@@ -107,6 +107,23 @@ Artifacts: `results/stage1/disjoint_c4/merging_5pairs/report.md`, `summary.csv`,
 `summary.json`, and `paired_differences.json`. The initial pair below remains
 a historical result; it should not be presented as the replicated conclusion.
 
+## Frozen reconstruction variants: replication and depth sweep
+
+All five depth-two pairs have completed. Mean task accuracy is 83.19 +/- 3.08%
+for reconstruction matching with regular fields and 83.79 +/- 4.91% for mixed
+orbits, versus 84.80 +/- 3.26% for the official scalar matcher. Both new variants
+retain invariance MSE below 2e-12. The chosen weak-pair improvement does not
+establish a consistent advantage over scalar across seeds.
+
+The user requested the missing depth curve. Both frozen variants are being
+extended to four and six shared convolutions on all five existing pairs.
+The exact first two maps are loaded from completed runs, and matching is
+extended only to later interfaces. Sources, calibration data, normalization
+policy and task readouts are unchanged. At depth six all convolution layers
+are shared; exact copying occurs before source group pooling/readouts.
+Results will be saved under `results/stage1/disjoint_c4/orbit_depths/pair_<id>/`.
+No source models are retrained.
+
 ## Completed weakest-pair constraint investigation
 
 Job `28824350` completed on pair 1 (seeds 1/10001), with 25 validated result
