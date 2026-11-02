@@ -368,7 +368,8 @@ def collect_phase_correlations(models, loader, device, max_examples,
         models, loader, device, max_examples, C4, actions, samples_per_batch)
 
 
-def match_regular_zipit(correlations, group: FiniteGroup, alpha=0.3, beta=0.125):
+def match_regular_zipit(correlations, group: FiniteGroup, alpha=0.3, beta=0.125,
+                       alignments=True):
     """Zip 2F regular fields into F clusters with a group element per member.
 
     ``correlations[q, i, j]`` compares field i with ``T_q`` applied to field j,
@@ -392,7 +393,7 @@ def match_regular_zipit(correlations, group: FiniteGroup, alpha=0.3, beta=0.125)
 
     def score(left, right):
         best_score, best_phase = -float("inf"), 0
-        for relative in range(group.order):
+        for relative in (range(group.order) if alignments else [group.identity]):
             values = [correlations[
                                    group.multiply(
                                        group.multiply(right_phase, relative),
@@ -455,6 +456,7 @@ def match_regular_zipit(correlations, group: FiniteGroup, alpha=0.3, beta=0.125)
         cross_or_mixed_merges=sum(not item["within_model"] for item in history),
         mean_selected_correlation=sum(item["similarity"] for item in history) / len(history),
         group=group.name,
+        alignments=bool(alignments),
         nonidentity_group_merges=sum(
             item["relative_phase"] != group.identity for item in history),
         cluster_sizes=[len(cluster) for cluster in clusters], history=history,

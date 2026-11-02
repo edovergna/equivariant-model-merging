@@ -2,7 +2,9 @@
 
 The [project brief](../EQUIVARIANT_MERGING_BRIEF.md) defines the intended scope.
 Implementation proceeds on `main`: small native C4 CNN, structured compression,
-residual CNN, separate tasks, then potentially Platonic Transformers. Existing
+residual CNN, then potentially Platonic Transformers. On 2026-11-02 the user
+prioritized separate-task MNIST merging within the small-CNN stage; that
+comparison is now complete (see the project status). Existing
 experiments are preserved. No large training sweep belongs to the first stage.
 
 ## What carries over from the earlier work
@@ -112,8 +114,9 @@ No WRN install, forward pass, CIFAR training or merging is claimed yet.
 
 ## Later stages and evaluation
 
-Only after a working same-task residual study, train disjoint class specialists
-with separate task heads. Report each source and every merged model on both
+The small-CNN stage already tests disjoint-digit specialists. After a working
+residual study, extend this to CIFAR disjoint class specialists with separate
+task heads. Report each source and every merged model on both
 tasks; task-aware mean and joint class accuracy are distinct. Joint prediction
 must document how scores from independently trained heads are calibrated.
 For different datasets or label spaces, use task-aware metrics. Molecular

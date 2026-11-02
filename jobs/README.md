@@ -26,3 +26,23 @@ The longer convergence pilot is deliberately not submitted automatically. Use
 Earlier numbered jobs remain unchanged; see the
 [historical catalog](../docs/legacy-jobs.md). Do not confuse their protocols,
 checkpoint paths, or custom matchers with this new controlled study.
+
+## Separate-task small CNN
+
+Completed source training array `28821419` and merge job `28821625`. See
+[the results](../docs/disjoint-cnn-findings.md). Both use
+`configs/mnist/stage1_disjoint_c4.json` and one A100 per task. Reproduce with:
+
+```bash
+task_train_job=$(sbatch --parsable jobs/stage1_disjoint_c4.sh)
+sbatch --array=0 --job-name=equi-task-merge \
+  --dependency="afterok:${task_train_job}" \
+  --export=ALL,TASK_STUDY_STAGE=merge jobs/stage1_disjoint_c4.sh
+```
+
+If training has already completed and its jobs have expired from the scheduler,
+submit merging without the dependency after checking both source completion
+markers. Override `STAGE1_TASK_ROOT` for a new experiment; the same value must
+be exported to both submissions. The job supports train and merge stages and
+does not install dependencies. The official ZipIt checkout must exist at
+`.deps/ZipIt` at the revision recorded in `patches/zipit/README.md`.

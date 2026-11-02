@@ -5,8 +5,8 @@ Detailed stage gates and qualifications: [research plan](docs/research-plan.md).
 
 ## Current objective
 
-Build a trustworthy native C4 CNN merging experiment, then add structured
-compression, residual connections and eventually attention. Isolate one source
+Compare group-aware and scalar merging on independently initialized,
+separate-task small C4 CNNs, then add residual connections and eventually attention. Isolate one source
 of error at a time. Equivariance, function preservation, performance retention
 and actual compactness are separate checks.
 
@@ -15,10 +15,10 @@ and actual compactness are separate checks.
 | Stage | Deliverable | State |
 |---|---|---|
 | 1A: native small CNN | Two same-task seeds; sources/ensemble/plain/field-aligned averages; persistent coefficients and correctness gates | Implemented; CPU smoke verified |
-| 1A: source convergence | Full-development-data, quarter-width two-seed pilot | Configured; not launched |
-| 1B: structured CNN compression | Within/across-source matching, phase control, gradual sharing/compression | Planned after reviewing 1A |
+| 1A: source convergence | Quarter-width disjoint-digit sources, independent seeds 0/10000 | Completed: selected validation A 99.68%, B 96.64% |
+| 1B: structured CNN compression | Official scalar, custom scalar, phase-blind and group-aware; 2/4/6 shared convolutions | Completed, one pair: best group-aware mean 91.12% at depth 2; deeper sharing remains lossy |
 | 2: C4 Wide ResNet | Author CIFAR recipe adaptation; residual maps and mixed field types | Upstream sources inspected; execution gated |
-| 3: separate tasks | Task-aware/joint metrics and independent seed pairs | Planned |
+| 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
 ## What the new smoke establishes
@@ -65,13 +65,27 @@ Prior evidence and protocol details remain in
 Three property-pair results reuse three seed-0 checkpoints; they are not
 independent seed replicates.
 
-## Next concrete decision
+## Latest separate-task result and next decision
 
-Review the native smoke controls, then run the small convergence pilot and
-inspect both source learning curves. Only then interpret the averaging results
-and introduce lossy structured matching. Keep whole-field permutation as a
-baseline; it is not a necessary condition for equivariance or a commitment to
-use the same representation budget in every later architecture.
+Completed jobs `28821419` (training) and `28821625` (merging). At matched
+alpha=0.3/beta=1, mean task accuracies for 2/4/6 shared convolutions are:
+
+| Method | 2 shared | 4 shared | 6 shared |
+|---|---:|---:|---:|
+| Official scalar-matcher ZipIt | 89.37% | 69.25% | 45.16% |
+| Phase-blind fields | 74.10% | 59.26% | 37.02% |
+| Group-aware ZipIt | 91.12% | 64.10% | 41.46% |
+
+The two-convolution group-aware candidate retains A 94.12% / B 88.12% with
+73.82% joint accuracy and invariance MSE 1.08e-12. The unmerged, equivalently
+BN-recalibrated pair has 97.96% task mean / 88.64% joint. All 24 official
+automatic duplicate reconstruction fixtures passed. Full details and scope:
+[separate-task CNN findings](docs/disjoint-cnn-findings.md).
+
+One validation pair establishes useful partial merging, not a robust ranking
+across seeds. Replicate the depth-two comparison, then localize the loss at
+later interfaces. The same-task convergence pilot remains configured but
+unlaunched; the user prioritized separate tasks within the small-CNN stage.
 
 For the WRN, inspect/port the actual CIFAR training recipe before running it.
 The verified author API supports N=4, f=False, r=0, but its last block uses

@@ -5,7 +5,16 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-## Active experiment: a small C4 CNN
+## Active experiment: separate-task C4 CNNs
+
+The requested disjoint-task experiment is complete: digits 0–4 and 5–9,
+independent initialization seeds 0 and 10000, with 2/4/6 shared convolutions.
+At two shared convolutions and beta=1, group-aware merging reaches 91.12% mean
+task accuracy versus 89.37% for the official scalar-matcher baseline. This is
+one validation pair; deeper sharing remains substantially lossy. See
+[the findings and reproduction commands](docs/disjoint-cnn-findings.md).
+
+## Foundation: a small same-task C4 CNN
 
 Start with two differently seeded, same-task MNIST models and native escnn
 checkpoints. The first comparison contains both sources, a probability ensemble,

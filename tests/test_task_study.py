@@ -1,0 +1,152 @@
+"""Prefix transport and exact reference checks for the separate-task CNN study."""
+
+import copy
+from types import SimpleNamespace
+import unittest
+
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
+
+from common.runtime import seed_everything
+from common.zipit_reference import official
+from experiments.mnist.disjoint_tasks import build_task_model
+from experiments.mnist.task_study import (
+    PrefixTaskMerge,
+    collect_statistics,
+    identity_maps,
+    map_checks,
+    resources,
+    similarities,
+)
+from experiments.mnist.zipit import _merge_weight
+from experiments.mnist.zipit_eq import expand_equivariant_model, match_regular_zipit
+from experiments.mnist.finite_group import planar_group
+
+
+class TaskStudyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        torch.set_num_threads(2)
+
+    def test_duplicate_prefix_transport_and_parameter_removal(self):
+        for tied in (True, False):
+            seed_everything(4)
+            source = build_task_model("eq", 0.125, "C4")[0]
+            images = torch.randn(4, 1, 29, 29)
+            source(images)
+            source.eval()
+            expanded = expand_equivariant_model(source, tied).eval()
+            maps = identity_maps(expanded.fields)
+            map_checks(maps, expanded.fields, True)
+            for depth in (2, 4, 6):
+                merged = PrefixTaskMerge([expanded, expanded], maps, depth).eval()
+                with torch.no_grad():
+                    for turn in range(4):
+                        value = images.rot90(turn, (-2, -1))
+                        expected = torch.cat([source(value)] * 2, 1)
+                        torch.testing.assert_close(merged(value), expected, atol=3e-5, rtol=3e-4)
+                self.assertLess(
+                    resources(merged)["parameters"], 2 * resources(expanded)["parameters"]
+                )
+                self.assertTrue(
+                    all(isinstance(suffix.convs[0], nn.Identity) for suffix in merged.suffixes)
+                )
+
+    def test_scalar_and_field_statistics_share_exact_observations(self):
+        generator = torch.Generator().manual_seed(9)
+        x = torch.randn(35, 16, generator=generator, dtype=torch.float64)
+        record = dict(sum=x.sum(0), product=x.T @ x, count=len(x))
+        scalar, fields, _ = similarities(record)
+        torch.testing.assert_close(scalar, torch.corrcoef(x.T).float(), atol=1e-6, rtol=1e-6)
+        flattened = x.reshape(35, 4, 4).permute(0, 2, 1).reshape(-1, 4)
+        torch.testing.assert_close(
+            fields[0], torch.corrcoef(flattened.T).float(), atol=1e-6, rtol=1e-6
+        )
+        for phase in range(4):
+            shifted = x.reshape(35, 4, 4).index_select(
+                2, planar_group("C4").right_action_indices(phase)
+            )
+            shifted = shifted.permute(0, 2, 1).reshape(-1, 4)
+            expected = torch.corrcoef(torch.cat((flattened, shifted), 1).T)[:4, 4:]
+            torch.testing.assert_close(fields[phase], expected.float(), atol=1e-6, rtol=1e-6)
+        sources = [
+            expand_equivariant_model(build_task_model("eq", 0.125)[0], True).eval()
+            for _ in range(2)
+        ]
+        loader = DataLoader(TensorDataset(torch.randn(4, 1, 29, 29), torch.arange(4)), batch_size=2)
+        stats = collect_statistics(sources, loader, torch.device("cpu"), 4, 20)
+        self.assertEqual(len(stats), 6)
+        self.assertTrue(all(torch.isfinite(similarities(r)[0]).all() for r in stats))
+
+    def test_official_conv_and_bn_transport(self):
+        functions, _ = official()
+        x = torch.randn(64, 8)
+        m, u = functions["match_tensors_zipit"](
+            {"cossim": torch.corrcoef(x.T)}, r=0.5, a=0.3, b=1.0
+        )
+        layers = [nn.Conv2d(4, 4, 3, bias=False) for _ in range(2)]
+        combined = _merge_weight(layers[0].weight, layers[1].weight, m, u, layers[0].weight.shape)
+        reference = []
+        graph = SimpleNamespace(succs=lambda _: [])
+        for origin, layer in enumerate(layers):
+            layer = copy.deepcopy(layer)
+            context = SimpleNamespace(
+                merge=2 * m[:, 4 * origin : 4 * (origin + 1)],
+                unmerge=u[4 * origin : 4 * (origin + 1)],
+                graph=graph,
+            )
+            functions["handle_conv2d"](context, True, 0, layer)
+            functions["handle_conv2d"](context, False, 0, layer)
+            reference.append(layer.weight)
+        torch.testing.assert_close(combined, sum(reference) / 2, atol=1e-7, rtol=1e-6)
+        normals = [nn.BatchNorm2d(4) for _ in range(2)]
+        for norm in normals:
+            with torch.no_grad():
+                norm.weight.normal_()
+                norm.bias.normal_()
+        for name in ("weight", "bias", "running_mean", "running_var"):
+            expected = m @ torch.cat([getattr(norm, name) for norm in normals])
+            transformed = []
+            for origin, norm in enumerate(normals):
+                norm = copy.deepcopy(norm)
+                context = SimpleNamespace(
+                    merge=2 * m[:, 4 * origin : 4 * (origin + 1)], graph=graph
+                )
+                functions["handle_batchnorm2d"](context, True, 0, norm)
+                transformed.append(getattr(norm, name))
+            torch.testing.assert_close(expected, sum(transformed) / 2)
+
+    def test_no_phase_control_uses_same_group_matcher(self):
+        x = torch.randn(100, 32)
+        record = dict(sum=x.double().sum(0), product=x.double().T @ x.double(), count=len(x))
+        _, fields, _ = similarities(record)
+        result = match_regular_zipit(fields, planar_group("C4"), beta=1, alignments=False)
+        self.assertEqual(result.metadata["nonidentity_group_merges"], 0)
+        map_checks([result], [4], True)
+
+    def test_known_right_shift_recovery(self):
+        torch.manual_seed(81)
+        group = planar_group("C4")
+        left = torch.randn(400, 4, 4, dtype=torch.float64)
+        right = torch.stack(
+            [
+                left[:, field].index_select(1, group.right_action_indices(field))
+                for field in range(4)
+            ],
+            1,
+        )
+        joint = torch.cat((left.flatten(1), right.flatten(1)), 1)
+        record = dict(sum=joint.sum(0), product=joint.T @ joint, count=len(joint))
+        _, correlations, _ = similarities(record)
+        mapping = match_regular_zipit(correlations, group, beta=1)
+        reconstructed = (
+            joint @ mapping.channel_merge.double().T @ mapping.channel_unmerge.double().T
+        )
+        torch.testing.assert_close(reconstructed, joint, atol=1e-6, rtol=1e-6)
+        self.assertGreater(mapping.metadata["nonidentity_group_merges"], 0)
+        map_checks([mapping], [4], True)
+
+
+if __name__ == "__main__":
+    unittest.main()
