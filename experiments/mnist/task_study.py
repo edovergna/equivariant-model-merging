@@ -1086,7 +1086,7 @@ def load_config(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("train", "merge", "summarize"))
+    parser.add_argument("command", choices=("train", "merge", "summarize", "diagnose"))
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--task", choices=("a", "b"))
     parser.add_argument(
@@ -1109,6 +1109,26 @@ def main():
     args = parser.parse_args()
     config = load_config(args.config)
     replicates = selected_replicates(config, args.replicates)
+    if args.command == "diagnose":
+        if len(replicates) != 1:
+            parser.error("diagnose requires exactly one --replicates ID")
+        from experiments.mnist.orbit_merging import diagnose
+
+        baseline = (
+            args.source_dir.parent / "merging"
+            if replicates[0] == 0
+            else args.source_dir.parent / "merging_5pairs/pair_runs" / f"pair_{replicates[0]}"
+        )
+        diagnose(
+            config,
+            args.source_dir,
+            baseline,
+            args.output_dir,
+            args.data_root,
+            select_device(args.device),
+            replicates[0],
+        )
+        return
     if args.command == "summarize":
         if not args.input_dirs:
             parser.error("summarize requires --input-dirs")

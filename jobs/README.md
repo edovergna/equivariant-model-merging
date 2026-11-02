@@ -74,3 +74,18 @@ verifies matching protocols and unique source checkpoint hashes, and reports
 sample SD and paired differences. Pair zero remains unchanged. Both all-five
 and new-four-only summaries are saved, since the original pair motivated the
 replication. `--replicates` selects a shard without changing training settings.
+
+## Weakest-pair orbit diagnostic
+
+Completed job `28824350` reuses source seeds 1 and 10001 and the frozen calibration data.
+It compares projection-only and actual shared-prefix constructions and tests
+regular-only versus mixed-orbit Ward matching. No source retraining is done.
+
+```bash
+sbatch --array=0 --time=00:30:00 --job-name=equi-c4-orbits \
+  --export=ALL,TASK_STUDY_STAGE=weak-pair jobs/stage1_disjoint_c4.sh
+```
+
+Outputs go to `results/stage1/disjoint_c4/weak_pair_orbits/`. Reruns must select a
+fresh directory through `STAGE1_DIAGNOSTIC_OUTPUT`; existing diagnostics are not
+overwritten. See [the constraint audit](../docs/weak-pair-constraints.md).

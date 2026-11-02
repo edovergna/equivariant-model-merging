@@ -1,0 +1,123 @@
+"""Check quotient actions, nonlinear compatibility and mixed-orbit compression."""
+
+import unittest
+import torch
+from torch import nn
+
+from experiments.mnist.disjoint_tasks import build_task_model
+from experiments.mnist.finite_group import planar_group
+from experiments.mnist.orbit_merging import (
+    OrbitBatchNorm,
+    action_orbits,
+    mixed_orbit_prefix,
+    orbit_ward,
+    quotient_action,
+    reachable,
+)
+from experiments.mnist.task_study import identity_maps
+from experiments.mnist.zipit_eq import expand_equivariant_model
+
+
+class OrbitMergingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        torch.set_num_threads(2)
+
+    def test_mixed_quotients_preserve_fields_when_orientation_is_redundant(self):
+        torch.manual_seed(61)
+        base = torch.randn(500, 4, 1)
+        observations = (base + 0.01 * torch.randn(500, 4, 4)).flatten(1)
+        correlation = torch.corrcoef(observations.T)
+        regular = orbit_ward(correlation, 8, regular_only=True)
+        mixed = orbit_ward(correlation, 8)
+        self.assertTrue(all(size == 4 for size in regular.metadata["orbit_sizes"]))
+        self.assertTrue(any(size < 4 for size in mixed.metadata["orbit_sizes"]))
+        losses = []
+        for mapping in (regular, mixed):
+            action = quotient_action(mapping.unmerge)
+            torch.testing.assert_close(mapping.merge @ mapping.unmerge, torch.eye(8))
+            torch.testing.assert_close(
+                torch.linalg.pinv(mapping.merge), mapping.unmerge, atol=1e-6, rtol=1e-6
+            )
+            rho = torch.kron(torch.eye(4), planar_group("C4").left_regular_matrix(1))
+            torch.testing.assert_close(mapping.merge @ rho, action @ mapping.merge)
+            torch.testing.assert_close(rho @ mapping.unmerge, mapping.unmerge @ action)
+            reconstructed = observations @ mapping.merge.T @ mapping.unmerge.T
+            losses.append((reconstructed - observations).square().mean().sqrt().item())
+        self.assertLess(losses[1], 0.03)
+        self.assertGreater(losses[0], 0.4)
+
+    def test_reachability_and_batchnorm_action(self):
+        self.assertTrue(reachable(0, 0, 1, 1))
+        self.assertTrue(reachable(0, 0, 1, 2))
+        self.assertFalse(reachable(0, 0, 1, 3))
+        self.assertTrue(reachable(0, 0, 2, 5))
+        self.assertFalse(reachable(0, 0, 2, 7))
+        orbits = [[0], [1, 2], [3, 4, 5, 6]]
+        norm = OrbitBatchNorm(orbits, nn.BatchNorm2d(7))
+        action = torch.eye(7)[:, [0, 2, 1, 6, 3, 4, 5]]
+        self.assertEqual(sorted(map(len, action_orbits(action))), [1, 2, 4])
+        images = torch.randn(8, 7, 9, 9)
+        for training in (True, False):
+            norm.train(training)
+            transformed = torch.einsum("ij,bjhw->bihw", action, images.rot90(1, (-2, -1)))
+            expected = torch.einsum("ij,bjhw->bihw", action, norm(images).rot90(1, (-2, -1)))
+            torch.testing.assert_close(norm(transformed), expected, atol=2e-6, rtol=2e-5)
+
+    def test_orbit_normalization_recovers_native_model_with_identity_maps(self):
+        torch.manual_seed(3)
+        native = build_task_model("eq", 0.125, "C4")[0].eval()
+        expanded = expand_equivariant_model(native, False).eval()
+        maps = identity_maps(expanded.fields)
+        # Convert the regular identity maps to scalar-shaped maps, as in the
+        # quotient model constructor; both descriptions have identical M/U.
+        from experiments.mnist.task_study import channel_map
+
+        maps = [channel_map(mapping) for mapping in maps]
+        model = mixed_orbit_prefix([expanded, expanded], maps, 2).eval()
+        images = torch.randn(4, 1, 29, 29)
+        with torch.no_grad():
+            expected = torch.cat((native(images), native(images)), 1)
+            torch.testing.assert_close(model(images), expected, atol=3e-5, rtol=3e-4)
+            for turn in range(4):
+                torch.testing.assert_close(
+                    model(images.rot90(turn, (-2, -1))), expected, atol=3e-5, rtol=3e-4
+                )
+
+    def test_actual_mixed_orbit_shared_prefix_remains_equivariant(self):
+        torch.manual_seed(9)
+        sources = [
+            expand_equivariant_model(build_task_model("eq", 0.125, "C4")[0], False).eval()
+            for _ in range(2)
+        ]
+        maps = []
+        for fields in sources[0].fields[:2]:
+            values = (
+                torch.randn(300, 2 * fields, 1) + 0.03 * torch.randn(300, 2 * fields, 4)
+            ).flatten(1)
+            maps.append(orbit_ward(torch.corrcoef(values.T), 4 * fields))
+        model = mixed_orbit_prefix(sources, maps, 2).eval()
+        images = torch.randn(4, 1, 29, 29)
+        with torch.no_grad():
+            expected = model(images)
+            features = model.shared_features(images)
+            action = getattr(model, "action_1")
+            for turn in range(4):
+                torch.testing.assert_close(
+                    model(images.rot90(turn, (-2, -1))), expected, atol=3e-5, rtol=3e-4
+                )
+                transformed = torch.einsum(
+                    "ij,bjhw->bihw",
+                    torch.linalg.matrix_power(action, turn),
+                    features.rot90(turn, (-2, -1)),
+                )
+                torch.testing.assert_close(
+                    model.shared_features(images.rot90(turn, (-2, -1))),
+                    transformed,
+                    atol=3e-5,
+                    rtol=3e-4,
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

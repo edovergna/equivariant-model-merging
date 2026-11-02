@@ -107,6 +107,32 @@ Artifacts: `results/stage1/disjoint_c4/merging_5pairs/report.md`, `summary.csv`,
 `summary.json`, and `paired_differences.json`. The initial pair below remains
 a historical result; it should not be presented as the replicated conclusion.
 
+## Completed weakest-pair constraint investigation
+
+Job `28824350` completed on pair 1 (seeds 1/10001), with 25 validated result
+rows and exact recovery of the original depth-two accuracies. Mean task
+accuracy of the actual two-convolution shared prefix is:
+
+| Construction | Mean task accuracy | Invariance MSE |
+|---|---:|---:|
+| Official scalar matcher | 80.38% | 1.82e-1 |
+| Current group-aware matcher | 65.46% | 2.75e-12 |
+| Reconstruction matcher, regular fields | 85.06% | 1.01e-12 |
+| Same reconstruction matcher, mixed 1/2/4-component orbits | 86.36% | 1.20e-12 |
+
+Most of the gain comes from changing the matching objective/greedy rule;
+relaxing the regular-field output constraint adds 1.30 points on this pair.
+Both new candidates remain equivariant with orbit-compatible normalization.
+The old compression maps already fall to 68.54% when composed while retaining
+both source operators; actual sharing then gives 65.46%. The issue therefore
+appears before operator fusion alone. Full theory, cluster audit, controlled
+comparison, source-retention scope and caveats:
+[weakest-pair constraint audit](docs/weak-pair-constraints.md).
+
+This chosen-pair result is exploratory. Next, freeze both new variants and
+replicate on the other pairs without retraining sources. It does not supersede
+the five-pair statistics for the previous matcher.
+
 ## Original separate-task result and next decision
 
 Completed jobs `28821419` (training) and `28821625` (merging). At matched

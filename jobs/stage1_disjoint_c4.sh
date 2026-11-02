@@ -58,6 +58,13 @@ elif [[ "${STUDY_STAGE}" == summarize ]]; then
           "${STUDY_ROOT}/merging_5pairs/pair_runs/pair_3" \
           "${STUDY_ROOT}/merging_5pairs/pair_runs/pair_4" \
         --output-dir "${STUDY_ROOT}/merging_5pairs"
+elif [[ "${STUDY_STAGE}" == weak-pair ]]; then
+    python -m unittest discover -s tests -p 'test_orbit_merging.py' -v
+    python -m experiments.mnist.task_study diagnose \
+        --config configs/mnist/stage1_disjoint_c4_5pairs.json \
+        --replicates 1 --source-dir "${STUDY_ROOT}/sources" \
+        --output-dir "${STAGE1_DIAGNOSTIC_OUTPUT:-${STUDY_ROOT}/weak_pair_orbits}" \
+        --device cuda
 elif [[ "${STUDY_STAGE}" == merge ]]; then
     python -m experiments.mnist.task_study merge \
         --config configs/mnist/stage1_disjoint_c4.json \
