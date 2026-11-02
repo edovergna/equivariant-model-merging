@@ -80,6 +80,10 @@ Use `jobs/stage1_disjoint_c4.sh`,
    calibration, protocol and candidate coverage are checked before joining.
 
 Job IDs and frozen hashes: `results/stage1/fashion_c4/submission.json`.
+Submitted jobs: training array **28853006**, comparison array **28853008**
+(after successful training), CPU summary **28853009** (after comparisons).
+Code was frozen at commit `5300548` before submission. No running-job
+monitoring is performed after launch.
 Outputs: `sources/`, `merging/pair_<id>/`, `reconstruction/pair_<id>/`, and
 `summary/` under that root. The primary table is `summary/comparison.md`;
 machine-readable summaries and paired differences are `summary/comparison.json`.

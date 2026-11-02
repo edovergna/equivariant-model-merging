@@ -18,7 +18,7 @@ and actual compactness are separate checks.
 | 1A: source convergence | Ten quarter-width disjoint-digit sources, five independent pairs | Completed: recalibrated A 99.44 +/- 0.14%, B 96.32 +/- 0.40% |
 | 1B: structured CNN compression | Official scalar, custom scalar, phase-blind and group-aware; 2/4/6 shared convolutions | Completed five pairs: depth 2/beta 1 group-aware 80.56 +/- 9.53%, scalar 84.80 +/- 3.26%; group-aware does not reliably beat scalar |
 | 1B: reconstruction variants | Same Ward-style rule, regular or mixed output orbits; 2/4/6 shared convolutions | Completed five pairs: regular 83.19/62.25/45.91%, mixed 83.79/59.24/44.53%; equivariance preserved |
-| 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Implemented; preflight and submission described below |
+| 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Submitted: training 28853006 → comparisons 28853008 → summary 28853009 |
 | 2: C4 Wide ResNet | Author CIFAR recipe adaptation; residual maps and mixed field types | Upstream sources inspected; execution gated |
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
@@ -38,8 +38,14 @@ reconstruction models, and produced the joined table. This establishes
 execution only: automatic greedy duplicate recovery passed 20/24 smoke
 fixtures, with failures retained separately, not counted as passed controls.
 The full run repeats that audit and exposes failures in its summary.
-Submission metadata is recorded at
-`results/stage1/fashion_c4/submission.json` once the arrays are accepted.
+All submissions were accepted: training array `28853006` (ten models,
+maximum four concurrent GPUs), comparison array `28853008` (five pairs,
+after successful training), CPU summary `28853009` (after comparisons).
+The 31-epoch recipe and matching functions were frozen at commit `5300548`.
+Submission metadata: `results/stage1/fashion_c4/submission.json`.
+The joined table will be `results/stage1/fashion_c4/summary/comparison.md`.
+No source training or merge performance is claimed yet; no job polling is
+performed after submission.
 
 ## Report update
 
