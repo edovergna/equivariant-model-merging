@@ -185,3 +185,10 @@ existing `mnist-escnn` history before adding this setup. `mnist-escnn` remains
 at `c5a3839` as the previous research snapshot. Existing code, ignored result
 directories, dependencies and manuscript paths are preserved. No remote push
 or large Slurm training sweep is part of this setup.
+
+The first depth-sweep array `28833318` failed before evaluation because the
+restricted loader rejected NumPy scalars in cached map metadata. The loader now
+accepts the specific legacy scalar types locally and normalizes metadata to
+Python values; new maps save plain float metadata. Six regression tests and
+loading all five actual reference-map files passed. The sweep is resubmitted
+with the matching rules, cached matrices and source checkpoints unchanged.

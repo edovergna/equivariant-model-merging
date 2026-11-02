@@ -1,6 +1,8 @@
 """Check quotient actions, nonlinear compatibility and mixed-orbit compression."""
 
 import unittest
+import io
+import numpy as np
 import torch
 from torch import nn
 
@@ -10,6 +12,7 @@ from experiments.mnist.orbit_merging import (
     OrbitBatchNorm,
     action_orbits,
     mixed_orbit_prefix,
+    load_orbit_maps,
     orbit_ward,
     quotient_action,
     reachable,
@@ -22,6 +25,19 @@ class OrbitMergingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_old_numpy_metadata_loads_and_resaves_with_restricted_loader(self):
+        original = {"merge": torch.eye(2), "metadata": {"history": [{"loss": np.float64(0.125)}]}}
+        stream = io.BytesIO()
+        torch.save(original, stream)
+        stream.seek(0)
+        restored = load_orbit_maps(stream)
+        torch.testing.assert_close(restored["merge"], original["merge"])
+        self.assertIs(type(restored["metadata"]["history"][0]["loss"]), float)
+        portable = io.BytesIO()
+        torch.save(restored, portable)
+        portable.seek(0)
+        torch.load(portable, weights_only=True)
 
     def test_mixed_quotients_preserve_fields_when_orientation_is_redundant(self):
         torch.manual_seed(61)

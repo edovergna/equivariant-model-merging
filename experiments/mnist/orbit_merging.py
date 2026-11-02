@@ -17,6 +17,28 @@ from experiments.mnist.task_study import PrefixTaskMerge
 from experiments.mnist.zipit import ZipMap
 
 
+def load_orbit_maps(path):
+    """Read older local maps with NumPy scalar metadata using restricted loading."""
+    core = np._core if hasattr(np, "_core") else np.core
+    with torch.serialization.safe_globals(
+        [core.multiarray.scalar, np.dtype, type(np.dtype("float64"))]
+    ):
+        value = torch.load(path, map_location="cpu", weights_only=True)
+
+    def plain(item):
+        if isinstance(item, np.generic):
+            return item.item()
+        if isinstance(item, dict):
+            return {key: plain(v) for key, v in item.items()}
+        if isinstance(item, list):
+            return [plain(v) for v in item]
+        if isinstance(item, tuple):
+            return tuple(plain(v) for v in item)
+        return item
+
+    return plain(value)
+
+
 def action_orbits(action):
     permutation = action.argmax(0).tolist()
     remaining = set(range(len(permutation)))
@@ -169,7 +191,9 @@ def orbit_ward(correlation, target, regular_only=False):
             for i in range(k)
             if i not in removed or i in replacements
         ]
-        history.append(dict(delta_standardized_sse=loss, coordinate_reduction=k - len(clusters)))
+        history.append(
+            dict(delta_standardized_sse=float(loss), coordinate_reduction=k - len(clusters))
+        )
     u = torch.zeros(n, target)
     for i, members in enumerate(clusters):
         u[members, i] = 1
@@ -366,7 +390,7 @@ def diagnose(
             or ref_protocol["config"] != config
         ):
             raise ValueError("Reference maps use different sources, settings or calibration data")
-        cached = torch.load(reference / "maps.pt", map_location="cpu", weights_only=True)
+        cached = load_orbit_maps(reference / "maps.pt")
     variants = {}
     audit = []
     for method in ("official_scalar", "phase_blind_fields", "group_aware"):
