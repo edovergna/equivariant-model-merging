@@ -33,12 +33,13 @@ def channel_mix(matrix, value):
 
 
 class Stage(nn.Module):
-    def __init__(self, linear, input_shape, transform="none", activation=True):
+    def __init__(self, linear, input_shape, transform="none", activation=True, normalization=None):
         super().__init__()
         self.linear = linear
         self.input_shape = tuple(input_shape)
         self.transform = transform
         self.activation = activation
+        self.normalization = normalization if normalization is not None else nn.Identity()
 
     def before(self, value):
         if self.transform == "integrate":
@@ -50,7 +51,7 @@ class Stage(nn.Module):
         return value
 
     def pre(self, value):
-        return self.linear(self.before(value))
+        return self.linear(self.normalization(self.before(value)))
 
     def forward(self, value):
         value = self.pre(value)
@@ -93,7 +94,7 @@ def new_linear(template, inputs, outputs):
 
 
 @torch.no_grad()
-def stack(model, family, bandwidth):
+def stack(model, family, bandwidth, fold_bn=True):
     stages = []
     if family == "s2cnn":
         convolutions = list(model.convolutional)[::2]
@@ -103,13 +104,22 @@ def stack(model, family, bandwidth):
         widths = [64, 64, 32]
         for index, (normalization, layer) in enumerate(zip(model.linear[::3], model.linear[1::3])):
             layer = copy.deepcopy(layer)
-            gain = normalization.weight / (normalization.running_var + normalization.eps).sqrt()
-            shift = normalization.bias - gain * normalization.running_mean
-            original = layer.weight.clone()
-            layer.weight.mul_(gain[None])
-            layer.bias.add_(original @ shift)
+            if fold_bn:
+                gain = normalization.weight / (normalization.running_var + normalization.eps).sqrt()
+                shift = normalization.bias - gain * normalization.running_mean
+                original = layer.weight.clone()
+                layer.weight.mul_(gain[None])
+                layer.bias.add_(original @ shift)
             shape = (64,) + (2 * convolutions[-1].b_out,) * 3 if index == 0 else (widths[index],)
-            stages.append(Stage(layer, shape, "integrate" if index == 0 else "none", index < 2))
+            stages.append(
+                Stage(
+                    layer,
+                    shape,
+                    "integrate" if index == 0 else "none",
+                    index < 2,
+                    None if fold_bn else copy.deepcopy(normalization),
+                )
+            )
     else:
         size = 2 * bandwidth
         for layer in list(model.feature_layer)[::2]:
@@ -143,6 +153,11 @@ class FieldMap(nn.Module):
             averaging[row, members] = 1 / len(members)
             if len(members) > 1:
                 affected.extend(members)
+        if "merge_matrix" in spec:
+            if mode != "raw":
+                raise ValueError("Official merge coefficients are used only by the raw baseline")
+            averaging = torch.as_tensor(spec["merge_matrix"], dtype=torch.float32)
+            assert averaging.shape == (merged, total)
         center, gain = torch.zeros(total), torch.ones(total)
         if mode == "corrected":
             center[affected] = torch.as_tensor(spec["mean"])[affected]
@@ -184,6 +199,27 @@ def input_spec(units):
 
 def concatenation_spec(units):
     return map_spec(units, [[i] for i in range(2 * units)])
+
+
+@torch.no_grad()
+def merged_normalization(left, right, mapping):
+    if isinstance(left, nn.Identity) and isinstance(right, nn.Identity):
+        return nn.Identity()
+    if not isinstance(left, nn.BatchNorm1d) or not isinstance(right, nn.BatchNorm1d):
+        raise ValueError("This adapter supports paired evaluation BatchNorm1d only")
+    if mapping.mode != "raw" or left.eps != right.eps:
+        raise ValueError("Explicit BN propagation belongs to the raw baseline")
+    result = nn.BatchNorm1d(mapping.averaging.shape[0], eps=left.eps).to(mapping.averaging.device)
+    # Official implementation uses M for all four quantities; the paper writes
+    # M squared for variance. The reset step replaces these running statistics.
+    for name in ("weight", "bias", "running_mean", "running_var"):
+        getattr(result, name).copy_(
+            mapping.averaging @ torch.cat((getattr(left, name), getattr(right, name)))
+        )
+    result.num_batches_tracked.copy_(
+        torch.maximum(left.num_batches_tracked, right.num_batches_tracked)
+    )
+    return result.eval()
 
 
 class CompactStage(Stage):
@@ -236,13 +272,20 @@ def compose(left, right, previous, following, initialize=True):
         set_weight(layer, result, offset)
     else:
         closure_error = None
-    return CompactStage(layer, left, following), closure_error
+    stage = CompactStage(layer, left, following)
+    stage.normalization = merged_normalization(left.normalization, right.normalization, previous)
+    return stage, closure_error
 
 
 class MergedClassifier(nn.Module):
-    def __init__(self, sources, specs, depth, mode, initialize=True):
+    def __init__(self, sources, specs, depth, mode, initialize=True, separate_heads=False):
         super().__init__()
         self.depth, self.mode, self.specs = depth, mode, specs
+        self.separate_heads = separate_heads
+        self.class_counts = [weight(source[-1].linear).shape[0] for source in sources]
+        self.class_ids = None
+        if not 0 <= depth <= len(specs):
+            raise ValueError("Depth must lie between zero and the number of hidden stages")
         self.prefix = nn.ModuleList()
         self.closure_errors = []
         device = weight(sources[0][0].linear).device
@@ -255,8 +298,9 @@ class MergedClassifier(nn.Module):
             self.prefix.append(stage)
             self.closure_errors.append(error)
             previous = following
-        if depth == len(specs):
-            final = FieldMap(input_spec(10)).to(device)
+        if depth == len(specs) and not separate_heads:
+            assert self.class_counts[0] == self.class_counts[1]
+            final = FieldMap(input_spec(self.class_counts[0])).to(device)
             self.head, error = compose(sources[0][-1], sources[1][-1], previous, final, initialize)
             self.closure_errors.append(error)
             self.tails = nn.ModuleList()
@@ -272,7 +316,8 @@ class MergedClassifier(nn.Module):
         if self.head is not None:
             return self.head(value)
         branches = self.boundary.decode(value).split(self.boundary.units, 1)
-        return (self.tails[0](branches[0]) + self.tails[1](branches[1])) / 2
+        outputs = [tail(branch) for tail, branch in zip(self.tails, branches)]
+        return torch.cat(outputs, 1) if self.separate_heads else sum(outputs) / 2
 
 
 def nested_clusters(correlation, widths, alpha=0.3, beta=1.0):
@@ -406,13 +451,19 @@ def collect(sources, images, batch_size):
                 "mean": mean.tolist(),
                 "std": variance.clamp_min(0).sqrt().tolist(),
                 "correlation": corr,
+                "post_covariance": (
+                    record["post_product"] / count
+                    - torch.outer(record["post_sum"], record["post_sum"]) / count**2
+                ),
+                "pre_covariance": record["pre_product"] / count - torch.outer(mean, mean),
+                "post_mean": (record["post_sum"] / count).tolist(),
                 "observations": count,
             }
         )
     return result
 
 
-def load_experiment(family, device, calibration_examples):
+def load_experiment(family, device, calibration_examples, fold_bn=True):
     paths = [
         ROOT / f"results/spherical_mnist/classification/{family}/seed_{seed}/best.pt"
         for seed in (0, 1)
@@ -450,7 +501,9 @@ def load_experiment(family, device, calibration_examples):
         TensorDataset(cached["images"][:, :, None], cached["labels"]),
         batch_size=config["batch_size"],
     )
-    sources = [stack(model, family, config["bandwidth"]).to(device) for model in models]
+    sources = [
+        stack(model, family, config["bandwidth"], fold_bn=fold_bn).to(device) for model in models
+    ]
     protocol = {
         "family": family,
         "bandwidth": config["bandwidth"],
@@ -513,6 +566,11 @@ def permute(sources, seed=71):
     permutations = []
     for index, (original, transformed) in enumerate(zip(sources, result)):
         w = weight(original.linear)
+        if isinstance(original.normalization, nn.BatchNorm1d):
+            for name in ("weight", "bias", "running_mean", "running_var"):
+                getattr(transformed.normalization, name).copy_(
+                    getattr(original.normalization, name)[previous]
+                )
         current = (
             torch.randperm(len(w), generator=generator)
             if index < len(sources) - 1
@@ -564,18 +622,38 @@ def paths_to_specs(statistics, ratios):
 
 
 @torch.inference_mode()
-def reference_forward(sources, specs, depth, mode, images):
+def reference_forward(sources, specs, depth, mode, images, separate_heads=False):
     """Literal source operations with an affine preactivation projection at each zipped node."""
     device = images.device
     mapping = FieldMap(input_spec(sources[0][0].input_shape[0])).to(device)
     value = images
     for index in range(depth):
-        branches = mapping.decode(value).split(mapping.units, 1)
-        pre = torch.cat([source[index].pre(x) for source, x in zip(sources, branches)], 1)
+        if isinstance(sources[0][index].normalization, nn.BatchNorm1d):
+            norm = merged_normalization(
+                sources[0][index].normalization, sources[1][index].normalization, mapping
+            )
+            normalized = norm(sources[0][index].before(value))
+            branches = mapping.decode(normalized).split(mapping.units, 1)
+            pre = torch.cat([source[index].linear(x) for source, x in zip(sources, branches)], 1)
+        else:
+            branches = mapping.decode(value).split(mapping.units, 1)
+            pre = torch.cat([source[index].pre(x) for source, x in zip(sources, branches)], 1)
         mapping = FieldMap(specs[index], mode).to(device)
         value = mapping.activate(mapping.encode(pre))
+    if (
+        depth == len(specs)
+        and not separate_heads
+        and isinstance(sources[0][-1].normalization, nn.BatchNorm1d)
+    ):
+        norm = merged_normalization(
+            sources[0][-1].normalization, sources[1][-1].normalization, mapping
+        )
+        value = norm(sources[0][-1].before(value))
+        branches = mapping.decode(value).split(mapping.units, 1)
+        return sum(source[-1].linear(x) for source, x in zip(sources, branches)) / 2
     branches = mapping.decode(value).split(mapping.units, 1)
-    return sum(source[depth:](x) for source, x in zip(sources, branches)) / 2
+    outputs = [source[depth:](x) for source, x in zip(sources, branches)]
+    return torch.cat(outputs, 1) if separate_heads else sum(outputs) / 2
 
 
 def reference_agreement(actual, expected):
@@ -601,12 +679,16 @@ def reference_agreement(actual, expected):
 def save_bundle(path, model, family, bandwidth):
     torch.save(
         {
-            "format": "spherical-field-zipit-v1",
+            "format": "spherical-field-zipit-v2",
+            "fold_bn": not any(isinstance(m, nn.BatchNorm1d) for m in model.modules()),
             "family": family,
             "bandwidth": bandwidth,
             "depth": model.depth,
             "mode": model.mode,
             "specs": model.specs,
+            "separate_heads": model.separate_heads,
+            "class_counts": model.class_counts,
+            "class_ids": model.class_ids,
             "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
         },
         path,
@@ -615,12 +697,24 @@ def save_bundle(path, model, family, bandwidth):
 
 def load_bundle(path, device):
     payload = torch.load(path, map_location="cpu", weights_only=False)
-    assert payload["format"] == "spherical-field-zipit-v1"
-    model, _ = build(payload["family"], payload["bandwidth"])
-    template = stack(model, payload["family"], payload["bandwidth"]).to(device)
+    assert payload["format"] in ("spherical-field-zipit-v1", "spherical-field-zipit-v2")
+    templates = []
+    for classes in payload.get("class_counts", [10, 10]):
+        model, _ = build(payload["family"], payload["bandwidth"], num_classes=classes)
+        templates.append(
+            stack(
+                model, payload["family"], payload["bandwidth"], fold_bn=payload.get("fold_bn", True)
+            ).to(device)
+        )
     result = MergedClassifier(
-        [template, template], payload["specs"], payload["depth"], payload["mode"], initialize=False
+        templates,
+        payload["specs"],
+        payload["depth"],
+        payload["mode"],
+        initialize=False,
+        separate_heads=payload.get("separate_heads", False),
     )
+    result.class_ids = payload.get("class_ids")
     result.load_state_dict(payload["state_dict"], strict=True)
     return result.to(device).eval()
 

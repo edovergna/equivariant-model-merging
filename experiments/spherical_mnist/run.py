@@ -24,12 +24,36 @@ from common.runtime import seed_everything, write_json, environment_info
 from models import build, REVISION
 from data import prepare, project, rotations, digest
 
+TASKS = {"all": list(range(10)), "digits0_4": list(range(5)), "digits5_9": list(range(5, 10))}
+
+
+def task_selection(labels, classes):
+    """Select original digit IDs and map them to consecutive classifier labels."""
+    classes = list(classes)
+    if (
+        len(classes) < 2
+        or len(set(classes)) != len(classes)
+        or any(c not in range(10) for c in classes)
+    ):
+        raise ValueError("Task classes must be distinct MNIST digit IDs")
+    lookup = torch.full((10,), -1, dtype=torch.long)
+    lookup[classes] = torch.arange(len(classes))
+    mapped = lookup[labels]
+    mask = mapped >= 0
+    return mask, mapped[mask]
+
 
 def loaders(config):
     source, train_ids, cached, cache_path = prepare(config)
-    training = TensorDataset(source.data[train_ids], source.targets[train_ids])
-    validation = TensorDataset(cached["images"][:, :, None], cached["labels"])
-    return training, validation, train_ids, cached["base_ids"], cache_path
+    classes = config.get("class_ids", TASKS["all"])
+    train_mask, train_labels = task_selection(source.targets[train_ids], classes)
+    val_mask, val_labels = task_selection(cached["labels"], classes)
+    train_ids, val_ids = train_ids[train_mask.numpy()], cached["base_ids"][val_mask.numpy()]
+    if not len(train_ids) or not len(val_ids) or np.intersect1d(train_ids, val_ids).size:
+        raise ValueError("Task requires nonempty, disjoint training and validation splits")
+    training = TensorDataset(source.data[train_ids], train_labels)
+    validation = TensorDataset(cached["images"][val_mask, :, None], val_labels)
+    return training, validation, train_ids, val_ids, cache_path
 
 
 def epoch(model, loader, optimizer, config, rng, device, limit=None):
@@ -77,7 +101,7 @@ def evaluate(model, loader, device):
     invariance = 0.0
     for images, labels in loader:
         images = images.to(device).float().div(255)
-        logits = model(images.flatten(0, 1)).reshape(len(images), 2, 10)
+        logits = model(images.flatten(0, 1)).reshape(len(images), 2, -1)
         truth = labels.to(device)
         loss_sum += F.cross_entropy(logits[:, 1], truth, reduction="sum").item()
         correct += (logits.argmax(-1).cpu() == labels[:, None]).sum(0)
@@ -120,7 +144,7 @@ def train(args, config):
         raise RuntimeError("CUDA unavailable")
     out = args.output_dir
     out.mkdir(parents=True, exist_ok=False)
-    model, architecture = build(args.family, config["bandwidth"])
+    model, architecture = build(args.family, config["bandwidth"], config["num_classes"])
     model.to(device)
     training, validation, train_ids, val_ids, cache_path = loaders(config)
     order = torch.Generator().manual_seed(args.seed + 2000)
@@ -144,6 +168,20 @@ def train(args, config):
         "test_evaluated": False,
         "augmentation": "Online Haar SO(3) per image, both architectures; seed-matched data order/rotations",
         "adaptations": "Provided S2ConvNet_deep; provided CNN topology with widths parameter-matched, inputs scaled to [0,1], fresh per-image rotations; not an exact reproduction of the paper architecture search",
+        "task": {
+            "name": config["task"],
+            "class_ids": config["class_ids"],
+            "local_to_digit": {str(i): digit for i, digit in enumerate(config["class_ids"])},
+            "training_examples": len(training),
+            "validation_examples": len(validation),
+            "training_label_counts": torch.bincount(
+                training.tensors[1], minlength=config["num_classes"]
+            ).tolist(),
+            "validation_label_counts": torch.bincount(
+                validation.tensors[1], minlength=config["num_classes"]
+            ).tolist(),
+            "split_policy": "Filter the original shared 55000/5000 split by digit before training; reuse its fixed projected validation views",
+        },
     }
     write_json(out / "config.json", effective)
     write_json(out / "provenance.json", metadata)
@@ -166,7 +204,7 @@ def train(args, config):
         write_json(out / "metrics.json", history)
         if bad >= config["patience"] and not args.benchmark:
             break
-    restored, _ = build(args.family, config["bandwidth"])
+    restored, _ = build(args.family, config["bandwidth"], config["num_classes"])
     saved = torch.load(out / "best.pt", map_location="cpu", weights_only=False)
     restored.load_state_dict(saved["state_dict"], strict=True)
     restored.to(device)
@@ -185,6 +223,9 @@ def train(args, config):
         "elapsed_seconds": elapsed,
         "parameters": architecture["parameters"],
         "test_evaluated": False,
+        "task": config["task"],
+        "class_ids": config["class_ids"],
+        "num_classes": config["num_classes"],
     }
     if args.benchmark:
         result["projected_seconds_per_seed"] = elapsed * config["epochs"]
@@ -237,32 +278,50 @@ def dispatch(args, config):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "check", "train", "benchmark", "dispatch"))
+    parser.add_argument(
+        "command", choices=("prepare", "check", "check-tasks", "train", "benchmark", "dispatch")
+    )
     parser.add_argument("--config", type=Path, default=ROOT / "configs/spherical_mnist/pilot.yaml")
     parser.add_argument("--family", choices=("s2cnn", "cnn"), default="s2cnn")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--task", choices=TASKS, default="all")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--epochs", type=int)
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
     config = yaml.safe_load(args.config.read_text())
+    config.update(task=args.task, class_ids=TASKS[args.task], num_classes=len(TASKS[args.task]))
     args.benchmark = args.command == "benchmark"
     args.epochs = 1 if args.benchmark else (args.epochs or config["epochs"])
     if args.command == "dispatch":
+        if args.task != "all":
+            parser.error("Task-specific runs use the direct training launcher")
         if args.output_dir is None:
             parser.error("--output-dir is required")
         dispatch(args, config)
     elif args.command == "prepare":
-        source, train_ids, cached, path = prepare(config)
+        training, validation, train_ids, val_ids, path = loaders(config)
         print(
             json.dumps(
-                {"train": len(train_ids), "validation": len(cached["labels"]), "cache": str(path)}
+                {
+                    "task": args.task,
+                    "class_ids": config["class_ids"],
+                    "train": len(train_ids),
+                    "validation": len(val_ids),
+                    "cache": str(path),
+                }
             )
         )
-    elif args.command == "check":
-        from checks import run
+    elif args.command in ("check", "check-tasks"):
+        from checks import run, task_checks
 
-        run(args.device)
+        if args.command == "check-tasks":
+            result = task_checks(args.device, config)
+            if args.output_dir:
+                args.output_dir.mkdir(parents=True, exist_ok=False)
+                write_json(args.output_dir / "complete.json", result)
+        else:
+            run(args.device)
     else:
         if args.output_dir is None:
             parser.error("--output-dir is required")

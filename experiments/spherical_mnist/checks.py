@@ -8,6 +8,77 @@ from models import build, reference
 from data import project, rotations
 
 
+def task_checks(device, config):
+    """Guard disjoint digit tasks, five-class optimization and old checkpoints."""
+    from run import TASKS, ROOT, loaders, task_selection, evaluate
+
+    torch.set_num_threads(4)
+    torch.manual_seed(71)
+    labels = torch.arange(10)
+    mask, mapped = task_selection(labels, TASKS["digits5_9"])
+    assert torch.equal(mask, labels >= 5) and torch.equal(mapped, torch.arange(5))
+    mask, mapped = task_selection(labels, TASKS["all"])
+    assert mask.all() and torch.equal(mapped, labels)
+    report = {"passed": False, "device": device, "tasks": {}, "models": {}}
+    splits = {}
+    for task in ("digits0_4", "digits5_9"):
+        selected = {**config, "task": task, "class_ids": TASKS[task], "num_classes": 5}
+        training, validation, train_ids, val_ids, cache = loaders(selected)
+        assert torch.equal(training.tensors[1].unique(), torch.arange(5))
+        assert torch.equal(validation.tensors[1].unique(), torch.arange(5))
+        splits[task] = train_ids.copy(), np.asarray(val_ids).copy()
+        report["tasks"][task] = {
+            "class_ids": TASKS[task],
+            "training_examples": len(training),
+            "validation_examples": len(validation),
+            "cache": str(cache),
+        }
+    a, b = splits.values()
+    for index, expected in ((0, 55000), (1, 5000)):
+        assert not np.intersect1d(a[index], b[index]).size
+        assert len(np.union1d(a[index], b[index])) == expected
+    assert not np.intersect1d(np.concatenate([a[0], b[0]]), np.concatenate([a[1], b[1]])).size
+    for family, bandwidth in (("s2cnn", 8), ("cnn", 30)):
+        model, architecture = build(family, bandwidth, num_classes=5)
+        model.to(device).train()
+        x = torch.rand(4, 1, 2 * bandwidth, 2 * bandwidth, device=device)
+        labels = torch.tensor([0, 1, 3, 4], device=device)
+        optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+        logits = model(x)
+        assert logits.shape == (4, 5)
+        loss = torch.nn.functional.cross_entropy(logits, labels)
+        loss.backward()
+        assert torch.isfinite(loss)
+        assert all(p.grad is None or torch.isfinite(p.grad).all() for p in model.parameters())
+        optimizer.step()
+        model.eval()
+        restored, _ = build(family, bandwidth, num_classes=5)
+        restored.load_state_dict(model.state_dict(), strict=True)
+        restored.to(device).eval()
+        with torch.inference_mode():
+            torch.testing.assert_close(restored(x), model(x), atol=0, rtol=0)
+        # Compare the evaluator's five-output/two-view handling to direct inference.
+        views = torch.stack([x.detach().cpu(), x.detach().cpu()], 1).mul(255).round().byte()
+        metrics = evaluate(restored, [(views, labels.cpu())], device)
+        with torch.inference_mode():
+            predictions = restored(views[:, 1].to(device).float() / 255).argmax(1)
+        accuracy = float((predictions == labels).float().mean())
+        assert metrics["rotated_accuracy"] == metrics["unrotated_accuracy"] == accuracy
+        report["models"][family] = {**architecture, "five_class_loss": float(loss.detach())}
+        old = ROOT / f"results/spherical_mnist/classification/{family}/seed_0/best.pt"
+        original, _ = build(family, 30)
+        original.load_state_dict(
+            torch.load(old, map_location="cpu", weights_only=False)["state_dict"], strict=True
+        )
+    report["passed"] = True
+    print(json.dumps(report, indent=2), flush=True)
+    print(
+        "PASS: disjoint task partitions, label mappings, five-class gradients/evaluation/reload, original checkpoint compatibility",
+        flush=True,
+    )
+    return report
+
+
 def run(device):
     from s2cnn import S2Convolution, SO3Convolution, s2_near_identity_grid, so3_near_identity_grid
 

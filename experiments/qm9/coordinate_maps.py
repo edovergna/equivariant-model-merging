@@ -158,6 +158,148 @@ class FieldMap(nn.Module):
         return [part.flatten(-2) for part in copied.split(self.source_fields, dim=-1)]
 
 
+class ScalarProjection(nn.Module):
+    """Unconstrained scalar-channel M/U, preserving official merge coefficients."""
+
+    def __init__(self, source_channels, clusters, weights):
+        super().__init__()
+        self.source_channels = source_channels
+        if sorted(s for c in clusters for s in c) != list(range(2 * source_channels)):
+            raise ValueError("Scalar clusters must partition both source channel sets")
+        assignment = torch.empty(2 * source_channels, dtype=torch.long)
+        for index, cluster in enumerate(clusters):
+            assignment[cluster] = index
+        self.output_channels = len(clusters)
+        self.register_buffer("assignment", assignment)
+        self.register_buffer("weights", torch.as_tensor(weights, dtype=torch.float32))
+        assert self.weights.shape == assignment.shape
+
+    def project(self, left, right):
+        joined = torch.cat((left, right), -1)
+        merged = joined.new_zeros(*joined.shape[:-1], self.output_channels)
+        merged.scatter_add_(-1, self.assignment.expand_as(joined), joined * self.weights)
+        reconstructed = merged.index_select(-1, self.assignment)
+        return list(reconstructed.split(self.source_channels, -1))
+
+
+class LinearProjection(nn.Module):
+    """Explicit dense M/U diagnostic; source coordinates are concatenated by model."""
+
+    def __init__(self, merge, unmerge):
+        super().__init__()
+        if merge.ndim != 2 or unmerge.shape != merge.T.shape or merge.shape[1] % 2:
+            raise ValueError("Incompatible two-source M/U dimensions")
+        self.source_channels = merge.shape[1] // 2
+        self.output_channels = merge.shape[0]
+        self.register_buffer("merge_matrix", merge.clone().float())
+        self.register_buffer("unmerge_matrix", unmerge.clone().float())
+
+    def merge(self, left, right):
+        return torch.cat((left, right), -1) @ self.merge_matrix.T
+
+    def unmerge(self, value):
+        return list((value @ self.unmerge_matrix.T).split(self.source_channels, -1))
+
+    def project(self, left, right):
+        return self.unmerge(self.merge(left, right))
+
+
+def projection_checks(merge, unmerge, group):
+    """Check the reconstructed source-space projector at every group element.
+
+    For orthonormal M and U=M.T, commuting UM and rho implies both intertwiner
+    identities with rho_star(g)=M rho(g) U. This avoids arbitrary eigenvector
+    choices in degenerate irreducible subspaces.
+    """
+    m, u = merge.double().cpu(), unmerge.double().cpu()
+    n, rank = u.shape
+    width = n // (2 * group.G)
+    if n != 2 * group.G * width:
+        raise ValueError("Source dimension is not two sets of regular fields")
+    p = u @ m
+    indices = torch.arange(n).reshape(2, group.G, width)
+    commutators = []
+    for g in range(group.G):
+        permutation = indices[:, group.cayley_table[group.inverse_indices[g]]].flatten()
+        inverse = permutation.argsort()
+        commutators.append(float((p[permutation] - p[:, inverse]).abs().max()))
+    return {
+        "rank": rank,
+        "mu_identity_max_error": float((m @ u - torch.eye(rank, dtype=m.dtype)).abs().max()),
+        "projector_idempotence_max_error": float((p @ p - p).abs().max()),
+        "projector_symmetry_max_error": float((p - p.T).abs().max()),
+        "unmerge_minus_merge_transpose_max_error": float((u - m.T).abs().max()),
+        "group_commutator_max_error": max(commutators),
+        "per_element_commutator_max_error": commutators,
+    }
+
+
+class OrientationProjection(nn.Module):
+    """Average right cosets of order-two subgroups, independently per source field.
+
+    M maps each regular field to G/2 coset coordinates; U copies each average
+    back to its two members. The output action is the induced coset permutation,
+    not the original regular action. Source operations remain wrapped by U/M.
+    """
+
+    def __init__(self, group, source_fields, phases):
+        super().__init__()
+        self.G, self.source_fields = group.G, source_fields
+        self.output_coordinates = group.G // 2
+        self.output_channels = self.output_coordinates * 2 * source_fields
+        table = group.cayley_table.cpu()
+        e = int(torch.where((table == torch.arange(group.G)[None, :]).all(1))[0].item())
+        phases = torch.as_tensor(phases, dtype=torch.long).expand(2 * source_fields).clone()
+        if group.G % 2 or ((phases < 0) | (phases >= group.G)).any():
+            raise ValueError("Invalid group order or orientation pairing")
+        if ((phases == e) | (table[phases, phases] != e)).any():
+            raise ValueError("Pairing phases must be nonidentity elements of order two")
+        coordinates = torch.arange(group.G)
+        representatives, partners, assignment = [], [], []
+        for q in phases:
+            shifted = table[:, q]
+            reps = coordinates[coordinates < shifted]
+            other = shifted[reps]
+            labels = torch.empty(group.G, dtype=torch.long)
+            labels[reps] = labels[other] = torch.arange(self.output_coordinates)
+            representatives.append(reps)
+            partners.append(other)
+            assignment.append(labels)
+        representatives = torch.stack(representatives, -1)
+        assignment = torch.stack(assignment, -1)
+        fields = torch.arange(2 * source_fields)
+        # Pullback indices: (rho_bar(g) z)(hH) = z(g^-1 hH).
+        action = assignment[
+            table[group.inverse_indices.cpu()[:, None, None], representatives[None]], fields
+        ]
+        self.register_buffer("phases", phases)
+        self.register_buffer("representatives", representatives)
+        self.register_buffer("partners", torch.stack(partners, -1))
+        self.register_buffer("assignment", assignment)
+        self.register_buffer("fields", fields)
+        self.register_buffer("action", action)
+
+    def merge(self, left, right):
+        values = torch.cat(
+            [x.unflatten(-1, (self.G, self.source_fields)) for x in (left, right)], -1
+        )
+        return (
+            (
+                values[..., self.representatives, self.fields]
+                + values[..., self.partners, self.fields]
+            )
+            * 0.5
+        ).flatten(-2)
+
+    def unmerge(self, value):
+        value = value.unflatten(-1, (self.output_coordinates, 2 * self.source_fields))
+        copied = value[..., self.assignment, self.fields]
+        return [part.flatten(-2) for part in copied.split(self.source_fields, -1)]
+
+    def project(self, left, right):
+        return self.unmerge(self.merge(left, right))
+
+
 class AffineFieldProjection(FieldMap):
     """Fixed, field-wise T^-1 U M T; means/scales are invariant over group axes.
 

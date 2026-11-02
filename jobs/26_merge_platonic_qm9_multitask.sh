@@ -19,6 +19,12 @@ case "${MERGE_COMMAND}" in
     input-probe) RESULT_KIND=input_diagnostics ;;
     width-sweep) RESULT_KIND=width_diagnostics ;;
     block-probe) RESULT_KIND=block_diagnostics ;;
+    matcher-audit) RESULT_KIND=matcher_audit ;;
+    compare-zipit) RESULT_KIND=zipit_comparison ;;
+    orientation-probe) RESULT_KIND=orientation_diagnostics ;;
+    subspace-probe) RESULT_KIND=subspace_diagnostics ;;
+    subspace-block) RESULT_KIND=subspace_block_diagnostics ;;
+    shared-ffn) RESULT_KIND=shared_ffn ;;
     *) printf 'Unknown merge command: %s\n' "${MERGE_COMMAND}" >&2; exit 1 ;;
 esac
 module purge

@@ -581,6 +581,388 @@ def check_graph():
     )
 
 
+def check_orientation():
+    """Validate the quotient action, M/U, and training-only pairing selection."""
+    from coordinate_maps import OrientationProjection
+    from matching import orientation_graph_maps
+
+    torch.set_num_threads(2)
+    rng = torch.Generator().manual_seed(20261028)
+    group = PLATONIC_GROUPS["octahedron"]
+    table, width = group.cayley_table, 2
+    e = merge.identity_element(group)
+    qs = [q for q in range(group.G) if q != e and int(table[q, q]) == e]
+    values = [torch.randn(7, group.G * width, generator=rng).double() for _ in range(2)]
+
+    def rotate(x, g):
+        return x.unflatten(-1, (group.G, width))[:, table[group.inverse_indices[g]]].flatten(1)
+
+    for phases in ([q] * (2 * width) for q in qs):
+        mapping = OrientationProjection(group, width, phases).double()
+        compressed = mapping.merge(*values)
+        assert compressed.shape[-1] == group.G * width
+        torch.testing.assert_close(
+            mapping.merge(*mapping.unmerge(compressed)), compressed, atol=0, rtol=0
+        )
+        projected = mapping.project(*values)
+        for g in range(group.G):
+            compressed_rotated = compressed.unflatten(-1, (group.G // 2, 2 * width))[
+                :, mapping.action[g], mapping.fields
+            ].flatten(1)
+            torch.testing.assert_close(
+                mapping.merge(*(rotate(x, g) for x in values)), compressed_rotated, atol=0, rtol=0
+            )
+            for actual, expected in zip(
+                mapping.unmerge(compressed_rotated), [rotate(x, g) for x in projected]
+            ):
+                torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+        # Independently check U = pinv(M), rather than relying on project().
+        basis = torch.eye(2 * group.G * width, dtype=torch.float64)
+        m = mapping.merge(*basis.split(group.G * width, -1)).T
+        u = torch.cat(
+            mapping.unmerge(torch.eye(mapping.output_channels, dtype=torch.float64)), -1
+        ).T
+        torch.testing.assert_close(u, torch.linalg.pinv(m), atol=1e-12, rtol=1e-12)
+    phases = qs[: 2 * width]
+    mixed = OrientationProjection(group, width, phases).double()
+    symmetric = mixed.project(*values)
+    features = [
+        {
+            name: x.unflatten(-1, (group.G, width)).float()
+            for name in ("residual/0", "middle/0", "residual/1", "hidden/0")
+        }
+        for x in symmetric
+    ]
+    for mode in ("shared", "perfield"):
+        specs, info = orientation_graph_maps(features, group, mode)
+        assert specs["residual/0"] is specs["middle/0"] is specs["residual/1"]
+        chosen = OrientationProjection(group, width, specs["residual/0"]["phases"]).double()
+        for g in range(group.G):
+            for actual, expected in zip(
+                chosen.project(*(rotate(x, g) for x in values)),
+                [rotate(x, g) for x in chosen.project(*values)],
+            ):
+                torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+        if mode == "perfield":
+            assert specs["residual/0"]["phases"] == phases
+            for actual, expected in zip(chosen.project(*symmetric), symmetric):
+                torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+        else:
+            assert len(set(specs["residual/0"]["phases"])) == 1
+            losses = torch.tensor(
+                info["selection"]["residual_tied"]["candidate_relative_mse_by_field"]
+            )
+            assert specs["residual/0"]["phases"][0] == qs[int(losses.mean(1).argmin())]
+    try:
+        OrientationProjection(group, width, e)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Identity must not be accepted as a two-element subgroup")
+    print(
+        "PASS: all order-two q, all 24 rotations, quotient M/U intertwiners, MU=I, U=pinv(M), mixed field pairings, tied training selection and synthetic recovery"
+    )
+
+
+def check_subspace():
+    """Validate real Fourier blocks, exact-rank selection, and compression controls."""
+    from matching import (
+        octahedral_fourier,
+        equivariant_pca_maps,
+        coset_subspace_maps,
+        scalar_zipit_path,
+    )
+    from coordinate_maps import LinearProjection, projection_checks
+
+    torch.set_num_threads(2)
+    rng = torch.Generator().manual_seed(20261029)
+    group = PLATONIC_GROUPS["octahedron"]
+    _, irreps = octahedral_fourier(group)
+    for representation in irreps.values():
+        for g in range(group.G):
+            torch.testing.assert_close(
+                representation[g] @ representation,
+                representation[group.cayley_table[g]],
+                atol=1e-12,
+                rtol=1e-12,
+            )
+    left, right = [torch.randn(80, group.G, 2, generator=rng).double() for _ in range(2)]
+    widths = [12, 24, 48, 72, 96]
+    maps, diagnostics = equivariant_pca_maps(left, right, group, widths)
+    values = torch.cat((left.flatten(1), right.flatten(1)), -1)
+    moment = values.T @ values / len(values)
+    indices = torch.arange(96).reshape(2, group.G, 2)
+    reynolds = torch.zeros_like(moment)
+    actions = []
+    for g in range(group.G):
+        permutation = indices[:, group.cayley_table[group.inverse_indices[g]]].flatten()
+        actions.append(permutation)
+        reynolds += moment[permutation][:, permutation] / group.G
+    for method, by_width in maps.items():
+        for rank, spec in by_width.items():
+            result = projection_checks(spec["merge"], spec["unmerge"], group)
+            assert result["rank"] == rank and result["mu_identity_max_error"] < 1e-12
+            assert result["group_commutator_max_error"] < 1e-12, result
+            m, u = spec["merge"], spec["unmerge"]
+            retained = float(torch.trace(m @ reynolds @ u))
+            assert abs(retained - diagnostics[method][rank]["training_retained_energy"]) < 1e-10
+            discarded = (values - values @ m.T @ u.T).square().sum() / len(values)
+            expected = (
+                diagnostics[method][rank]["training_relative_squared_error"]
+                * diagnostics[method][rank]["training_total_energy"]
+            )
+            assert abs(float(discarded) - expected) < 1e-10
+            if method == "regular_pca":
+                assert (
+                    retained
+                    <= diagnostics["equivariant_pca"][rank]["training_retained_energy"] + 1e-10
+                )
+    # Check the compressed action itself, including its group composition law.
+    m, u = maps["equivariant_pca"][12].values()
+    compressed = torch.stack([m @ u[p] for p in actions])
+    for g, permutation in enumerate(actions):
+        torch.testing.assert_close(u[permutation], u @ compressed[g], atol=1e-12, rtol=1e-12)
+        torch.testing.assert_close(
+            m[:, permutation.argsort()], compressed[g] @ m, atol=1e-12, rtol=1e-12
+        )
+        torch.testing.assert_close(
+            compressed[g] @ compressed, compressed[group.cayley_table[g]], atol=1e-12, rtol=1e-12
+        )
+    for data in ((left, right), (torch.zeros_like(left), torch.zeros_like(right))):
+        zerosafe, _ = equivariant_pca_maps(*data, group, [12, 48, 96])
+        for spec in zerosafe["equivariant_pca"].values():
+            assert (
+                projection_checks(spec["merge"], spec["unmerge"], group)[
+                    "group_commutator_max_error"
+                ]
+                < 1e-12
+            )
+    cosets, _ = coset_subspace_maps(left, right, group, [48, 72, 96])
+    for rank, spec in cosets.items():
+        assert (
+            projection_checks(spec["merge"], spec["unmerge"], group)["group_commutator_max_error"]
+            < 1e-12
+        )
+        retained = float(torch.trace(spec["merge"] @ reynolds @ spec["unmerge"]))
+        assert retained <= diagnostics["equivariant_pca"][rank]["training_retained_energy"] + 1e-10
+    # Two independent invariant signals fit in rank two, despite rank two not
+    # being a regular representation of this group.
+    signals = torch.randn(80, 2, generator=rng).double()
+    invariant = [signals[:, i, None, None].expand(-1, group.G, 1) for i in range(2)]
+    flexible, _ = equivariant_pca_maps(*invariant, group, [2, 24, 48])
+    spec = flexible["equivariant_pca"][2]
+    joint = torch.cat([x.flatten(1) for x in invariant], -1)
+    torch.testing.assert_close(
+        joint @ spec["merge"].T @ spec["unmerge"].T, joint, atol=1e-12, rtol=1e-12
+    )
+    scalar, _ = scalar_zipit_path(left, right, [48, 72, 96])
+    for rank, spec in scalar.items():
+        assert spec["merge"].shape == (rank, 96)
+        torch.testing.assert_close(spec["unmerge"].sum(1), torch.ones(96))
+    mapping = LinearProjection(**maps["equivariant_pca"][48]).double()
+    actual = mapping.project(left.flatten(1), right.flatten(1))
+    torch.testing.assert_close(
+        torch.cat(actual, -1),
+        values @ mapping.merge_matrix.T @ mapping.unmerge_matrix.T,
+        atol=0,
+        rtol=0,
+    )
+    print(
+        "PASS: real octahedral Fourier basis, all irrep/group laws, exact scalar budgets, both M/U intertwiners, induced representation law, Reynolds energy agreement, PCA optimality controls, degenerate spectra, two-invariant-signal recovery, coset budgets, unchanged official scalar path"
+    )
+
+
+def check_subspace_block():
+    """Check projection placement around GELU and joint first-block execution."""
+    from coordinate_maps import LinearProjection, projection_checks
+    from matching import equivariant_pca_maps
+    from multitask_model import ProjectionDiagnosticModel
+
+    torch.set_num_threads(2)
+    torch.manual_seed(20261030)
+    config = load_config(ROOT / "configs/qm9/smoke.yaml")
+    config.model.num_layers = 2
+    a = qm9.QM9Model(config).eval()
+    config = copy.deepcopy(config)
+    config.dataset.target = "mu"
+    b = qm9.QM9Model(config).eval()
+    a.avg_num_nodes.fill_(5)
+    b.avg_num_nodes.fill_(5)
+    batch = Batch.from_data_list([fixture()[i] for i in (0, 1)])
+    features = merge.collect_graph([a, b], [batch], "cpu", preactivations=True)
+    specs, _ = merge.graph_maps(features, a.net.group, "concatenation", "cpu")
+    model = ProjectionDiagnosticModel([a, b], specs).eval()
+    model.capture_nodes = True
+    with torch.inference_mode():
+        reference = model(batch)
+    original = {name: [v.clone() for v in values] for name, values in model.captured.items()}
+    expected_nodes = {
+        "residual/0": "residual/0",
+        "middle/0": "middle/0",
+        "hidden/0": "prehidden/0",
+        "posthidden/0": "hidden/0",
+        "residual/1": "residual/1",
+    }
+    fitted = {}
+    for node, feature in expected_nodes.items():
+        channels = features[0][feature].shape[1] * features[0][feature].shape[2]
+        identity = torch.eye(2 * channels)
+        model.maps[node.replace("/", "_")] = LinearProjection(identity, identity)
+        maps, _ = equivariant_pca_maps(
+            features[0][feature],
+            features[1][feature],
+            a.net.group,
+            [channels],
+            regular_control=False,
+        )
+        assert not maps["regular_pca"]
+        fitted[node] = maps["equivariant_pca"][channels]
+        checks = projection_checks(**fitted[node], group=a.net.group)
+        assert checks["group_commutator_max_error"] < 1e-12
+    model.enabled = set(expected_nodes)
+    with torch.inference_mode():
+        torch.testing.assert_close(model(batch), reference, atol=1e-6, rtol=1e-6)
+    # Explicitly distinguish mean(GELU(a), GELU(b)) from GELU(mean(a,b)).
+    channels = original["hidden/0"][0].shape[-1]
+    basis = torch.cat((torch.eye(channels), torch.eye(channels)), 0) / np.sqrt(2)
+    average = LinearProjection(basis.T, basis)
+    model.maps["hidden_0"] = average
+    model.enabled = {"hidden/0"}
+    with torch.inference_mode():
+        model(batch)
+    pre_mean = sum(original["hidden/0"]) / 2
+    for value in model.captured["posthidden/0"]:
+        torch.testing.assert_close(
+            value, a.net.layers[0].activation(pre_mean), atol=1e-6, rtol=1e-6
+        )
+    # A distinct explicit posthidden map must take precedence over hidden_0.
+    full_identity = torch.eye(2 * channels)
+    model.maps["posthidden_0"] = LinearProjection(full_identity, full_identity)
+    model.enabled = {"posthidden/0"}
+    with torch.inference_mode():
+        model(batch)
+    for value, expected in zip(model.captured["posthidden/0"], original["posthidden/0"]):
+        torch.testing.assert_close(value, expected, atol=0, rtol=0)
+    model.maps["posthidden_0"] = copy.deepcopy(average)
+    with torch.inference_mode():
+        model(batch)
+    post_mean = sum(original["posthidden/0"]) / 2
+    for value, expected in zip(model.captured["hidden/0"], original["hidden/0"]):
+        torch.testing.assert_close(value, expected, atol=0, rtol=0)
+    for value in model.captured["posthidden/0"]:
+        torch.testing.assert_close(value, post_mean, atol=1e-6, rtol=1e-6)
+    assert float((post_mean - a.net.layers[0].activation(pre_mean)).abs().max()) > 1e-6
+    # Historical posthidden -> hidden fallback remains valid without an explicit map.
+    del model.maps["posthidden_0"]
+    with torch.inference_mode():
+        model(batch)
+    for value in model.captured["posthidden/0"]:
+        torch.testing.assert_close(value, post_mean, atol=1e-6, rtol=1e-6)
+    for node, spec in fitted.items():
+        model.maps[node.replace("/", "_")] = LinearProjection(**spec)
+    for hidden_node in ("hidden/0", "posthidden/0"):
+        model.enabled = {"residual/0", "middle/0", hidden_node, "residual/1"}
+        model.statistics = {}
+        with torch.inference_mode():
+            assert torch.isfinite(model(batch)).all()
+        assert set(model.statistics) == {
+            f"{node}/source{i}" for node in model.enabled for i in (0, 1)
+        }
+        assert symmetry(model, batch, "cpu", atol=2e-4, rtol=2e-5)["within_tolerance"]
+    print(
+        "PASS: exact pre/post-GELU placement, distinct maps and legacy fallback, full-rank joint source recovery, PCA at all five interfaces, joint pre/post profiles and all 24 rotations"
+    )
+
+
+def check_shared_ffn():
+    """Validate a real one-FFN model, compact maps, fitting and standalone reload."""
+    from shared_ffn import (
+        SharedFFNModel,
+        IrrepProjection,
+        initialize_hidden,
+        training_examples,
+        fit_output,
+        distill,
+        resources,
+    )
+    from coordinate_maps import LinearProjection
+    from multitask_model import ProjectionDiagnosticModel
+
+    torch.set_num_threads(2)
+    torch.manual_seed(20261031)
+    config = load_config(ROOT / "configs/qm9/smoke.yaml")
+    config.model.num_layers = 2
+    a = qm9.QM9Model(config).eval()
+    config = copy.deepcopy(config)
+    config.dataset.target = "mu"
+    b = qm9.QM9Model(config).eval()
+    for model in (a, b):
+        model.avg_num_nodes.fill_(5)
+    sources = [a, b]
+    batch = Batch.from_data_list([fixture()[i] for i in (0, 1)])
+    features = merge.collect_graph(sources, [batch], "cpu", preactivations=True)
+    width = a.net.hidden_dim
+    maps, info = merge.equivariant_pca_maps(
+        features[0]["residual/1"],
+        features[1]["residual/1"],
+        a.net.group,
+        [width],
+        regular_control=False,
+    )
+    spec = maps["equivariant_pca"][width]
+    copies = info["equivariant_pca"][width]["copies_by_irrep"]
+    teacher = ProjectionDiagnosticModel(sources, {}).eval()
+    teacher.maps["residual_1"] = LinearProjection(**spec)
+    teacher.enabled = {"residual/1"}
+    compact = IrrepProjection(a.net.group, width // a.net.group.G, copies, spec["merge"])
+    values = [f["residual/1"].flatten(1) for f in features]
+    dense = LinearProjection(**spec)
+    torch.testing.assert_close(compact.merge(*values), dense.merge(*values), atol=3e-6, rtol=3e-6)
+    for actual, expected in zip(compact.project(*values), dense.project(*values)):
+        torch.testing.assert_close(actual, expected, atol=3e-6, rtol=3e-6)
+    # Check the physical model's two-source layout and induced output action.
+    output = compact.merge(*values)
+    for g in range(a.net.group.G):
+        indices = a.net.group.cayley_table[a.net.group.inverse_indices[g]]
+        rotated = [x.unflatten(-1, (a.net.group.G, -1))[:, indices].flatten(1) for x in values]
+        q = spec["unmerge"]
+        permutation = torch.arange(2 * width).reshape(2, a.net.group.G, -1)[:, indices].flatten()
+        action = spec["merge"] @ q[permutation]
+        torch.testing.assert_close(
+            compact.merge(*rotated), output @ action.float().T, atol=3e-6, rtol=3e-6
+        )
+    student = SharedFFNModel(
+        sources, copies, a.net.layers[0].linear1.out_channels, spec["merge"]
+    ).eval()
+    initialize_hidden(student, sources, features)
+    assert resources(student)["parameters"] < resources(teacher)["parameters"]
+    assert all(
+        not hasattr(layers[0], name)
+        for layers in student.tails
+        for name in ("linear1", "linear2", "activation")
+    )
+    assert all(
+        name.startswith("shared_ffn.") for name, p in student.named_parameters() if p.requires_grad
+    )
+    inputs, target = training_examples(sources, features, student.maps["residual_1"], "cpu")
+    fit_output(student.shared_ffn, inputs, target)
+    with torch.inference_mode():
+        assert torch.isfinite(student(batch)).all()
+    history = distill(student.shared_ffn, (inputs, target), (inputs, target), steps=2, batch_size=4)
+    assert history["holdout_relative_mse"] >= 0
+    assert symmetry(student, batch, "cpu", atol=3e-4, rtol=3e-5)["within_tolerance"]
+    with tempfile.TemporaryDirectory(prefix="qm9-shared-ffn-") as directory:
+        path = Path(directory) / "candidate.pt"
+        save_bundle(student, path, {"synthetic": True})
+        restored = load_bundle(path)
+        with torch.inference_mode():
+            torch.testing.assert_close(restored(batch), student(batch), atol=1e-6, rtol=1e-6)
+        assert all(not hasattr(layers[0], "linear1") for layers in restored.tails)
+    print(
+        "PASS: compact PCA map/decoder versus dense M/U, all induced group actions, regular hidden initialization, source FFNs removed, one trainable FFN, constrained ridge and gradients, equivariance, strict standalone reload"
+    )
+
+
 def run(scope="all"):
     checks = {
         "training": check_training,
@@ -588,6 +970,10 @@ def run(scope="all"):
         "merging": check_merging,
         "multitask": check_multitask,
         "graph": check_graph,
+        "orientation": check_orientation,
+        "subspace": check_subspace,
+        "subspace-block": check_subspace_block,
+        "shared-ffn": check_shared_ffn,
     }
     for name in checks if scope == "all" else [scope]:
         checks[name]()

@@ -114,6 +114,345 @@ def graph_maps(features, group, mode, device):
     return specs, diagnostics
 
 
+@torch.inference_mode()
+def scalar_graph_maps(features, device):
+    """Original scalar ZipIt matcher on expanded channels, with the same graph ties.
+
+    Use the existing QM9 Pearson estimator and the official precomputed-similarity
+    API, isolating scalar versus whole-field matching rather than covariance floors.
+    The official greedy body and its epsilon-normalized coefficients are unchanged.
+    """
+    from matcher_audit import official
+
+    matcher, path = official()
+    tables = {}
+    for name, left in features[0].items():
+        if name.startswith(("norm1/", "norm2/")):
+            continue
+        value = torch.cat((left.flatten(1), features[1][name].flatten(1)), -1).to(device)
+        value = value - value.mean(0, keepdim=True)
+        value = value / value.square().sum(0, keepdim=True).sqrt().clamp_min(1e-12)
+        tables[name] = (value.T @ value).cpu()
+    residuals = [n for n in tables if n.startswith(("residual/", "middle/"))]
+    tables["residual_tied"] = torch.stack([tables[n] for n in residuals]).mean(0)
+    specs = {}
+    cached = {}
+    for name in tables:
+        if name == "residual_tied":
+            continue
+        key = "residual_tied" if name in residuals else name
+        if key not in cached:
+            m, u = matcher({"cossim": tables[key].clone()}, r=0.5, a=0.3, b=1.0)
+            cached[key] = {
+                "source_channels": u.shape[0] // 2,
+                "clusters": [torch.where(u[:, i] != 0)[0].tolist() for i in range(u.shape[1])],
+                "weights": m.sum(0).tolist(),
+            }
+        specs[name] = cached[key]
+    return specs, {
+        "official_source": str(path),
+        "alpha": 0.3,
+        "beta": 1.0,
+        "source_channels": {n: s["source_channels"] for n, s in specs.items()},
+    }
+
+
+def octahedral_fourier(group):
+    """Real orthonormal matrix coefficients of the five irreps of O ~= S4.
+
+    Construct S4's permutation action on cube body diagonals, its action on the
+    three pair partitions, and their sum-zero subspaces. The decomposition
+    depends on the group, not on a particular transformer architecture.
+    """
+    if group.G != 24:
+        raise ValueError("This real Fourier construction requires the 24 proper cube rotations")
+    directions = torch.tensor(
+        [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]], dtype=torch.float64
+    )
+    partitions = [((0, 1), (2, 3)), ((0, 2), (1, 3)), ((0, 3), (1, 2))]
+
+    def canonical(parts):
+        return tuple(sorted(tuple(sorted(pair)) for pair in parts))
+
+    def sum_zero(n):
+        basis = torch.zeros(n, n - 1, dtype=torch.float64)
+        for j in range(1, n):
+            basis[:j, j - 1] = 1 / np.sqrt(j * (j + 1))
+            basis[j, j - 1] = -j / np.sqrt(j * (j + 1))
+        return basis
+
+    index = {canonical(p): i for i, p in enumerate(partitions)}
+    permutations, pairs = [], []
+    for rotation in group.elements.double().cpu():
+        products = (directions @ rotation.T @ directions.T).abs()
+        permutation = products.argmax(1)
+        if len(set(permutation.tolist())) != 4 or not torch.allclose(
+            products.amax(1), torch.full((4,), 3.0, dtype=torch.float64)
+        ):
+            raise ValueError("Group does not permute the four cube body diagonals")
+        p4 = torch.zeros(4, 4, dtype=torch.float64)
+        p4[permutation, torch.arange(4)] = 1
+        p3 = torch.zeros(3, 3, dtype=torch.float64)
+        for j, partition in enumerate(partitions):
+            moved = canonical([[int(permutation[i]) for i in pair] for pair in partition])
+            p3[index[moved], j] = 1
+        permutations.append(p4)
+        pairs.append(p3)
+    p4, p3 = torch.stack(permutations), torch.stack(pairs)
+    if len({tuple(p.argmax(0).tolist()) for p in p4}) != 24:
+        raise ValueError("Cube diagonal action is not faithful")
+    q4, q3 = sum_zero(4), sum_zero(3)
+    parity = torch.linalg.det(p4).round()
+    standard = q4.T @ p4 @ q4
+    irreps = {
+        "trivial": torch.ones(group.G, 1, 1, dtype=torch.float64),
+        "parity": parity[:, None, None],
+        "pairs": q3.T @ p3 @ q3,
+        "standard": standard,
+        "standard_parity": standard * parity[:, None, None],
+    }
+    fourier = {name: value * np.sqrt(value.shape[-1] / group.G) for name, value in irreps.items()}
+    basis = torch.cat([b.flatten(1) for b in fourier.values()], 1)
+    torch.testing.assert_close(
+        basis.T @ basis, torch.eye(group.G, dtype=torch.float64), atol=1e-12, rtol=1e-12
+    )
+    return fourier, irreps
+
+
+@torch.inference_mode()
+def equivariant_pca_maps(left, right, group, widths, *, regular_control=True):
+    """Optimal invariant orthogonal subspaces for the uncentered training moment.
+
+    In each real irrep block the Reynolds-averaged second moment is I_d tensor
+    A. Diagonalize A, then allocate whole d-dimensional copies by exact dynamic
+    programming. Also return a control with fixed regular multiplicities.
+    No arbitrary cut through a repeated eigenvalue is used.
+    """
+    values = torch.cat((left, right), -1).double().cpu()
+    n, order, fields = values.shape
+    if order != group.G or left.shape != right.shape:
+        raise ValueError("Expected paired [observations, group, fields] activations")
+    if any(not 0 < rank <= order * fields for rank in widths):
+        raise ValueError("Invalid scalar compression budget")
+    fourier, _ = octahedral_fourier(group)
+    blocks = {}
+    for name, b in fourier.items():
+        d = b.shape[-1]
+        coefficients = torch.einsum("gij,ngf->nijf", b, values).reshape(n * d, d * fields)
+        moment = coefficients.T @ coefficients / (n * d)
+        eigenvalues, vectors = torch.linalg.eigh(moment)
+        blocks[name] = {
+            "d": d,
+            "basis": b,
+            "values": eigenvalues.flip(0).clamp_min(0),
+            "vectors": vectors.flip(1),
+        }
+    # For a given number of copies in one irrep, taking its leading eigenvectors
+    # is optimal. Optimize the allocation across the five irrep types exactly.
+    limit = max(widths)
+    objective = np.full(limit + 1, -np.inf)
+    objective[0] = 0
+    backtrack = []
+    for block in blocks.values():
+        d = block["d"]
+        gains = np.concatenate(([0.0], (d * block["values"].cumsum(0)).numpy()))
+        updated, counts = np.full_like(objective, -np.inf), np.full(limit + 1, -1, dtype=np.int64)
+        for k in range(min(len(gains) - 1, limit // d) + 1):
+            offset = k * d
+            candidate = objective[: limit + 1 - offset] + gains[k]
+            better = candidate > updated[offset:]
+            updated[offset:][better] = candidate[better]
+            counts[offset:][better] = k
+        objective = updated
+        backtrack.append(counts)
+    energy = float(values.square().sum() / n)
+    maps, diagnostics = {"equivariant_pca": {}, "regular_pca": {}}, {}
+
+    def construct(counts):
+        columns, retained = [], 0.0
+        for (name, block), k in zip(blocks.items(), counts):
+            d = block["d"]
+            retained += float(d * block["values"][:k].sum())
+            if k:
+                vectors = block["vectors"][:, :k].reshape(d, fields, k)
+                basis = torch.einsum("gij,jfk->gfik", block["basis"], vectors)
+                # Convert group-major joint fields to the source-major layout
+                # used by torch.cat((left.flatten(1), right.flatten(1)), -1).
+                columns.append(
+                    basis.reshape(order, 2, fields // 2, d, k)
+                    .permute(1, 0, 2, 3, 4)
+                    .reshape(order * fields, d * k)
+                )
+        q = torch.cat(columns, 1)
+        return {"merge": q.T, "unmerge": q}, {
+            "copies_by_irrep": {name: int(k) for name, k in zip(blocks, counts)},
+            "dimensions_by_irrep": {
+                name: int(k * b["d"]) for (name, b), k in zip(blocks.items(), counts)
+            },
+            "training_retained_energy": retained,
+            "training_total_energy": energy,
+            "training_relative_squared_error": max(0.0, 1 - retained / max(energy, 1e-30)),
+        }
+
+    for rank in widths:
+        if not np.isfinite(objective[rank]):
+            raise ValueError(f"No invariant subspace with the exact requested rank {rank}")
+        remaining, counts = rank, []
+        for block, trace in reversed(list(zip(blocks.values(), backtrack))):
+            k = int(trace[remaining])
+            counts.append(k)
+            remaining -= k * block["d"]
+        assert remaining == 0
+        maps["equivariant_pca"][rank], info = construct(counts[::-1])
+        diagnostics.setdefault("equivariant_pca", {})[rank] = info
+        if regular_control and rank % group.G == 0:
+            counts = [rank // group.G * block["d"] for block in blocks.values()]
+            maps["regular_pca"][rank], info = construct(counts)
+            diagnostics.setdefault("regular_pca", {})[rank] = info
+    diagnostics["multiplet_eigenvalues"] = {
+        name: block["values"].tolist() for name, block in blocks.items()
+    }
+    return maps, diagnostics
+
+
+def coset_subspace_maps(left, right, group, widths):
+    """Partial coset compression, minimizing raw training reconstruction error."""
+    values = torch.cat((left, right), -1).double().cpu()
+    order, fields = values.shape[1:]
+    e = identity_element(group)
+    table = group.cayley_table.cpu()
+    candidates = [q for q in range(order) if q != e and int(table[q, q]) == e]
+    losses = torch.stack(
+        [
+            (values - values[:, table[:, q]]).square().sum((0, 1)) / (4 * len(values))
+            for q in candidates
+        ]
+    )
+    best, phase_indices = losses.min(0)
+    ranking = best.argsort(stable=True)
+    phases = [candidates[int(i)] for i in phase_indices]
+    maps, diagnostics = {}, {}
+    for rank in widths:
+        reduction = order * fields - rank
+        if reduction % (order // 2) or not 0 <= reduction <= order * fields // 2:
+            raise ValueError(
+                "Coset budgets must remove half the coordinates of whole selected fields"
+            )
+        affected = set(ranking[: reduction // (order // 2)].tolist())
+        columns = []
+        for field in range(fields):
+            if field in affected:
+                shifted = table[:, phases[field]]
+                for h in torch.where(torch.arange(order) < shifted)[0]:
+                    column = torch.zeros(order, fields, dtype=torch.float64)
+                    column[h, field] = column[shifted[h], field] = 1 / np.sqrt(2)
+                    columns.append(column.reshape(order, 2, fields // 2).permute(1, 0, 2).flatten())
+            else:
+                for h in range(order):
+                    column = torch.zeros(order, fields, dtype=torch.float64)
+                    column[h, field] = 1
+                    columns.append(column.reshape(order, 2, fields // 2).permute(1, 0, 2).flatten())
+        q = torch.stack(columns, 1)
+        maps[rank] = {"merge": q.T, "unmerge": q}
+        diagnostics[rank] = {
+            "affected_source_fields": sorted(affected),
+            "phases": phases,
+            "training_discarded_energy": float(best[list(affected)].sum()),
+        }
+    return maps, diagnostics
+
+
+def scalar_zipit_path(left, right, widths):
+    """Truncate the unchanged official two-source matching path at each budget.
+
+    Calling official r!=.5 also changes its inferred number of source models.
+    Observe intermediate states of r=.5 instead, retaining its original origin
+    accounting, alpha=.3, beta=1, and epsilon-normalized merge coefficients.
+    """
+    from matcher_audit import official, trace
+
+    matcher, path = official()
+    values = torch.cat((left.flatten(1), right.flatten(1)), -1).float()
+    values -= values.mean(0, keepdim=True)
+    values /= values.square().sum(0, keepdim=True).sqrt().clamp_min(1e-12)
+    similarity = values.T @ values
+    snapshots = {}
+
+    def capture(local):
+        u = local["permutation_matrix"]
+        rank = u.shape[1]
+        if rank in widths:
+            u = u.clone()
+            snapshots[rank] = {"merge": (u / (u.sum(0, keepdim=True) + 1e-5)).T, "unmerge": u}
+        return rank
+
+    trace(
+        matcher,
+        "while permutation_matrix.shape[1] > remainder",
+        lambda: matcher({"cossim": similarity.clone()}, r=0.5, a=0.3, b=1.0),
+        capture,
+    )
+    if set(snapshots) != set(widths):
+        raise RuntimeError("Official scalar matching did not visit every requested width")
+    return snapshots, {
+        "official_source": str(path),
+        "alpha": 0.3,
+        "beta": 1.0,
+        "policy": "Intermediate states of a single official 2C->C greedy path",
+    }
+
+
+def orientation_graph_maps(features, group, mode):
+    """Select coset projections by relative reconstruction MSE on training data.
+
+    One pairing per field is tied across every residual/middle node. Hidden
+    nodes are selected separately. No targets, cross-source matching, or fitted
+    weights are involved. shared uses one q per tied node family; perfield may
+    choose a different order-two q for each field of each source.
+    """
+    if mode not in ("shared", "perfield"):
+        raise ValueError(mode)
+    e = identity_element(group)
+    table = group.cayley_table.cpu()
+    candidates = [q for q in range(group.G) if q != e and int(table[q, q]) == e]
+    if not candidates:
+        raise ValueError("The group has no nonidentity order-two element")
+    scores = {}
+    for name, left in features[0].items():
+        if name.startswith(("norm1/", "norm2/")):
+            continue
+        value = torch.cat((left, features[1][name]), -1).double()
+        energy = value.square().mean((0, 1)).clamp_min(1e-30)
+        scores[name] = torch.stack(
+            [
+                (value - value[:, table[:, q], :]).square().mean((0, 1)) / (4 * energy)
+                for q in candidates
+            ]
+        )
+    residuals = [n for n in scores if n.startswith(("residual/", "middle/"))]
+    tied = torch.stack([scores[n] for n in residuals]).mean(0)
+    specs, diagnostics, cache = {}, {}, {}
+    for name, score in scores.items():
+        key = "residual_tied" if name in residuals else name
+        if key not in cache:
+            objective = tied if name in residuals else score
+            if mode == "shared":
+                selected = objective.mean(1).argmin().expand(objective.shape[1])
+            else:
+                selected = objective.argmin(0)
+            phases = [candidates[int(i)] for i in selected]
+            cache[key] = {"source_fields": features[0][name].shape[-1], "phases": phases}
+            diagnostics[key] = {
+                "candidate_relative_mse_by_field": objective.tolist(),
+                "selected_phases": phases,
+                "selected_relative_mse_by_field": objective[
+                    selected, torch.arange(len(selected))
+                ].tolist(),
+            }
+        specs[name] = cache[key]
+    return specs, {"mode": mode, "candidates": candidates, "selection": diagnostics}
+
+
 def single_pair_candidates(left, right, group, device, top_k=3):
     """Predeclared one-pair choices, ranked only on training activations."""
     table = correlations(left, right, group, device, combined=True)

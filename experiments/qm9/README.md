@@ -62,6 +62,360 @@ to their atomization versions.
 
 ## Merge and evaluate
 
+### Common evaluation and the three-way ZipIt comparison
+
+QM9 properties are distinct regression targets, so joint class accuracy is not
+defined. Report each property's native-unit MAE, an unweighted mean of the
+MAE/specialist-MAE ratios, rotation error, and deployment cost separately. A
+mean ratio of one matches the independent specialists; lower is better. A
+single property's scalar prediction cannot be treated as a prediction of a
+different physical quantity. Cross-backbone frozen-head transfer is a separate
+diagnostic. The classification experiments instead report ZipIt's joint
+accuracy, per-task average, and each task's accuracy, with raw-logit joint
+accuracy distinguished from the official per-head-softmax evaluator.
+
+All existing raw graph-merge depths are consolidated in
+`results/qm9/zipit_evaluation/historical_graph_comparison.{md,csv,json}`.
+Those historical runs contain phase-blind and group-aware field matching;
+direct parameter averaging is not the original unconstrained ZipIt baseline.
+
+Job **28665156** supplies the missing expanded scalar-channel comparison:
+
+```bash
+sbatch --time=02:00:00 --export=ALL,QM9_MERGE_COMMAND=compare-zipit \
+  jobs/26_merge_platonic_qm9_multitask.sh
+```
+
+The three methods use identical intact source attention, LayerNorm, positional
+operations and property heads, with projections at the same interfaces. The
+unconstrained scalar control runs pinned official ZipIt matching on expanded
+orientation/channel coordinates and retains its exact epsilon-normalized
+coefficients. The phase-blind control groups whole fields at identity internal
+alignment; the group-aware method searches right-regular alignments. All use
+the existing QM9 Pearson estimator (the official precomputed-similarity API for
+scalar matching), alpha 0.3, beta 1, shared residual matching, 1,024 training
+calibration molecules, and the same 2,048 validation molecules. Prefix depths
+are 1/2/3/4. No fitting or test data is used; no extra source seeds are launched.
+
+The adapter has CPU scalar M/U and permuted-feature controls. The job additionally
+checks its unprojected output against both specialists, verifies known-copy
+scalar transport on each source, and compares whole-field projections against
+the independently implemented absorbed graph. Known-copy transport does not
+prove automatic matching quality. Outputs retain native MAEs, normalized mean
+error, absolute and relative rotation errors, source-code/checkpoint hashes,
+maps, indices and predictions under
+`results/qm9/zipit_comparison/job_28665156/`. This is an expanded implementation
+comparison; it retains both source computations and makes no compact-model or
+speedup claim. The literal official graph runner does not support the Platonic
+architecture.
+
+### Equivariant orientation compression
+
+The scalar-map audit found that most residual compression happened within a
+source field, whereas our whole-field maps remove field identities. The
+`orientation-probe` command tests a broader class of intertwiners at the same
+scalar budget: average right cosets `{h, hq}` for a nonidentity order-two element
+`q`. Each of the 32 source residual fields retains 12 coordinates, with the
+induced action on cosets. All 24 group elements still act on this space.
+
+```bash
+python experiments/qm9/run.py check orientation
+sbatch --time=00:45:00 --job-name=equi-mm-qm9-orientation \
+  --export=ALL,QM9_MERGE_COMMAND=orientation-probe \
+  jobs/26_merge_platonic_qm9_multitask.sh
+```
+
+Two choices are reported: a shared `q` and an independently chosen `q` for each
+source field. Selection minimizes relative reconstruction MSE using the same
+1,024 training calibration molecules as job 28665156. Pairings are tied across
+all residual/middle nodes and selected separately for each FFN-hidden node.
+Both methods halve scalar width at each projected interface. Prefix depths
+1/2/3/4 use the exact earlier node schedule; additional interventions isolate
+the input, first middle and first hidden interface, or project only residual
+or hidden streams. Evaluation uses the same 2,048 validation molecules, all
+24 rotations on the same probe, per-property MAE and normalized mean error.
+The report includes the saved scalar, phase-blind and group-aware reference
+rows, source/map provenance, actual-input reconstruction errors and predictions.
+
+The synthetic check verifies M/U intertwining, `MU=I`, `U=pinv(M)`, all order-two
+choices, independently selected field pairings and training selection recovery.
+Runtime checks compare unprojected predictions against the saved specialists
+and enforce rotation tolerances for every new intervention. Source attention,
+normalization, positional operations and readouts remain intact in 24-frame
+coordinates; averages are copied back before these operations. This is a
+compression diagnostic with **no cross-source mixing**. It establishes neither
+knowledge transfer nor a compact 12-frame transformer implementation, and
+claims no parameter or execution savings. No fitting or test evaluation occurs.
+Submitted as job **28667697**; results are written to
+`results/qm9/orientation_diagnostics/job_28667697/`.
+Completed in 3m40s with all 54 new variants and all rotation checks passing
+(maximum absolute rotation error 8.58e-6). Per-field orientation compression
+beats both whole-field methods on all 24 matched prefix/property comparisons,
+but loses to unconstrained scalar ZipIt on all 24. Per-field selection improves
+over the shared pairing on all matched new interventions. Input-only MAEs are
+alpha 0.321948, mu 0.028886, gap 0.078698, versus specialists
+0.107499/0.023791/0.058743. Isolated first post-attention residual compression
+gives 0.745123/0.426444/0.293896; isolated first FFN-hidden compression gives
+0.291782/0.062943/0.095527. Full four-block compression remains poor at
+1.344057/1.076266/0.719425. Actual-input relative RMS reconstruction errors
+rise from 1.6--2.2% at the input to 12.9--30.4% at the first post-attention
+residual. These results demonstrate a less damaging admissible compression,
+not successful model transfer or a compact deployment. Per-field outputs are
+the same across task pairings, as expected without cross-source mixing.
+
+### First post-attention subspace comparison
+
+`subspace-probe` inserts exactly one projection at `middle/0`, the residual
+immediately after the first attention operation. All methods select their maps
+locally from that interface's natural source activations. The command reuses
+job 28665156's exact checkpoints, 1,024 training calibration molecules and 2,048
+validation molecules, and checks the independent outputs against its saved
+predictions. Test data and target labels are not used for map selection.
+
+```bash
+python experiments/qm9/run.py check subspace
+sbatch --time=00:45:00 --job-name=equi-mm-qm9-subspace \
+  --export=ALL,QM9_MERGE_COMMAND=subspace-probe \
+  jobs/26_merge_platonic_qm9_multitask.sh
+```
+
+All three task pairs are evaluated at scalar widths 672, 576 and 384 (from
+768). Seven controls separate representation, clustering and objective choices:
+
+- Original scalar ZipIt, phase-blind whole-field and group-aware whole-field
+  matching use alpha .3, beta 1 and nested greedy paths. The unchanged official
+  scalar matcher's intermediate states are observed with `r=.5`; changing its
+  `r` also changes its inferred number of source models. Official coefficients,
+  origin bookkeeping and merge decisions remain unchanged.
+- Partial per-field coset compression chooses order-two pairings and which
+  fields to compress by raw training reconstruction MSE. Remaining fields stay
+  uncompressed. At width 384 every field has 12 coset coordinates.
+- Equivariant PCA uses an explicit real Fourier decomposition of the proper
+  octahedral group, derives multiplicity-space second moments, and allocates
+  complete irreducible copies by exact dynamic programming at each scalar
+  budget. This optimizes raw uncentered reconstruction MSE over invariant
+  orthogonal subspaces, without cutting degenerate symmetry multiplets.
+- Regular PCA uses the same method with multiplicities fixed to those of
+  `width/24` regular fields. This isolates the fixed-representation restriction
+  from the disjoint-cluster averaging restriction.
+- Unconstrained PCA provides a reconstruction reference without a symmetry
+  constraint. Its predictive performance is also reported, not assumed optimal.
+
+PCA uses uncentered moments with no affine centering or source/field scaling.
+Raw energy may favor larger-scale source activations; reports include source
+errors separately. Maps are derived analytically from training activations;
+there is no gradient optimization, fitted source weight or decoder refinement.
+For PCA, `M=Q.T`, `U=Q` and the compressed action is `Q.T rho(g) Q`. Source
+operations execute after decoding to original 24-frame coordinates, so no native
+compressed-space nonlinearity/attention implementation is claimed. Dense map
+buffers and both source networks remain stored and executed.
+
+Checks cover the full real Fourier basis, all irrep and group composition laws,
+M/U intertwining, exact ranks, repeated/zero spectra, energy agreement with an
+independently computed Reynolds average, synthetic recovery of two independent
+invariant signals, and nested scalar/coset budgets. Every actual map records
+`MU-I`, projector idempotence and all 24 group commutators. All equivariant
+variants enforce map and model rotation tolerances. A full-rank PCA control
+must reproduce the independent source outputs. Results retain maps, calibration
+activations, predictions, reconstruction errors, representation multiplicities,
+source/code hashes, and both raw and source-normalized task MAEs under
+`results/qm9/subspace_diagnostics/job_<jobid>/`. This is an interface diagnostic;
+it makes no compact execution or parameter-saving claim.
+Submitted as job **28712699**, with results under
+`results/qm9/subspace_diagnostics/job_28712699/` (63 projected variants).
+Completed in 4m03s; all 63 variants were evaluated. At width 384, flexible
+equivariant PCA gives alpha/mu 0.108925/0.023823, alpha/gap
+0.108314/0.058874, and mu/gap 0.023892/0.058977. Each property loses only
+0.13--1.33% relative to its independent specialist at this interface, versus
+scalar ZipIt's 0.363194/0.237967, 0.363194/0.162936 and
+0.237212/0.163415 respectively. Flexible equivariant PCA's validation
+reconstruction relative RMS is 0.58--1.05%, versus scalar ZipIt's 16.19--23.80%.
+All nine flexible-PCA rotation checks pass (max absolute error 7.63e-6;
+source-space group commutator at most 1.70e-8 in executed float32 maps).
+The fixed regular-PCA control also strongly improves over whole-field merging,
+but at width 384 increases alpha MAE by 43--67%, compared with 0.76--1.33%
+for flexible PCA. Both allowing general feature combinations and choosing
+representation multiplicities therefore merit further investigation. Saved
+maps have rank 384 and nonzero cross-source projector blocks; full-rank source
+recovery controls pass. This remains a single-interface validation diagnostic,
+with intact source computations, not a compact merged-transformer result.
+
+### Equivariant PCA through the first transformer block
+
+`subspace-block` extends the successful single-interface PCA construction to
+block zero. It reuses job 28712699's checkpoint hashes, exact train/validation
+indices and saved post-attention maps. Other maps are fitted separately on
+natural-source training activations at the exact intervention location:
+block input, FFN pre-GELU hidden features, FFN post-GELU features and block
+output. There is no fitting across GELU by assuming averaging commutes with it.
+
+```bash
+python experiments/qm9/run.py check subspace-block
+sbatch --time=00:45:00 --job-name=equi-mm-qm9-subspace-block \
+  --export=ALL,QM9_MERGE_COMMAND=subspace-block \
+  jobs/26_merge_platonic_qm9_multitask.sh
+```
+
+Residual scalar budgets are 672/576/384 from 768. The FFN-hidden budgets retain
+the same fractions: 2688/2304/1536 from 3072. All maps use the existing flexible
+irreducible-copy PCA allocation, raw uncentered training moments and `U=M.T`.
+The source-coordinate projections are equivariant, while compressed actions
+and representation multiplicities may differ at each interface.
+
+Ten profiles at each width and each task pair give 90 projected evaluations:
+five isolated interfaces; input plus post-attention residual; input plus
+post-attention plus pre-GELU hidden; all three residual boundaries; and the
+full four-interface sequence with pre-GELU or post-GELU hidden compression.
+The pre/post alternatives have independently fitted maps. Individually fitted
+maps stay fixed in joint profiles, so the comparison tests accumulation of
+compression error and changes in the activations reaching downstream maps.
+No sequential recalibration or learned decoder refinement is performed.
+
+Checks distinguish pre/post-GELU placement and verify explicit map dispatch,
+the historical shared-map fallback, simultaneous identity recovery, and joint
+PCA equivariance on a synthetic two-block model. The actual run checks every
+map's exact width, pseudoinverse identities, projector idempotence and all
+24 group commutators. Joint identity projections must preserve source outputs,
+and every isolated post-attention variant must reproduce the saved parent
+predictions. All 90 projected variants enforce rotation tolerances and verify
+that exactly the declared nodes were projected.
+
+Reports retain each task's MAE, deviation from source predictions, natural
+training reconstruction and actual-input validation reconstruction at each
+enabled node, representation allocations, hashes, indices, maps and predictions
+under `results/qm9/subspace_block_diagnostics/job_<jobid>/`. The same 1,024
+training calibration and 2,048 validation molecules are used, with no target
+labels for fitting, no gradient optimization and no test evaluation. Both
+source attention/normalization computations and later layers remain intact;
+this is still a compression diagnostic with no compact deployment claim.
+Submitted as job **28715427**; results are written to
+`results/qm9/subspace_block_diagnostics/job_28715427/`.
+Completed in 5m09s with all 90 variants and all rotation checks passing
+(max absolute error 1.53e-5); all saved MAEs were independently recomputed.
+The joint `full_pre` construction at residual width 576 (25% reduction, hidden
+width 2304) gives alpha/mu 0.109374/0.023850, alpha/gap
+0.109992/0.058819, and mu/gap 0.024211/0.058964. Each property's MAE rises by
+at most 2.32%. At residual width 384 (50% reduction, hidden width 1536), the
+same construction gives 0.126972/0.024594, 0.145698/0.059200 and
+0.027207/0.060039: alpha increases 18--35.5%, mu 3.4--14.4%, gap 0.8--2.2%.
+At half width, isolated input and pre-GELU hidden projections reconstruct to
+relative RMS below 9e-7 and preserve source predictions to numerical precision.
+Their joint inclusion adds negligible loss to the successful middle projection.
+Adding the block-output projection accounts for most of the remaining
+`full_pre` degradation. Post-GELU projections have much larger reconstruction
+errors and are worse in the joint profiles; alpha/gap `full_post` at half width
+is 0.203537/0.059408, versus `full_pre` 0.145698/0.059200. Expanded linear FFN
+features can have low rank before GELU, so near-exact pre-GELU compression
+should not be interpreted as an independent proof of task knowledge transfer.
+Source recovery and parent-result controls pass. These are still interface
+compression results with both source operations retained, not measured
+parameter or runtime reductions.
+
+### A real shared FFN in the first block
+
+`shared-ffn` replaces both source FFNs in block zero with one actual equivariant
+FFN. Their `linear1`, `linear2` and activation modules are deleted from the
+candidate. Both source attention paths, LayerNorms and later blocks remain.
+The shared FFN receives the concatenated source norm2 outputs (32 regular
+fields), uses one GELU hidden layer of 64 regular fields / 1,536 coordinates,
+and produces the 384-dimensional mixed-irrep PCA block-output representation.
+The projected residual is added before decoding once into the source suffixes.
+
+```bash
+python experiments/qm9/run.py check shared-ffn
+sbatch --time=00:45:00 --job-name=equi-mm-qm9-shared-ffn \
+  --export=ALL,QM9_MERGE_COMMAND=shared-ffn \
+  jobs/26_merge_platonic_qm9_multitask.sh
+```
+
+The reference is job 28715427's **single_output** profile, not `full_pre`:
+only the block-output PCA interface is enabled. This isolates replacing the
+FFNs from input/middle compression. Compact multiplicity matrices store the
+fixed output projection and its transposed decoder with shared coefficients;
+dense PCA matrices are not stored in the candidate. The learned output affine
+map also uses one matrix per irrep multiplicity space and only an invariant
+bias. The hidden layer remains regular, so ordinary GELU is equivariant there.
+
+The first affine layer is initialized from regular-PCA source preactivation
+directions, expressed in canonical group coordinates and absorbed into a single
+native group convolution. Two stages are evaluated: constrained ridge output
+least squares with hidden features fixed, then up to 1,000 AdamW steps fitting
+only the new FFN. Reconstruction targets are projected source FFN updates, not
+task labels. Early stopping uses 256 additional molecules from the training
+split, disjoint from the 1,024 fitting molecules and prior PCA-map calibration.
+No validation targets are used for fitting or selecting the candidate. The same
+2,048 validation molecules are evaluated after selection; test data stay unused.
+
+Synthetic controls cover compact projection/decoder equivalence to dense M/U,
+induced group actions, native hidden initialization, real deletion of both
+source FFNs, constrained fitting and gradients, model equivariance, parameter
+reduction and strict standalone checkpoint reload. The real run checks the
+compact reference against saved parent predictions, every model's rotations,
+candidate reload, and bitwise unchanged non-FFN state after fitting. Saved
+candidate bundles include all retained source parameters, the new FFN and fixed
+interface coefficients; loading needs the software/configuration but no original
+source checkpoints or PCA artifact files.
+
+Reports include original specialists, the projected two-FFN teacher, ridge and
+distilled candidates, native-unit MAE, deviation from projected-teacher
+predictions, holdout fitting history, parameter and unique buffer bytes, bundle
+bytes, and end-to-end two-task latency on the same first validation batch. All
+interface buffers and Fourier constants count toward storage. Diagnostic
+reconstruction bookkeeping is disabled during timing. Fewer hidden coordinates
+do not guarantee a speedup or total storage reduction; both are measured. Outputs
+are under `results/qm9/shared_ffn/job_<jobid>/`.
+Submitted as job **28717614**; outputs are under
+`results/qm9/shared_ffn/job_28717614/`.
+Completed in 2m10s with all six standalone candidates, rotation and reload
+checks passing. The distilled single FFN gives alpha/mu 0.363619/0.074486,
+alpha/gap 0.494929/0.133005 and mu/gap 0.081546/0.118729. Corresponding
+projected two-FFN references are 0.124230/0.024575, 0.143693/0.059074 and
+0.027205/0.059918. Distillation improves all properties over output-only ridge,
+but its held-out training FFN-update relative MSE remains 0.0569/0.2194/0.0867
+(about 24--47% relative RMS). All pairs reached 1,000 updates; selected steps
+were 900/950/1,000, so this pilot does not distinguish optimization, data and
+hidden-capacity limits. The two original first FFNs are absent; all non-FFN
+state stayed bitwise unchanged. Parameters fall 630,034 -> 605,394 (3.91%);
+parameter-plus-buffer bytes fall 2,751,436 -> 2,692,236 (2.15%) versus the
+independent two-source model. Measured end-to-end latency is 29.27--29.31 ms
+versus 28.41--28.66 ms, about 2--3% slower in this single-batch pilot. The
+projection result therefore does not yet transfer to a comparably accurate
+single FFN: preserving preactivation information is distinct from preserving
+the source GELU features under a changed hidden basis. All 12 saved evaluation
+MAEs were independently verified.
+
+To audit greedy matching separately from group alignment and model construction:
+
+```bash
+sbatch --time=01:00:00 --export=ALL,QM9_MERGE_COMMAND=matcher-audit jobs/26_merge_platonic_qm9_multitask.sh
+```
+
+This compares the existing matcher with unchanged official ZipIt functions from
+revision `1b6ca40ba7fa6203b3bb5511d404f756d3274372` in `.deps/ZipIt`.
+Both receive the exact same float32 correlation matrices from 1024 training
+molecules, with group shifts disabled. Official `cossim` input bypasses its
+covariance conversion, isolating the greedy algorithm from statistical choices.
+The default audit covers all three task pairs, beta 0.125 and 1, the first block's
+input, post-attention residual, pre/post-GELU hidden features and output, plus
+the residual score averaged across all blocks. No validation predictions or
+parameter fitting are performed. Outputs in `results/qm9/matcher_audit/job_ID/`
+include both decision traces, the first differing pair and its scores under both
+algorithms, final partitions, exact score matrices and provenance. Synthetic
+duplicate, disabled-phase equivalence and repeated-cluster controls run first.
+This diagnostic does not modify production matching or establish merge accuracy.
+Audit job **28632155** completed all 36 cases in 2 minutes 5 seconds. All 18
+beta-1 cases have identical decisions and final partitions. All 18 beta-0.125
+cases differ in decisions and final partitions; each first discrepancy is a
+merge permitted by the custom matcher but masked by the official origin budget.
+For example, alpha/mu at `residual/0` first differs at step 13: a singleton joins
+a mixed-source cluster despite the exhausted official origin budget. The
+synthetic repeated-cluster fixture also exposes a score-penalty discrepancy,
+but that did not change decisions on the 18 real beta-1 matrices tested.
+Thus this audit does not explain the earlier beta-1 transformer performance
+losses. It compares greedy matching on identical matrices with phases disabled,
+not covariance estimation, nonidentity alignment, parameter absorption or
+prediction quality. Full traces are saved by the job.
+
 The full graph-wrapped reference is available separately from the earlier
 aligned-native hybrid:
 

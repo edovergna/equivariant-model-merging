@@ -128,6 +128,7 @@ class ProjectionDiagnosticModel(MultiTaskModel):
         )
         self.enabled = set()
         self.statistics = {}
+        self.record_statistics = True
         self.capture_nodes = False
         self.captured = {}
 
@@ -139,9 +140,15 @@ class ProjectionDiagnosticModel(MultiTaskModel):
     def project(self, name, values):
         if name not in self.enabled:
             return self.observe(name, values)
-        map_name = name.replace("posthidden", "hidden")
+        # New diagnostics can fit distinct maps on each side of GELU. Retain
+        # the historical shared hidden-map fallback for existing experiments.
+        map_name = (
+            name if name.replace("/", "_") in self.maps else name.replace("posthidden", "hidden")
+        )
         mapping = self.maps[map_name.replace("/", "_")]
         projected = mapping.project(*values)
+        if not self.record_statistics:
+            return self.observe(name, projected)
         for source, (before, after) in enumerate(zip(values, projected)):
             x, error = before.double(), (after - before).double()
             record = self.statistics.setdefault(f"{name}/source{source}", [0.0, 0.0, 0.0, 0.0])
@@ -154,6 +161,18 @@ class ProjectionDiagnosticModel(MultiTaskModel):
             for i, increment in enumerate(increments):
                 record[i] += increment
         return self.observe(name, projected)
+
+    def feedforward(self, index, layers, normalized):
+        hidden = self.project(
+            f"hidden/{index}", [layer.linear1(value) for layer, value in zip(layers, normalized)]
+        )
+        hidden = self.project(
+            f"posthidden/{index}", [layer.activation(value) for layer, value in zip(layers, hidden)]
+        )
+        return [layer.linear2(h) for layer, h in zip(layers, hidden)]
+
+    def finish_block(self, index, middle, updates):
+        return self.project(f"residual/{index+1}", [x + y for x, y in zip(middle, updates)])
 
     def forward(self, graph):
         x = graph.x
@@ -187,16 +206,7 @@ class ProjectionDiagnosticModel(MultiTaskModel):
                 for layer, value in zip(layers, middle)
             ]
             normalized = self.project(f"norm2/{i}", normalized)
-            hidden = self.project(
-                f"hidden/{i}", [layer.linear1(value) for layer, value in zip(layers, normalized)]
-            )
-            hidden = self.project(
-                f"posthidden/{i}", [layer.activation(value) for layer, value in zip(layers, hidden)]
-            )
-            values = self.project(
-                f"residual/{i+1}",
-                [value + layer.linear2(h) for layer, value, h in zip(layers, middle, hidden)],
-            )
+            values = self.finish_block(i, middle, self.feedforward(i, layers, normalized))
         outputs = []
         for task, (value, head) in enumerate(zip(values, self.heads)):
             value = pool(value, graph.batch, None, self.avg_num_nodes, False, self.mean_aggregation)
@@ -319,6 +329,19 @@ class GraphZipitModel(MultiTaskModel):
 
 
 def save_bundle(model, path, metadata):
+    if getattr(model, "bundle_format", None) == "platonic-qm9-single-ffn-v1":
+        torch.save(
+            {
+                "format": model.bundle_format,
+                "configs": model.configs,
+                "copies": model.output_copies,
+                "hidden_fields": model.shared_ffn.hidden_fields,
+                "state_dict": model.state_dict(),
+                "metadata": metadata,
+            },
+            path,
+        )
+        return
     torch.save(
         {
             "format": (
@@ -338,10 +361,18 @@ def save_bundle(model, path, metadata):
 
 def load_bundle(path):
     bundle = torch.load(path, map_location="cpu", weights_only=False)
-    if bundle["format"] not in ("platonic-qm9-shared-prefix-v1", "platonic-qm9-wrapped-graph-v1"):
+    if bundle["format"] not in (
+        "platonic-qm9-shared-prefix-v1",
+        "platonic-qm9-wrapped-graph-v1",
+        "platonic-qm9-single-ffn-v1",
+    ):
         raise ValueError("Unknown bundle format")
     sources = [qm9.QM9Model(config).eval() for config in bundle["configs"]]
-    if bundle["format"] == "platonic-qm9-wrapped-graph-v1":
+    if bundle["format"] == "platonic-qm9-single-ffn-v1":
+        from shared_ffn import SharedFFNModel
+
+        model = SharedFFNModel(sources, bundle["copies"], bundle["hidden_fields"])
+    elif bundle["format"] == "platonic-qm9-wrapped-graph-v1":
         model = GraphZipitModel(sources, bundle["maps"], bundle["shared_blocks"], initialize=False)
     else:
         model = MultiTaskModel(sources, sources[0], bundle["shared_blocks"])
