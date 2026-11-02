@@ -7,6 +7,56 @@ prioritized separate-task MNIST merging within the small-CNN stage; that
 comparison is now complete (see the project status). Existing
 experiments are preserved. No large training sweep belongs to the first stage.
 
+## Current decision after the reconstruction depth sweep
+
+Five disjoint-digit source pairs now support useful partial merging with
+equivariance preserved and aggregate accuracy close to the official scalar
+control. Regular reconstruction matching obtains 83.19/62.25/45.91% task mean
+at 2/4/6 shared convolutions, versus scalar 84.80/59.77/40.80%. Mixed-orbit
+matching obtains 83.79/59.24/44.53%. This is neither statistical equivalence
+nor near-source retention at full sharing. The selected development pair is
+included in these means; independent validation is the next priority.
+
+The two reconstruction variants use the same Ward-style standardized
+reconstruction objective and target scalar width. Both preserve group-closed
+coordinate partitions, with exact averaging/copy maps and the induced output
+action. Regular-only restricts output orbits to size four; mixed permits sizes
+one/two/four. Actual orbit-compatible BN and ReLU complete the equivariance
+construction. This is a new selection rule using ZipIt's affine merge formula,
+not an unchanged official matcher with a legality mask. A scalar Ward control
+would help isolate the objective from the symmetry restriction.
+
+Recommended next validation: **C4-augmented Fashion-MNIST, same small CNN**,
+disjoint class IDs 0–4/5–9, five independently initialized source pairs and
+2/4/6 shared convolutions. Freeze both reconstruction rules and the scalar
+baseline conditions before observing merge results. Preserve balanced
+training-only calibration, common BN reset, both task accuracies, task-aware
+mean, joint prediction, symmetry, per-class errors, and resource accounting.
+Check specialist convergence before merging. After locking the protocol,
+evaluate every frozen condition on untouched test data without selecting a
+winner there. This is a proposed benchmark, not an implemented or launched run.
+
+Fashion-MNIST changes the data while holding architecture/group fixed; it
+does not validate residual or non-abelian architectures. The source dataset
+and citation are verified against the
+[author repository](https://github.com/zalandoresearch/fashion-mnist) and
+[paper](https://arxiv.org/abs/1708.07747). Quarter-turn augmentation is our
+benchmark construction. The current data loader supports MNIST only and must
+be extended explicitly before any Fashion-MNIST submission.
+
+An additional no-source-retraining diagnostic could fit each later map on
+activations induced by the already merged prefix, comparing it with the
+current independently fitted natural-source maps. This tests compounded
+distribution shift; it is not an established explanation. A width sweep is a
+separate test of the fixed half-width budget. Neither is launched here.
+
+The updated local report opens with this plan, the map constructions linked
+to the theorem, and the current five-pair findings. Historical planar results
+and brainstorming are preserved in appendices; transformer-specific proposals
+are marked deferred. See [local PDF](../overleaf/main.pdf) and
+[main-text section](../overleaf/equivariant_merging_progress.tex). No connected
+Overleaf session was available for synchronization.
+
 ## What carries over from the earlier work
 
 There is no fundamental contradiction with the brief. These qualifications

@@ -1,5 +1,46 @@
 # Separate-task small-CNN findings — 2026-11-02
 
+## Current reconstruction methods and full depth curve
+
+All five source pairs and 20 additional deeper models completed. No sources
+were retrained. First two maps were reused exactly from the shallow runs.
+These are actual shared convolution prefixes, with separate task readouts.
+
+| Shared convolutions | Official scalar (beta=1) | Regular reconstruction | Mixed-orbit reconstruction |
+|---|---:|---:|---:|
+| 2/6 | 84.80 +/- 3.26% | 83.19 +/- 3.08% | 83.79 +/- 4.90% |
+| 4/6 | 59.77 +/- 6.31% | 62.25 +/- 3.89% | 59.24 +/- 4.90% |
+| 6/6 | 40.80 +/- 6.84% | 45.91 +/- 3.95% | 44.53 +/- 6.10% |
+
+Values are task-aware validation mean +/- sample SD across five pairs. The
+corresponding joint accuracies (scalar / regular / mixed) are 65.83 / 65.95 /
+65.74% at depth two, 39.02 / 44.22 / 41.95% at depth four, and 24.37 / 29.15 /
+29.53% at depth six. Unmerged sources obtain 97.88 +/- 0.18% task mean and
+90.44 +/- 1.30% joint accuracy with the same training-only BN reset.
+
+Both new variants satisfy the theorem through group-closed coordinate
+partitions and their induced permutation action, with exact average/copy
+maps and orbit-compatible normalization. Regular-only permits size-four
+orbits; mixed allows sizes one/two/four. They share the same standardized
+reconstruction objective and have no old alpha/beta penalty. Thus the main
+comparison changes the greedy rule as well as its allowed representation;
+it is not an isolated test of a symmetry mask on official ZipIt.
+
+Maximum output invariance MSE is 2.67e-12 and hidden equivariance relative RMS
+is below 8.50e-7. All 20 deeper checkpoints passed strict reload. Aggregate
+accuracies are close to scalar at shallow depth, and regular reconstruction
+has higher means at deeper sharing, but neither statistical equivalence nor
+general superiority is established. The pair used to develop the new rule
+is included. Large performance losses remain relative to the source models,
+and expanded filters do not establish native storage savings.
+
+Artifacts: `results/stage1/disjoint_c4/orbit_depths/{report.md,summary.json}`,
+`pair_<id>/`, plus shallow `orbit_replication/` and `weak_pair_orbits/`.
+The report now separates current results from historical protocols:
+[main-text LaTeX](../overleaf/equivariant_merging_progress.tex),
+[compiled PDF](../overleaf/main.pdf). The next validation proposal is in
+[the research plan](research-plan.md); no new runs are launched.
+
 ## Completed five-pair replication
 
 All eight new source trainings, four comparisons and CPU aggregation completed

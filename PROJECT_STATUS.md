@@ -17,9 +17,27 @@ and actual compactness are separate checks.
 | 1A: native small CNN | Two same-task seeds; sources/ensemble/plain/field-aligned averages; persistent coefficients and correctness gates | Implemented; CPU smoke verified |
 | 1A: source convergence | Ten quarter-width disjoint-digit sources, five independent pairs | Completed: recalibrated A 99.44 +/- 0.14%, B 96.32 +/- 0.40% |
 | 1B: structured CNN compression | Official scalar, custom scalar, phase-blind and group-aware; 2/4/6 shared convolutions | Completed five pairs: depth 2/beta 1 group-aware 80.56 +/- 9.53%, scalar 84.80 +/- 3.26%; group-aware does not reliably beat scalar |
+| 1B: reconstruction variants | Same Ward-style rule, regular or mixed output orbits; 2/4/6 shared convolutions | Completed five pairs: regular 83.19/62.25/45.91%, mixed 83.79/59.24/44.53%; equivariance preserved |
+| 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and new initializations | Recommended next; not implemented or launched |
 | 2: C4 Wide ResNet | Author CIFAR recipe adaptation; residual maps and mixed field types | Upstream sources inspected; execution gated |
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
+
+## Report update
+
+The [local report](overleaf/main.pdf) now starts with the staged plan, links
+each current map construction to the theorem, and summarizes the selected-pair
+diagnostic and five-pair depth curve with task-aware/joint metrics. A short
+proposition proves intertwining and pseudoinverse identities for group-closed
+coordinate partitions. Earlier planar figures and brainstorming are retained
+as historical appendices; transformer proposals are explicitly deferred.
+No connected Overleaf session was available, so this is a local LaTeX/PDF
+update. The PDF compiles with resolved references/citations and no overfull
+boxes. All 30 reconstruction-model task and joint accuracies were independently
+recomputed from saved predictions; the receipt is
+`results/stage1/disjoint_c4/orbit_depths/report_verification.json`.
+An uploadable source bundle is [here](overleaf/equivariant_merging_sources.zip).
+Proposed validation and its scope: [research plan](docs/research-plan.md).
 
 ## What the new smoke establishes
 
@@ -110,7 +128,7 @@ a historical result; it should not be presented as the replicated conclusion.
 ## Frozen reconstruction variants: replication and depth sweep
 
 All five depth-two pairs have completed. Mean task accuracy is 83.19 +/- 3.08%
-for reconstruction matching with regular fields and 83.79 +/- 4.91% for mixed
+for reconstruction matching with regular fields and 83.79 +/- 4.90% for mixed
 orbits, versus 84.80 +/- 3.26% for the official scalar matcher. Both new variants
 retain invariance MSE below 2e-12. The chosen weak-pair improvement does not
 establish a consistent advantage over scalar across seeds.
@@ -163,9 +181,9 @@ appears before operator fusion alone. Full theory, cluster audit, controlled
 comparison, source-retention scope and caveats:
 [weakest-pair constraint audit](docs/weak-pair-constraints.md).
 
-This chosen-pair result is exploratory. Next, freeze both new variants and
-replicate on the other pairs without retraining sources. It does not supersede
-the five-pair statistics for the previous matcher.
+This chosen-pair result is exploratory. Frozen-rule replication and the
+depth sweep have now completed as recorded above. Neither supersedes the
+five-pair statistics for the previous matcher; the constructions are distinct.
 
 ## Original separate-task result and next decision
 

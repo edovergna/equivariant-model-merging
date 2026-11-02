@@ -64,10 +64,12 @@ target for investigation; individual reconstruction error is not a complete
 predictor of downstream accuracy. With the new mixed-orbit maps, projecting
 both interfaces reaches 87.58% and the actual shared prefix reaches 86.36%.
 
-Next: freeze the two new matching variants and evaluate the remaining pairs
-without source retraining. The current result is exploratory and does not
-establish a seed-robust advantage. All models retain task-specific four-layer
-suffixes and readouts. The expanded-filter storage limitation remains.
+The frozen variants have now been evaluated on all five pairs and at 2/4/6
+shared convolutions; see [the current findings](disjoint-cnn-findings.md).
+The depth-two means are 83.19% regular and 83.79% mixed, versus scalar 84.80%.
+The selected-pair improvement therefore does not establish a seed-robust
+advantage. The rows in this diagnostic retain task-specific four-layer suffixes
+and readouts. The expanded-filter storage limitation remains.
 
 Artifacts: `results/stage1/disjoint_c4/weak_pair_orbits/report.md`,
 `map_audit.json`, `results.json`, saved predictions and merged checkpoints.
