@@ -1,5 +1,49 @@
 # Separate-task small-CNN findings — 2026-11-02
 
+## Completed five-pair replication
+
+All eight new source trainings, four comparisons and CPU aggregation completed
+successfully. Across five non-overlapping source pairs, the original advantage
+over the strongest scalar condition did not replicate. At fixed alpha=0.3,
+beta=1.0, means +/- sample SD of task-aware mean accuracy are:
+
+| Shared convolutions | Official scalar matcher | Phase-blind fields | Group-aware |
+|---|---:|---:|---:|
+| 2/6 | 84.80 +/- 3.26% | 66.40 +/- 9.87% | 80.56 +/- 9.53% |
+| 4/6 | 59.77 +/- 6.31% | 46.89 +/- 13.18% | 58.43 +/- 4.45% |
+| 6/6 | 40.80 +/- 6.84% | 34.68 +/- 3.65% | 38.47 +/- 5.95% |
+
+For two shared convolutions, group-aware wins over scalar in 1/5 pairs. Its
+paired difference is -4.24 +/- 6.48 percentage points; on the four new pairs
+alone the mean difference is -5.74 points. Group-aware beats phase-blind fields
+in all five pairs, with a paired gain of +14.15 +/- 11.37 points. This supports
+the usefulness of right-regular alignment within the whole-field restriction,
+but does not establish an advantage over scalar ZipIt. At beta=0.125, its
+depth-two advantage over scalar is only +0.72 +/- 3.28 points (3/5 wins).
+
+The unmerged, equivalently recalibrated sources average 97.88 +/- 0.18% task
+accuracy. At depth two/beta one, group-aware retains task A 90.02% and task B
+71.09%, versus scalar 89.21% / 80.39%. Its joint accuracy is 62.97 +/- 10.24%,
+versus scalar 65.83 +/- 4.70%. Both retain useful partial-merge performance;
+neither retains the source performance under deeper sharing.
+
+The largest loss is pair 1: group-aware 65.46% versus scalar 80.38% task mean;
+on task B it drops to 55.52%, versus scalar 78.49%. Training quality is stable
+across seeds, so a useful next diagnostic is to localize representation loss
+at each of the first two convolution interfaces for this pair. No additional
+experiment is launched as part of this results check.
+
+All 120 automatic duplicate-reconstruction fixtures passed. All aggregate
+means/SDs and the saved predictions for the 15 main depth-two/beta-one
+candidates (three methods x five pairs) were independently verified. There are
+155 total validation result rows and ten unique source checkpoints.
+
+Artifacts: `results/stage1/disjoint_c4/merging_5pairs/report.md`, `summary.csv`,
+`summary.json`, and `paired_differences.json`. The initial pair below remains
+a historical result; it should not be presented as the replicated conclusion.
+
+## Original exploratory pair
+
 Completed training array `28821419` and comparison job `28821625` (2m09s).
 One independently trained pair: source A seed 0 on digits 0–4; source B seed
 10000 on digits 5–9. Quarter-width C4 tutorial CNN, 31 training epochs,
@@ -69,7 +113,7 @@ python -m experiments.mnist.task_study merge --device cuda
 The source commands retain completed runs. Changed implementations/protocols
 require a fresh merge output directory. See the jobs README for submissions.
 
-## Five-pair replication launched
+## Five-pair replication provenance
 
 The user requested five total non-overlapping source pairs, adding eight models.
 The original pair and its results remain intact. New pairs are (1, 10001),
@@ -80,14 +124,14 @@ The new config is
 
 Jobs: training array `28822816` (eight new models, up to four simultaneously),
 merge array `28822946` (four comparisons after successful training), summary
-`28822951` (CPU-only, after successful merging). New per-pair results go to
+`28822951` (CPU-only, after successful merging). Per-pair results are saved in
 `results/stage1/disjoint_c4/merging_5pairs/pair_runs/`; the combined `report.md`,
 `summary.csv`, `summary.json`, raw combined `results.csv`/`results.json`, and
-`paired_differences.json` will be written in `merging_5pairs/`.
+`paired_differences.json` are saved in `merging_5pairs/`.
 
 Report mean and sample SD across independent source pairs, with paired
 within-pair advantages over the scalar and no-phase controls. The four new
 pairs are also summarized separately because pair zero motivated replication.
 No configurations are retuned and no test data are used. Checkpoint hashes
-ensure sources are not reused between pairs. Conclusions above remain those
-of the original pair until the new runs finish.
+ensure sources are not reused between pairs. The completed replication and its updated interpretation are reported at the
+top of this document.

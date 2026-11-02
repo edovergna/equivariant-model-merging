@@ -7,14 +7,15 @@ open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Active experiment: separate-task C4 CNNs
 
-The requested disjoint-task experiment is complete: digits 0–4 and 5–9,
-independent initialization seeds 0 and 10000, with 2/4/6 shared convolutions.
-At two shared convolutions and beta=1, group-aware merging reaches 91.12% mean
-task accuracy versus 89.37% for the official scalar-matcher baseline. This is
-one validation pair; deeper sharing remains substantially lossy. See
+The five-pair disjoint-task experiment is complete: digits 0–4 and 5–9,
+independent initializations, and 2/4/6 shared convolutions. With two shared
+convolutions and beta=1, group-aware merging reaches **80.56 +/- 9.53%** mean
+task accuracy versus **84.80 +/- 3.26%** for the official scalar-matcher
+baseline. The initial single-pair advantage did not replicate. Group-coordinate
+alignment helps over the phase-blind whole-field control, while deeper sharing
+remains substantially lossy. See
 [the findings and reproduction commands](docs/disjoint-cnn-findings.md).
-Four additional independent pairs (eight new models) are now scheduled with
-the same settings; their aggregate will be saved in
+The complete five-pair report is saved in
 `results/stage1/disjoint_c4/merging_5pairs/`.
 
 ## Foundation: a small same-task C4 CNN

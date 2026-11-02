@@ -15,8 +15,8 @@ and actual compactness are separate checks.
 | Stage | Deliverable | State |
 |---|---|---|
 | 1A: native small CNN | Two same-task seeds; sources/ensemble/plain/field-aligned averages; persistent coefficients and correctness gates | Implemented; CPU smoke verified |
-| 1A: source convergence | Quarter-width disjoint-digit sources, independent seeds 0/10000 | Completed: selected validation A 99.68%, B 96.64% |
-| 1B: structured CNN compression | Official scalar, custom scalar, phase-blind and group-aware; 2/4/6 shared convolutions | Completed, one pair: best group-aware mean 91.12% at depth 2; deeper sharing remains lossy |
+| 1A: source convergence | Ten quarter-width disjoint-digit sources, five independent pairs | Completed: recalibrated A 99.44 +/- 0.14%, B 96.32 +/- 0.40% |
+| 1B: structured CNN compression | Official scalar, custom scalar, phase-blind and group-aware; 2/4/6 shared convolutions | Completed five pairs: depth 2/beta 1 group-aware 80.56 +/- 9.53%, scalar 84.80 +/- 3.26%; group-aware does not reliably beat scalar |
 | 2: C4 Wide ResNet | Author CIFAR recipe adaptation; residual maps and mixed field types | Upstream sources inspected; execution gated |
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
@@ -65,15 +65,47 @@ Prior evidence and protocol details remain in
 Three property-pair results reuse three seed-0 checkpoints; they are not
 independent seed replicates.
 
-## Five-pair replication in progress
+## Completed five-pair replication
 
-Eight additional models are scheduled for pairs (1,10001), (2,10002),
-(3,10003), (4,10004), supplementing the existing (0,10000) pair. All settings
-are frozen. Training: `28822816`; dependent merge array: `28822946`;
-dependent CPU aggregation: `28822951`. Five-pair results will appear under
-`results/stage1/disjoint_c4/merging_5pairs/`, including means, sample SDs,
-paired differences and separate summaries of the four new pairs. Original
-pair-zero files are read for aggregation and remain unchanged.
+All eight new source trainings, four comparisons and CPU aggregation completed
+successfully. Across five non-overlapping source pairs, the original advantage
+over the strongest scalar condition did not replicate. At fixed alpha=0.3,
+beta=1.0, means +/- sample SD of task-aware mean accuracy are:
+
+| Shared convolutions | Official scalar matcher | Phase-blind fields | Group-aware |
+|---|---:|---:|---:|
+| 2/6 | 84.80 +/- 3.26% | 66.40 +/- 9.87% | 80.56 +/- 9.53% |
+| 4/6 | 59.77 +/- 6.31% | 46.89 +/- 13.18% | 58.43 +/- 4.45% |
+| 6/6 | 40.80 +/- 6.84% | 34.68 +/- 3.65% | 38.47 +/- 5.95% |
+
+For two shared convolutions, group-aware wins over scalar in 1/5 pairs. Its
+paired difference is -4.24 +/- 6.48 percentage points; on the four new pairs
+alone the mean difference is -5.74 points. Group-aware beats phase-blind fields
+in all five pairs, with a paired gain of +14.15 +/- 11.37 points. This supports
+the usefulness of right-regular alignment within the whole-field restriction,
+but does not establish an advantage over scalar ZipIt. At beta=0.125, its
+depth-two advantage over scalar is only +0.72 +/- 3.28 points (3/5 wins).
+
+The unmerged, equivalently recalibrated sources average 97.88 +/- 0.18% task
+accuracy. At depth two/beta one, group-aware retains task A 90.02% and task B
+71.09%, versus scalar 89.21% / 80.39%. Its joint accuracy is 62.97 +/- 10.24%,
+versus scalar 65.83 +/- 4.70%. Both retain useful partial-merge performance;
+neither retains the source performance under deeper sharing.
+
+The largest loss is pair 1: group-aware 65.46% versus scalar 80.38% task mean;
+on task B it drops to 55.52%, versus scalar 78.49%. Training quality is stable
+across seeds, so a useful next diagnostic is to localize representation loss
+at each of the first two convolution interfaces for this pair. No additional
+experiment is launched as part of this results check.
+
+All 120 automatic duplicate-reconstruction fixtures passed. All aggregate
+means/SDs and the saved predictions for the 15 main depth-two/beta-one
+candidates (three methods x five pairs) were independently verified. There are
+155 total validation result rows and ten unique source checkpoints.
+
+Artifacts: `results/stage1/disjoint_c4/merging_5pairs/report.md`, `summary.csv`,
+`summary.json`, and `paired_differences.json`. The initial pair below remains
+a historical result; it should not be presented as the replicated conclusion.
 
 ## Original separate-task result and next decision
 
@@ -93,9 +125,9 @@ automatic duplicate reconstruction fixtures passed. Full details and scope:
 [separate-task CNN findings](docs/disjoint-cnn-findings.md).
 
 One validation pair establishes useful partial merging, not a robust ranking
-across seeds. The requested four additional pairs are now scheduled with the
-same full comparison; inspect their aggregated results before localizing the
-loss at later interfaces. The same-task convergence pilot remains configured but
+across seeds. The four additional pairs have completed; the aggregate results above
+supersede the initial apparent group-aware advantage over scalar. The next diagnostic should
+localize the loss in the weaker group-aware pairs. The same-task convergence pilot remains configured but
 unlaunched; the user prioritized separate tasks within the small-CNN stage.
 
 For the WRN, inspect/port the actual CIFAR training recipe before running it.

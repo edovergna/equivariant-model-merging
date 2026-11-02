@@ -52,7 +52,7 @@ does not install dependencies. The official ZipIt checkout must exist at
 The original (0,10000) pair is reused. Config
 `configs/mnist/stage1_disjoint_c4_5pairs.json` declares replicates 0..4.
 The following submits exactly eight new models, four comparisons, and a CPU
-aggregation job; do not resubmit while the current jobs are active.
+aggregation job; the completed experiment can be inspected without resubmitting.
 
 ```bash
 task_source_array=$(sbatch --parsable --array=0-7%4 --job-name=equi-c4-seeds \
@@ -66,7 +66,7 @@ sbatch --partition=rome --gpus=0 --cpus-per-task=2 --mem=8G --array=0 \
   --export=ALL,TASK_STUDY_STAGE=summarize jobs/stage1_disjoint_c4.sh
 ```
 
-Current jobs: `28822816`, `28822946`, `28822951`, respectively. Source array
+Completed jobs: `28822816`, `28822946`, `28822951`, respectively. Source array
 indices 0/1 train A1/B10001, 2/3 A2/B10002, 4/5 A3/B10003, 6/7 A4/B10004.
 Each merge task writes an isolated output directory, so reports do not collide.
 The final summary reads the original result directory and all four new ones,
