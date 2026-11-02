@@ -1,0 +1,25 @@
+{
+  "training": {
+    "experiment": "mnist",
+    "models": ["eq"],
+    "group": "C4",
+    "seeds": [0, 1],
+    "epochs": 2,
+    "batch_size": 32,
+    "learning_rate": 0.00005,
+    "weight_decay": 0.00001,
+    "width_scale": 0.125,
+    "validation_size": 5000,
+    "split_seed": 20261001,
+    "train_limit": 512,
+    "validation_limit": 128,
+    "num_workers": 0,
+    "threads": 2
+  },
+  "merging": {
+    "calibration_examples": 128,
+    "recalibration_examples": 256,
+    "samples_per_batch": 512,
+    "probe_examples": 8
+  }
+}

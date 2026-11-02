@@ -15,4 +15,3 @@ checkpoints/
 jobs/slurm-*.out
 *.tex
 overleaf/
-EQUIVARIANT_MERGING_BRIEF.md
