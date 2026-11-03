@@ -12,12 +12,13 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from common.runtime import seed_everything
+from common.runtime import inference_flops, inference_latency, seed_everything
 from common.zipit_reference import official
 from experiments.mnist.disjoint_tasks import build_task_model
 from experiments.mnist.data import test_data as heldout_data, training_data
 from experiments.mnist.task_study import (
     PrefixTaskMerge,
+    SourcePair,
     collect_statistics,
     identity_maps,
     load_config,
@@ -37,6 +38,23 @@ class TaskStudyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_inference_flops_count_grouped_convolution_and_linear(self):
+        model = nn.Sequential(
+            nn.Conv2d(4, 6, 3, groups=2, bias=False), nn.Flatten(), nn.Linear(150, 5, bias=False)
+        ).eval()
+        images = torch.randn(2, 4, 7, 7)
+        expected = 2 * 2 * 6 * 25 * 2 * 9 + 2 * 2 * 150 * 5
+        self.assertEqual(inference_flops(model, images)["total"], expected)
+        with self.assertRaisesRegex(ValueError, "requires CUDA"):
+            inference_latency(model, images)
+
+    def test_known_task_routing_matches_joint_heads(self):
+        model = SourcePair([nn.Linear(4, 5), nn.Linear(4, 5)]).eval()
+        images = torch.randn(3, 4)
+        joint = model(images)
+        torch.testing.assert_close(model(images, task="a"), joint[:, :5])
+        torch.testing.assert_close(model(images, task="b"), joint[:, 5:])
 
     def test_dataset_dispatch_preserves_split_and_task_labels(self):
         dataset = TensorDataset(torch.zeros(200, 1, 29, 29), torch.arange(10).repeat(20))
@@ -90,6 +108,12 @@ class TaskStudyTests(unittest.TestCase):
                         value = images.rot90(turn, (-2, -1))
                         expected = torch.cat([source(value)] * 2, 1)
                         torch.testing.assert_close(merged(value), expected, atol=3e-5, rtol=3e-4)
+                        torch.testing.assert_close(
+                            merged(value, task="a"), expected[:, :5], atol=3e-5, rtol=3e-4
+                        )
+                        torch.testing.assert_close(
+                            merged(value, task="b"), expected[:, 5:], atol=3e-5, rtol=3e-4
+                        )
                 self.assertLess(
                     resources(merged)["parameters"], 2 * resources(expanded)["parameters"]
                 )

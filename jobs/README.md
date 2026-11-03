@@ -2,6 +2,18 @@
 
 ## Fashion-MNIST frozen validation
 
+For saved-checkpoint FLOPs and measured A100 latency (no training):
+
+```bash
+sbatch --array=0 --time=00:20:00 --job-name=equi-fashion-cost \
+  --export=ALL,TASK_STUDY_STAGE=benchmark,TASK_STUDY_CONFIG=configs/mnist/stage1_fashion_c4_5pairs.json,STAGE1_TASK_ROOT=results/stage1/fashion_c4 \
+  jobs/stage1_disjoint_c4.sh
+```
+
+This compares both-head and known-task inference, batch sizes 1/64, all five
+source pairs, and native/exported source controls. Results are written to
+`results/stage1/fashion_c4/inference_cost/gpu_<jobid>/`.
+
 See [the frozen protocol](../docs/fashion-cnn.md). Reuse the existing job with
 these exports for all three submissions:
 

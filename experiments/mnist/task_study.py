@@ -145,10 +145,11 @@ class PrefixTaskMerge(nn.Module):
             value = apply_block(self.prefix, index, value)
         return value
 
-    def forward(self, images):
+    def forward(self, images, task=None):
         shared = self.shared_features(images)
         outputs = []
-        for suffix in self.suffixes:
+        suffixes = self.suffixes if task is None else [self.suffixes[{"a": 0, "b": 1}[task]]]
+        for suffix in suffixes:
             value = shared
             if self.depth == 6:
                 value = value.index_select(1, suffix.boundary_indices)
@@ -157,7 +158,7 @@ class PrefixTaskMerge(nn.Module):
             value = suffix._pool(value, suffix.pool3_filter, 1, 0)
             value = value.reshape(len(value), suffix.fields[-1], 4, *value.shape[2:]).max(2).values
             outputs.append(suffix.fully_net(value.flatten(1)))
-        return torch.cat(outputs, dim=1)
+        return torch.cat(outputs, dim=1) if task is None else outputs[0]
 
 
 class SourcePair(nn.Module):
@@ -165,7 +166,9 @@ class SourcePair(nn.Module):
         super().__init__()
         self.sources = nn.ModuleList(sources)
 
-    def forward(self, images):
+    def forward(self, images, task=None):
+        if task is not None:
+            return self.sources[{"a": 0, "b": 1}[task]](images)
         return torch.cat([source(images) for source in self.sources], 1)
 
 
@@ -1058,6 +1061,211 @@ def summarize(input_dirs, output, expected_replicates):
     print(f"Saved {len(rows)} results for {len(seen)} pairs to {output}", flush=True)
 
 
+def benchmark(
+    config,
+    study_root,
+    output,
+    root,
+    device,
+    replicates,
+    batch_sizes=(1, 64),
+    flops_only=False,
+    warmup=10,
+    iterations=50,
+    rounds=3,
+):
+    """Measure saved Fashion-style study artifacts without fitting or recalibration."""
+    from common.runtime import inference_flops, inference_latency
+    from experiments.mnist.orbit_merging import load_orbit_maps, mixed_orbit_prefix
+
+    if output.exists():
+        raise FileExistsError(f"Choose a fresh benchmark directory: {output}")
+    if not batch_sizes or min(batch_sizes) < 1 or len(set(batch_sizes)) != len(batch_sizes):
+        raise ValueError("Need distinct positive batch sizes")
+    if not flops_only and device.type != "cuda":
+        raise ValueError("Use --flops-only on CPU; latency comparison requires one GPU")
+    output.mkdir(parents=True)
+    training = config["training"]
+    torch.set_num_threads(training["threads"])
+    seed_everything(training["split_seed"])
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    _, validation, _ = training_data(root, training)
+    images = torch.stack([validation[i][0] for i in range(max(4, max(batch_sizes)))]).to(device)
+    protocol = dict(
+        config=config,
+        selected_replicates=replicates,
+        batch_sizes=list(batch_sizes),
+        flops_only=flops_only,
+        warmup=warmup,
+        iterations=iterations,
+        rounds=rounds,
+        dtype="float32",
+        tf32=False,
+        torch_compile=False,
+        input="GPU-resident validation images; no transfers, augmentation or dataloading in timing",
+        flops="convolution and matmul only, including convolution-based antialiased pooling; multiply-add=2; excludes BN, activations, reductions, copies and indexing",
+        latency="median over synchronized wall-time rounds; CUDA event timing also retained; includes all model operations",
+        workloads={
+            "joint": "both task heads on the same image",
+            "a": "known task A only",
+            "b": "known task B only",
+        },
+        environment=environment_info(device),
+        gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+        files_sha256={},
+        candidate_order={},
+    )
+    rows = []
+
+    def load(model, checkpoint):
+        payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        if payload["config"] != config:
+            raise ValueError(f"Checkpoint configuration differs: {checkpoint}")
+        model.train()
+        model.load_state_dict(payload["state_dict"], strict=True)
+        protocol["files_sha256"][str(checkpoint.resolve())] = checkpoint_sha256(checkpoint)
+        return model.to(device).eval()
+
+    for pair in replicates:
+        baseline = study_root / "merging" / f"pair_{pair}"
+        directory = baseline / f"pair_{pair}"
+        reconstruction = study_root / "reconstruction" / f"pair_{pair}"
+        for completed in (baseline, reconstruction):
+            if not (completed / "complete.json").exists():
+                raise ValueError(f"Incomplete comparison: {completed}")
+        baseline_rows = json.loads((baseline / "results.json").read_text())
+        orbit_rows = json.loads((reconstruction / "results.json").read_text())
+        orbit_maps = load_orbit_maps(reconstruction / "maps.pt")
+        reference = next(r for r in baseline_rows if r["candidate"] == "unmerged_pair")
+        native = load(
+            SourcePair(
+                [build_task_model("eq", training["width_scale"], "C4")[0] for _ in range(2)]
+            ),
+            directory / "unmerged_pair/model.pt",
+        )
+        expanded = SourcePair(
+            [expand_equivariant_model(m, True).to(device).eval() for m in native.sources]
+        ).eval()
+        scalar = [expand_equivariant_model(m, False).to(device).eval() for m in native.sources]
+
+        def models():
+            prediction = directory / "unmerged_pair/predictions.pt"
+            yield "native_sources", 0, native, reference, prediction
+            yield "expanded_sources", 0, expanded, reference, prediction
+            for depth in config["merging"]["prefix_depths"]:
+                row = next(
+                    r
+                    for r in baseline_rows
+                    if r["candidate"] == f"official_scalar_beta1.0_depth{depth}"
+                )
+                stored = load_orbit_maps(directory / "official_scalar_beta1.0_maps.pt")
+                maps = [ZipMap(m["merge"], m["unmerge"], m["metadata"]) for m in stored]
+                path = directory / row["candidate"]
+                yield "official_scalar", depth, load(
+                    PrefixTaskMerge(scalar, maps, depth), path / "model.pt"
+                ), row, path / "predictions.pt"
+                for method in ("orbit_ward_regular", "orbit_ward_mixed"):
+                    row = next(
+                        r
+                        for r in orbit_rows
+                        if r["method"] == method and r["prefix_depth"] == depth
+                    )
+                    maps = [
+                        ZipMap(m["merge"], m["unmerge"], m["metadata"]) for m in orbit_maps[method]
+                    ]
+                    model = load(
+                        mixed_orbit_prefix(scalar, maps, depth),
+                        reconstruction / f"{row['label']}.pt",
+                    )
+                    yield method, depth, model, row, reconstruction / f"{row['label']}_predictions.pt"
+
+        candidates = list(models())
+        order = torch.randperm(
+            len(candidates), generator=torch.Generator().manual_seed(training["split_seed"] + pair)
+        ).tolist()
+        protocol["candidate_order"][str(pair)] = [
+            [candidates[i][0], candidates[i][1]] for i in order
+        ]
+        for candidate_index in order:
+            method, depth, model, metrics, prediction = candidates[candidate_index]
+            expected = torch.load(prediction, map_location=device, weights_only=True)["logits"][
+                :4, 0
+            ]
+            with torch.inference_mode():
+                actual = model(images[:4])
+                torch.testing.assert_close(actual, expected, atol=3e-5, rtol=3e-4)
+                for task in ("a", "b"):
+                    index = 0 if task == "a" else 5
+                    torch.testing.assert_close(
+                        model(images[:4], task=task), actual[:, index : index + 5]
+                    )
+            cost = resources(model)
+            for task in (None, "a", "b"):
+                forward = lambda x, model=model, task=task: model(x, task=task)
+                for size in batch_sizes:
+                    operations = inference_flops(forward, images[:size])
+                    timing = (
+                        {}
+                        if flops_only
+                        else inference_latency(forward, images[:size], warmup, iterations, rounds)
+                    )
+                    rows.append(
+                        dict(
+                            replicate=pair,
+                            method=method,
+                            prefix_depth=depth,
+                            workload=task or "joint",
+                            batch_size=size,
+                            flops_per_image=operations["total"] / size,
+                            flop_operator_counts=operations["by_operator"],
+                            mean_task_accuracy=metrics["mean_task_accuracy"],
+                            joint_accuracy=metrics["joint_accuracy"],
+                            prediction_check=True,
+                            **cost,
+                            **timing,
+                        )
+                    )
+            write_json(output / "results.json", rows)
+            write_json(output / "protocol.json", protocol)
+            print(f"Profiled pair={pair} {method} depth={depth}", flush=True)
+    write_json(output / "protocol.json", protocol)
+    lines = [
+        "# Inference cost of saved merged CNNs",
+        "",
+        "Conv/matmul MFLOPs count multiply-add as two. Latency includes normalization, pooling, indexing and copies; resident-input FP32 eager inference. Each model uses the median across timing rounds; the table averages those values across source pairs. Joint computes both heads; known-task workloads route only one suffix/source.",
+        "",
+        "| Workload | Batch | Method | Shared convs | MFLOPs/image | FLOP saving vs native | Mean batch latency (ms) | Speedup vs native |",
+        "|---|---:|---|---:|---:|---:|---:|---:|",
+    ]
+    for task in ("joint", "a", "b"):
+        for size in batch_sizes:
+            selected = [r for r in rows if r["workload"] == task and r["batch_size"] == size]
+            reference = [r for r in selected if r["method"] == "native_sources"]
+            reference_flops = statistics.mean(r["flops_per_image"] for r in reference)
+            reference_time = (
+                statistics.mean(r["wall_ms"] for r in reference) if not flops_only else None
+            )
+            for method, depth in dict.fromkeys((r["method"], r["prefix_depth"]) for r in selected):
+                group = [
+                    r for r in selected if r["method"] == method and r["prefix_depth"] == depth
+                ]
+                flops = statistics.mean(r["flops_per_image"] for r in group)
+                latency = statistics.mean(r["wall_ms"] for r in group) if not flops_only else None
+                timed = (
+                    f"{latency:.4f} | {reference_time/latency:.3f}x"
+                    if latency is not None
+                    else "pending | pending"
+                )
+                lines.append(
+                    f"| {task} | {size} | {method} | {depth}/6 | {flops/1e6:.4f} | {100*(1-flops/reference_flops):.2f}% | {timed} |"
+                )
+    (output / "report.md").write_text("\n".join(lines) + "\n")
+    write_json(
+        output / "complete.json", dict(rows=len(rows), pairs=len(replicates), flops_only=flops_only)
+    )
+
+
 def load_config(path):
     config = json.loads(path.read_text())
     if set(config) != {"training", "merging"}:
@@ -1099,7 +1307,13 @@ def load_config(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("train", "merge", "summarize", "diagnose"))
+    parser.add_argument("command", choices=("train", "merge", "summarize", "diagnose", "benchmark"))
+    parser.add_argument("--study-root", type=Path, help="completed study root for benchmarking")
+    parser.add_argument("--batch-sizes", type=int, nargs="+", default=[1, 64])
+    parser.add_argument("--flops-only", action="store_true")
+    parser.add_argument("--warmup", type=int, default=10)
+    parser.add_argument("--iterations", type=int, default=50)
+    parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--task", choices=("a", "b"))
     parser.add_argument(
@@ -1139,6 +1353,23 @@ def main():
     args = parser.parse_args()
     config = load_config(args.config)
     replicates = selected_replicates(config, args.replicates)
+    if args.command == "benchmark":
+        if args.study_root is None:
+            parser.error("benchmark requires --study-root")
+        benchmark(
+            config,
+            args.study_root,
+            args.output_dir,
+            args.data_root,
+            select_device(args.device),
+            replicates,
+            args.batch_sizes,
+            args.flops_only,
+            args.warmup,
+            args.iterations,
+            args.rounds,
+        )
+        return
     if args.command == "diagnose":
         if len(replicates) != 1:
             parser.error("diagnose requires exactly one --replicates ID")

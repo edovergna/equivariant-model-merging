@@ -20,7 +20,12 @@ source "${ENV_DIR}/bin/activate"
 cd "${REPO_DIR}"
 export OMP_NUM_THREADS=4
 python -m unittest discover -s tests -p 'test_task_study.py' -v
-if [[ "${STUDY_STAGE}" == train-all-pairs ]]; then
+if [[ "${STUDY_STAGE}" == benchmark ]]; then
+    python -m experiments.mnist.task_study benchmark \
+        --config "${STUDY_CONFIG}" --study-root "${STUDY_ROOT}" \
+        --output-dir "${STUDY_ROOT}/inference_cost/gpu_${SLURM_JOB_ID}" \
+        --batch-sizes 1 64 --warmup 10 --iterations 50 --rounds 3 --device cuda
+elif [[ "${STUDY_STAGE}" == train-all-pairs ]]; then
     TASK_INDEX="${SLURM_ARRAY_TASK_ID:?}"
     if (( TASK_INDEX < 0 || TASK_INDEX > 9 )); then
         echo "Expected training array indices 0..9" >&2; exit 2

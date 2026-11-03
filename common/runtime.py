@@ -6,6 +6,8 @@ from pathlib import Path
 import platform
 import random
 import subprocess
+import statistics
+import time
 
 import numpy as np
 import torch
@@ -19,6 +21,46 @@ def select_device(requested):
     if not available.get(requested, False):
         raise ValueError(f"Requested device {requested!r} is unavailable; availability: {available}")
     return torch.device(requested)
+
+
+@torch.inference_mode()
+def inference_flops(forward, images):
+    """Convolution/matmul FLOPs (2 per multiply-add); excludes other operations."""
+    from torch.utils.flop_counter import FlopCounterMode
+
+    # Exclude cold initialization/filter expansion from steady-state inference.
+    forward(images)
+    with FlopCounterMode(display=False) as counter:
+        forward(images)
+    return dict(total=counter.get_total_flops(),
+                by_operator={str(k): v for k, v in counter.flop_counts["Global"].items()})
+
+
+@torch.inference_mode()
+def inference_latency(forward, images, warmup=10, iterations=50, rounds=3):
+    """Resident-input eager latency; CUDA events and synchronized wall time."""
+    if min(warmup, iterations, rounds) < 1:
+        raise ValueError("Warmup, iterations and rounds must be positive")
+    if images.device.type != "cuda":
+        raise ValueError("GPU latency measurement requires CUDA inputs")
+    for _ in range(warmup):
+        forward(images)
+    wall, stream = [], []
+    for _ in range(rounds):
+        torch.cuda.synchronize(images.device)
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        started = time.perf_counter()
+        start.record()
+        for _ in range(iterations):
+            forward(images)
+        end.record()
+        end.synchronize()
+        wall.append(1000 * (time.perf_counter() - started) / iterations)
+        stream.append(start.elapsed_time(end) / iterations)
+    return dict(wall_ms=statistics.median(wall), cuda_ms=statistics.median(stream),
+                wall_ms_rounds=wall, cuda_ms_rounds=stream,
+                images_per_second=1000 * len(images) / statistics.median(wall))
 
 
 def seed_everything(seed):

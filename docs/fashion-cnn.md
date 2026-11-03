@@ -48,6 +48,49 @@ Receipt: `summary/verification.json`. The main table is
 `results/stage1/fashion_c4/summary/comparison.md`. No new jobs are launched
 as part of this results check. Held-out test performance remains unevaluated.
 
+## Inference FLOPs and latency
+
+Accuracy loss and the cost of deeper sharing should be judged against the
+scalar control at the same compute budget. These are standard merging
+trade-offs; they do not by themselves establish a failure specific to the
+equivariant method. ZipIt motivates partial merging because features become
+less correlated in later layers: [paper, Section 1](https://arxiv.org/abs/2305.03053).
+
+Measured on loaded pair-0 checkpoints, with predictions checked against saved
+outputs. Scalar, regular and mixed merges have identical convolution/matmul
+counts at each depth. These counts do not depend on learned weights or orbit
+ordering; the GPU job repeats the measurement on every pair.
+
+| Shared convolutions | Both task outputs, MFLOPs/image | Reduction versus both sources |
+|---|---:|---:|
+| Unmerged pair | 253.5646 | 0.00% |
+| 2/6 | 215.6890 | 14.94% |
+| 4/6 | 157.0474 | 38.06% |
+| 6/6 | 126.7882 | 50.00% |
+
+For a **known task with only its suffix/head executed**, every merged depth
+and its original single-specialist baseline takes **126.7823 MFLOPs/image**.
+There is no arithmetic reduction for that workload at the current widths.
+This distinction matters when interpreting speed benefits. Native steerable
+and exported source implementations also have equal convolution FLOPs despite
+different parameter storage.
+
+Convention: multiply-add is two FLOPs; learned and fixed antialiased
+convolutions plus linear layers are counted. BN, activations, maxima, masking,
+indexing and copies are excluded from this arithmetic counter. GPU latency
+includes those operations, using already resident FP32 inputs, TF32 disabled,
+eager execution, ten warmups, 50 forwards per round and three rounds. CUDA
+events and synchronized wall times are retained. Batch sizes are 1 and 64;
+all five pairs compare native and exported unmerged sources, scalar ZipIt,
+and regular/mixed reconstruction at depths 2/4/6. Candidate order is shuffled
+reproducibly within each pair. Known-task routes are checked against the
+corresponding joint-output slices. No fitting or BN reset is performed.
+
+CPU counts: `results/stage1/fashion_c4/inference_cost/flops_pair0/`.
+GPU outputs use `inference_cost/gpu_<jobid>/`; latency remains unmeasured
+until that benchmark completes. The cost command is part of the existing
+task runner, with shared counting/timing helpers in `common/runtime.py`.
+
 ## Frozen protocol
 
 - Fashion-MNIST's 60,000 training images use the same fixed stratified
