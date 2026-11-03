@@ -21,6 +21,7 @@ from experiments.mnist.orbit_merging import (
     quotient_action,
     quotient_actions,
     reachable,
+    scalar_ward,
     summarize_comparison,
 )
 from experiments.mnist.task_study import identity_maps
@@ -31,6 +32,50 @@ class OrbitMergingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_scalar_ward_greedily_minimizes_exact_standardized_reconstruction(self):
+        torch.manual_seed(54)
+        x = torch.randn(60, 8, dtype=torch.float64)
+        z = (x - x.mean(0)) / x.std(0)
+        mapping = scalar_ward(torch.corrcoef(x.T), 4)
+        clusters = [[i] for i in range(8)]
+
+        def error(partition):
+            return sum(
+                float((z[:, c] - z[:, c].mean(1, keepdim=True)).square().sum() / 59)
+                for c in partition
+            )
+
+        for step in mapping.metadata["history"]:
+            before = error(clusters)
+            candidates = []
+            for i in range(len(clusters)):
+                for j in range(i + 1, len(clusters)):
+                    proposal = [c for k, c in enumerate(clusters) if k not in (i, j)]
+                    proposal.append(clusters[i] + clusters[j])
+                    candidates.append(error(proposal) - before)
+            left, right = clusters.index(step["left"]), clusters.index(step["right"])
+            clusters[left] += clusters[right]
+            clusters.pop(right)
+            delta = error(clusters) - before
+            self.assertAlmostEqual(delta, min(candidates), places=10)
+            self.assertAlmostEqual(delta, step["delta_standardized_sse"], places=10)
+        torch.testing.assert_close(mapping.merge @ mapping.unmerge, torch.eye(4))
+        self.assertAlmostEqual(
+            error(clusters),
+            sum(h["delta_standardized_sse"] for h in mapping.metadata["history"]),
+            places=10,
+        )
+
+    def test_scalar_ward_duplicate_recovery_and_unconstrained_partition(self):
+        torch.manual_seed(91)
+        x = torch.randn(100, 8)
+        duplicate = torch.cat([x, x], 1)
+        mapping = scalar_ward(torch.corrcoef(duplicate.T), 8)
+        torch.testing.assert_close(duplicate @ mapping.merge.T @ mapping.unmerge.T, duplicate)
+        unstructured = scalar_ward(torch.corrcoef(x.T), 7)
+        with self.assertRaisesRegex(ValueError, "no consistent"):
+            quotient_actions(unstructured.unmerge, "D4")
 
     def test_d4_requires_reflection_closure_as_well_as_rotations(self):
         clusters = [[0, 2], [1, 3], [4], [5], [6], [7]]
@@ -175,6 +220,27 @@ class OrbitMergingTests(unittest.TestCase):
             result = json.loads((baseline / "comparison.json").read_text())
             self.assertAlmostEqual(result["paired_differences"][0]["task_mean_delta_pp"], 5.0)
             self.assertEqual(len(result["summary"]), 5)
+            scalar = Path(temporary) / "scalar"
+            scalar.mkdir()
+            scalar_row = dict(variants[0], method="ward_scalar", mean_task_accuracy=0.61)
+            for name, value in (
+                ("protocol.json", protocol),
+                ("results.json", [scalar_row]),
+                ("complete.json", {"rows": 1, "test_evaluated": False}),
+            ):
+                (scalar / name).write_text(json.dumps(value))
+            summarize_comparison(baseline, [orbit], [scalar], confirmatory_replicates=[0])
+            result = json.loads((baseline / "comparison.json").read_text())
+            control = next(
+                r
+                for r in result["paired_differences"]
+                if r["method"] == "orbit_ward_regular" and r["baseline"] == "ward_scalar"
+            )
+            self.assertAlmostEqual(control["task_mean_delta_pp"], 4.0)
+            self.assertAlmostEqual(control["confirmatory"]["task_mean_delta_pp"], 4.0)
+            self.assertEqual(result["confirmatory_replicates"], [0])
+            with self.assertRaisesRegex(ValueError, "Duplicate reconstruction"):
+                summarize_comparison(baseline, [orbit], [scalar, scalar])
             protocol["sources"][0]["sha256"] = "wrong-source"
             (orbit / "protocol.json").write_text(json.dumps(protocol))
             with self.assertRaisesRegex(ValueError, "sources or calibration"):

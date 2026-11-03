@@ -327,7 +327,7 @@ def map_checks(maps, fields, require_equivariant, group_name="C4"):
     return result
 
 
-def automatic_duplicate_audit(records, alpha, betas, group_name="C4"):
+def automatic_duplicate_audit(records, alpha, betas, group_name="C4", matching=None):
     """Measure official automatic self-matching separately from the oracle gate.
 
     Raw second moments expose loss even in nonzero constant coordinates, for
@@ -347,9 +347,13 @@ def automatic_duplicate_audit(records, alpha, betas, group_name="C4"):
                     count=record["count"],
                 )
                 score, _, diagnostic = similarities(duplicate, group_name)
-                m, u = functions["match_tensors_zipit"](
-                    {"cossim": score.clone()}, r=0.5, a=alpha, b=beta
-                )
+                if matching is None:
+                    m, u = functions["match_tensors_zipit"](
+                        {"cossim": score.clone()}, r=0.5, a=alpha, b=beta
+                    )
+                else:
+                    mapping = matching(score, width)
+                    m, u = mapping.merge, mapping.unmerge
                 error = torch.eye(2 * width, dtype=torch.float64) - u.double() @ m.double()
                 numerator = torch.trace(error @ duplicate["product"] @ error.T).clamp_min(0)
                 denominator = duplicate["product"].diag().sum().clamp_min(1e-30)
@@ -1355,7 +1359,7 @@ def main():
     parser.add_argument(
         "--orbit-replication",
         action="store_true",
-        help="evaluate only the two frozen Ward two-convolution shared-prefix variants",
+        help="evaluate the selected frozen Ward variants at shared-prefix depths",
     )
     parser.add_argument(
         "--replicates",
@@ -1370,6 +1374,12 @@ def main():
         "--orbit-reference", type=Path, help="reuse frozen maps from a completed orbit run"
     )
     parser.add_argument(
+        "--ward-methods",
+        nargs="+",
+        choices=("ward_scalar", "orbit_ward_regular", "orbit_ward_mixed"),
+        help="Ward variants to evaluate; defaults to the two group-aware variants",
+    )
+    parser.add_argument(
         "--baseline-dir", type=Path, help="completed scalar/whole-field comparison for diagnose"
     )
     parser.add_argument(
@@ -1377,6 +1387,18 @@ def main():
     )
     parser.add_argument(
         "--orbit-input-dirs", type=Path, nargs="+", help="include frozen reconstruction comparisons"
+    )
+    parser.add_argument(
+        "--scalar-input-dirs",
+        type=Path,
+        nargs="+",
+        help="separate scalar-Ward controls on already completed pairs",
+    )
+    parser.add_argument(
+        "--confirmatory-replicates",
+        type=int,
+        nargs="+",
+        help="prespecified new cohort to report separately",
     )
     parser.add_argument(
         "--source-dir", type=Path, default=ROOT / "results/stage1/disjoint_c4/sources"
@@ -1422,6 +1444,7 @@ def main():
             0,
             replication=True,
             depths=[2, 4, 6],
+            ward_methods=args.ward_methods,
         )
         summarize([output / "merging"], output / "summary", [0])
         summarize_comparison(output / "summary", [output / "reconstruction"])
@@ -1471,6 +1494,7 @@ def main():
             replication=args.orbit_replication,
             depths=args.orbit_depths,
             reference=args.orbit_reference,
+            ward_methods=args.ward_methods,
         )
         return
     if args.command == "summarize":
@@ -1480,7 +1504,12 @@ def main():
         if args.orbit_input_dirs:
             from experiments.mnist.orbit_merging import summarize_comparison
 
-            summarize_comparison(args.output_dir, args.orbit_input_dirs)
+            summarize_comparison(
+                args.output_dir,
+                args.orbit_input_dirs,
+                scalar_dirs=args.scalar_input_dirs or (),
+                confirmatory_replicates=args.confirmatory_replicates or (),
+            )
         return
     device = select_device(args.device)
     if args.command == "train":

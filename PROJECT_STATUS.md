@@ -26,6 +26,13 @@ and actual compactness are separate checks.
 
 ## D4 validation complete
 
+Follow-up authorized: scalar Ward on the existing five pairs, plus ten new
+independent pairs (A seeds 5–14, B 10005–10014). Group-aware matching is
+frozen. All 15 pairs and the new ten are reported separately with paired
+intervals. Full prespecified design: [confirmation study](docs/d4-confirmation.md).
+The scalar control passed a real saved-source smoke at depths 2/4/6;
+its automatic duplicate audit is separate from execution success.
+
 All D4 jobs completed: smoke 28862912, ten sources 28862918, five comparisons
 28862920, summary 28862922 and GPU cost 28862924. Five-pair task means at
 2/4/6 shared convolutions are scalar 69.81/47.02/41.72%, regular reconstruction

@@ -5,6 +5,15 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
+## Active validation: scalar Ward and 15 independent D4 pairs
+
+The user requested a scalar reconstruction control on existing checkpoints
+and ten additional D4 Fashion-MNIST pairs. The fixed plan preserves all
+training/matching hyperparameters and reports both all 15 pairs and the ten
+new pairs separately. See [the design](docs/d4-confirmation.md). Outputs use
+`summary_control_5pairs/` and `summary_15pairs/` under the existing D4 root;
+the original five-pair results remain unchanged.
+
 ## Latest results: D4 Fashion-MNIST
 
 The current reconstruction matcher and shared-network adapter now support

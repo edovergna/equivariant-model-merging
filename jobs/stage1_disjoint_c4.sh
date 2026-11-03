@@ -14,6 +14,10 @@ ENV_DIR="${EQUI_MM_ENV:-${HOME}/.venvs/equi-mm}"
 STUDY_ROOT="${STAGE1_TASK_ROOT:-results/stage1/disjoint_c4}"
 STUDY_STAGE="${TASK_STUDY_STAGE:-train}"
 STUDY_CONFIG="${TASK_STUDY_CONFIG:-configs/mnist/stage1_disjoint_c4_5pairs.json}"
+WARD_ARGS=()
+if [[ "${TASK_STUDY_SCALAR_WARD:-0}" == 1 ]]; then
+    WARD_ARGS=(--ward-methods ward_scalar orbit_ward_regular orbit_ward_mixed)
+fi
 module purge
 module load 2023 Python/3.11.3-GCCcore-12.3.0
 source "${ENV_DIR}/bin/activate"
@@ -30,10 +34,34 @@ elif [[ "${STUDY_STAGE}" == benchmark ]]; then
         --config "${STUDY_CONFIG}" --study-root "${STUDY_ROOT}" \
         --output-dir "${STUDY_ROOT}/inference_cost/gpu_${SLURM_JOB_ID}" \
         --batch-sizes 1 64 --warmup 10 --iterations 50 --rounds 3 --device cuda
+elif [[ "${STUDY_STAGE}" == scalar-ward ]]; then
+    python -m unittest discover -s tests -p 'test_orbit_merging.py' -v
+    REPLICATE="${SLURM_ARRAY_TASK_ID:?}"
+    python -m experiments.mnist.task_study diagnose \
+        --config "${STUDY_CONFIG}" --replicates "${REPLICATE}" \
+        --orbit-replication --orbit-depths 2 4 6 --ward-methods ward_scalar \
+        --baseline-dir "${STUDY_ROOT}/merging/pair_${REPLICATE}" \
+        --source-dir "${STUDY_ROOT}/sources" \
+        --output-dir "${STUDY_ROOT}/scalar_ward/pair_${REPLICATE}" --device cuda
+elif [[ "${STUDY_STAGE}" == summarize-control ]]; then
+    python -m experiments.mnist.task_study summarize \
+        --config "${STUDY_CONFIG}" --replicates 0 1 2 3 4 \
+        --input-dirs "${STUDY_ROOT}"/merging/pair_{0..4} \
+        --orbit-input-dirs "${STUDY_ROOT}"/reconstruction/pair_{0..4} \
+        --scalar-input-dirs "${STUDY_ROOT}"/scalar_ward/pair_{0..4} \
+        --output-dir "${STUDY_ROOT}/summary_control_5pairs"
+elif [[ "${STUDY_STAGE}" == summarize-expanded ]]; then
+    python -m experiments.mnist.task_study summarize \
+        --config "${STUDY_CONFIG}" \
+        --input-dirs "${STUDY_ROOT}"/merging/pair_{0..14} \
+        --orbit-input-dirs "${STUDY_ROOT}"/reconstruction/pair_{0..14} \
+        --scalar-input-dirs "${STUDY_ROOT}"/scalar_ward/pair_{0..4} \
+        --confirmatory-replicates {5..14} \
+        --output-dir "${STUDY_ROOT}/summary_15pairs"
 elif [[ "${STUDY_STAGE}" == train-all-pairs ]]; then
     TASK_INDEX="${SLURM_ARRAY_TASK_ID:?}"
-    if (( TASK_INDEX < 0 || TASK_INDEX > 9 )); then
-        echo "Expected training array indices 0..9" >&2; exit 2
+    if (( TASK_INDEX < 0 )); then
+        echo "Expected nonnegative training array index" >&2; exit 2
     fi
     REPLICATE=$(( TASK_INDEX / 2 ))
     if (( TASK_INDEX % 2 == 0 )); then TASK=a; else TASK=b; fi
@@ -43,14 +71,14 @@ elif [[ "${STUDY_STAGE}" == train-all-pairs ]]; then
 elif [[ "${STUDY_STAGE}" == compare-all-pairs ]]; then
     python -m unittest discover -s tests -p 'test_orbit_merging.py' -v
     REPLICATE="${SLURM_ARRAY_TASK_ID:?}"
-    case "${REPLICATE}" in 0|1|2|3|4) ;; *) echo "Expected pair 0..4" >&2; exit 2 ;; esac
+    if (( REPLICATE < 0 )); then echo "Expected nonnegative pair ID" >&2; exit 2; fi
     BASELINE="${STUDY_ROOT}/merging/pair_${REPLICATE}"
     python -m experiments.mnist.task_study merge \
         --config "${STUDY_CONFIG}" --replicates "${REPLICATE}" \
         --source-dir "${STUDY_ROOT}/sources" --output-dir "${BASELINE}" --device cuda
     python -m experiments.mnist.task_study diagnose \
         --config "${STUDY_CONFIG}" --replicates "${REPLICATE}" \
-        --orbit-replication --orbit-depths 2 4 6 --baseline-dir "${BASELINE}" \
+        --orbit-replication --orbit-depths 2 4 6 "${WARD_ARGS[@]}" --baseline-dir "${BASELINE}" \
         --source-dir "${STUDY_ROOT}/sources" \
         --output-dir "${STUDY_ROOT}/reconstruction/pair_${REPLICATE}" --device cuda
 elif [[ "${STUDY_STAGE}" == summarize-all-pairs ]]; then

@@ -91,6 +91,14 @@ class TaskStudyTests(unittest.TestCase):
         fashion["training"].pop("dataset")
         self.assertEqual(mnist, fashion)
 
+    def test_fifteen_pair_recipe_preserves_all_hyperparameters(self):
+        root = Path(__file__).resolve().parents[1] / "configs/mnist"
+        previous = load_config(root / "stage1_fashion_d4_5pairs.json")
+        expanded = load_config(root / "stage1_fashion_d4_15pairs.json")
+        self.assertEqual(expanded["training"].pop("seeds"), list(range(15)))
+        previous["training"].pop("seeds")
+        self.assertEqual(previous, expanded)
+
     def test_duplicate_prefix_transport_and_parameter_removal(self):
         for tied in (True, False):
             seed_everything(4)

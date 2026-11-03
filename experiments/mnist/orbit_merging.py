@@ -39,7 +39,7 @@ def load_orbit_maps(path):
     return plain(value)
 
 
-def summarize_comparison(baseline, orbit_dirs):
+def summarize_comparison(baseline, orbit_dirs, scalar_dirs=(), confirmatory_replicates=()):
     """Join completed baselines and frozen reconstruction runs by source pair."""
     import json
     import statistics
@@ -59,16 +59,20 @@ def summarize_comparison(baseline, orbit_dirs):
     source_records = {}
     for row in rows:
         source_records.setdefault(row["replicate"], row["source_records"])
-    seen = set()
+    seen, coverage_by_pair = set(), {}
+    scalar_recovery = []
     expected_depths = protocol["config"]["merging"]["prefix_depths"]
-    methods = ("orbit_ward_regular", "orbit_ward_mixed")
-    for directory in orbit_dirs:
+    allowed = {"ward_scalar", "orbit_ward_regular", "orbit_ward_mixed"}
+    for directory in (*orbit_dirs, *scalar_dirs):
         current = json.loads((directory / "protocol.json").read_text())
         complete = json.loads((directory / "complete.json").read_text())
         values = json.loads((directory / "results.json").read_text())
         pair = current["replicate"]
-        if pair in seen or pair not in source_records:
-            raise ValueError("Duplicate or unknown reconstruction source pair")
+        audit_path = directory / "scalar_duplicate_checks.json"
+        if audit_path.exists():
+            scalar_recovery.append(dict(replicate=pair, **json.loads(audit_path.read_text())))
+        if pair not in source_records:
+            raise ValueError("Unknown reconstruction source pair")
         if (
             not same_training_recipe(current["config"]["training"], protocol["config"]["training"])
             or current["config"]["merging"] != protocol["config"]["merging"]
@@ -81,9 +85,16 @@ def summarize_comparison(baseline, orbit_dirs):
         ] or current["calibration_indices"] != protocol["calibration_indices"]:
             raise ValueError("Reconstruction sources or calibration differ from baseline")
         coverage = {(r["method"], r["prefix_depth"]) for r in values}
-        expected = {(m, d) for m in methods for d in expected_depths}
-        if coverage != expected or len(values) != len(expected) or complete["rows"] != len(values):
+        if (
+            len(coverage) != len(values)
+            or complete["rows"] != len(values)
+            or any(m not in allowed or d not in expected_depths for m, d in coverage)
+        ):
             raise ValueError("Incomplete reconstruction depth comparison")
+        previous = coverage_by_pair.setdefault(pair, set())
+        if previous & coverage:
+            raise ValueError("Duplicate reconstruction condition for a source pair")
+        previous.update(coverage)
         for row in values:
             if row["kind"] != "shared" or not row["strict_reload_passed"]:
                 raise ValueError("Expected verified actual shared-prefix models")
@@ -99,6 +110,15 @@ def summarize_comparison(baseline, orbit_dirs):
         seen.add(pair)
     if seen != set(source_records):
         raise ValueError("Missing reconstruction source pairs")
+    methods = ("orbit_ward_regular", "orbit_ward_mixed")
+    if any("ward_scalar" == m for c in coverage_by_pair.values() for m, _ in c):
+        methods += ("ward_scalar",)
+    expected = {(m, d) for m in methods for d in expected_depths}
+    if any(c != expected for c in coverage_by_pair.values()):
+        raise ValueError("Incomplete reconstruction depth comparison")
+    confirmatory = set(confirmatory_replicates)
+    if not confirmatory <= seen:
+        raise ValueError("Confirmatory IDs must be included source pairs")
     groups = defaultdict(list)
     for row in rows:
         key = (row["method"], row["prefix_depth"], row.get("beta"), row["batch_norm_policy"])
@@ -123,32 +143,74 @@ def summarize_comparison(baseline, orbit_dirs):
                 mean=statistics.mean(r[metric] for r in values),
                 sd=statistics.stdev(r[metric] for r in values) if len(values) > 1 else 0.0,
             )
+        fresh = [r for r in values if r["replicate"] in confirmatory]
+        entry["confirmatory"] = (
+            dict(
+                pairs=len(fresh),
+                **{
+                    metric: dict(
+                        mean=statistics.mean(r[metric] for r in fresh),
+                        sd=statistics.stdev(r[metric] for r in fresh) if len(fresh) > 1 else 0.0,
+                    )
+                    for metric in metrics
+                },
+            )
+            if fresh
+            else None
+        )
         aggregate.append(entry)
+    from scipy.stats import t as student_t
+
+    def paired_moments(deltas):
+        values = [d["delta_pp"] for d in deltas]
+        mean = statistics.mean(values)
+        sd = statistics.stdev(values) if len(values) > 1 else 0.0
+        radius = (
+            student_t.ppf(0.975, len(values) - 1) * sd / np.sqrt(len(values))
+            if len(values) > 1
+            else None
+        )
+        return dict(
+            pairs=len(values),
+            task_mean_delta_pp=mean,
+            sample_sd_pp=sd,
+            wins=sum(v > 0 for v in values),
+            ci95_pp=[mean - radius, mean + radius] if radius is not None else None,
+            pair_differences=deltas,
+        )
+
+    comparisons = [(m, "official_scalar") for m in methods]
+    if "ward_scalar" in methods:
+        comparisons += [(m, "ward_scalar") for m in methods if m != "ward_scalar"]
     differences = []
     for depth in expected_depths:
-        scalar = {
-            r["replicate"]: r
-            for r in rows
-            if r["method"] == "official_scalar"
-            and r["prefix_depth"] == depth
-            and r.get("beta") == 1.0
-        }
-        if set(scalar) != seen:
-            raise ValueError("Missing frozen beta=1 scalar reference")
-        for method in methods:
-            values = [
-                100 * (r["mean_task_accuracy"] - scalar[r["replicate"]]["mean_task_accuracy"])
+        for method, reference_name in comparisons:
+            reference = {
+                r["replicate"]: r
+                for r in rows
+                if r["method"] == reference_name
+                and r["prefix_depth"] == depth
+                and r.get("beta") == (1.0 if reference_name == "official_scalar" else None)
+            }
+            if set(reference) != seen:
+                raise ValueError("Missing frozen scalar reference")
+            deltas = [
+                dict(
+                    replicate=r["replicate"],
+                    delta_pp=100
+                    * (r["mean_task_accuracy"] - reference[r["replicate"]]["mean_task_accuracy"]),
+                )
                 for r in rows
                 if r["method"] == method and r["prefix_depth"] == depth
             ]
+            fresh = [d for d in deltas if d["replicate"] in confirmatory]
             differences.append(
                 dict(
                     method=method,
+                    baseline=reference_name,
                     prefix_depth=depth,
-                    pairs=len(values),
-                    task_mean_delta_pp=statistics.mean(values),
-                    sample_sd_pp=statistics.stdev(values) if len(values) > 1 else 0.0,
-                    wins=sum(v > 0 for v in values),
+                    **paired_moments(deltas),
+                    confirmatory=paired_moments(fresh) if fresh else None,
                 )
             )
     recovery = []
@@ -168,7 +230,14 @@ def summarize_comparison(baseline, orbit_dirs):
     write_json(baseline / "comparison_rows.json", rows)
     write_json(
         baseline / "comparison.json",
-        dict(summary=aggregate, paired_differences=differences, official_duplicate_audits=recovery),
+        dict(
+            summary=aggregate,
+            paired_differences=differences,
+            official_duplicate_audits=recovery,
+            scalar_ward_duplicate_audits=scalar_recovery,
+            confirmatory_replicates=sorted(confirmatory),
+            uncertainty="paired Student-t 95% intervals across independent source pairs on one fixed data split; normal-difference approximation",
+        ),
     )
     lines = [
         "# Frozen scalar and equivariant reconstruction comparison",
@@ -197,6 +266,52 @@ def summarize_comparison(baseline, orbit_dirs):
         "Scalar/old field primary conditions use beta=1; beta=0.125, custom-scalar, unmerged sources and weight averaging are retained in comparison.json. Reconstruction rules have no alpha/beta penalty. Shared widths, source checkpoints and training-only calibration/BN policy are matched. Expanded filters do not establish native storage or latency savings.",
         "",
     ]
+    if confirmatory:
+        lines += [
+            "Primary condition: two shared convolutions, mixed reconstruction versus official scalar and versus scalar Ward. New pairs were fixed in advance; no optional stopping. Initial pairs and the independent confirmatory cohort are also reported separately.",
+            "",
+        ]
+        lines += [
+            "Independent new-cohort validation results:",
+            "",
+            "| Depth | Method | New pairs | Task mean +/- SD | Joint +/- SD |",
+            "|---|---|---:|---:|---:|",
+        ]
+        for depth in expected_depths:
+            for method in primary:
+                r = next(
+                    r
+                    for r in aggregate
+                    if r["method"] == method
+                    and r["prefix_depth"] == depth
+                    and r["beta"] == (None if method in methods else 1.0)
+                )["confirmatory"]
+                mean, joint = r["mean_task_accuracy"], r["joint_accuracy"]
+                lines.append(
+                    f"| {depth}/6 | {method} | {r['pairs']} | {100*mean['mean']:.2f} +/- {100*mean['sd']:.2f}% | {100*joint['mean']:.2f} +/- {100*joint['sd']:.2f}% |"
+                )
+        lines.append("")
+    lines += [
+        "Paired differences in percentage points; Student-t 95% intervals assume approximately normal seed-pair differences on the fixed split.",
+        "",
+        "| Depth | Method | Baseline | All-pair mean [95% CI] | Wins | New-cohort mean [95% CI] |",
+        "|---|---|---|---:|---:|---:|",
+    ]
+
+    def interval_text(r):
+        ci = r["ci95_pp"]
+        return (
+            f"{r['task_mean_delta_pp']:+.2f} [{ci[0]:+.2f}, {ci[1]:+.2f}]"
+            if ci is not None
+            else f"{r['task_mean_delta_pp']:+.2f}"
+        )
+
+    for r in differences:
+        fresh = interval_text(r["confirmatory"]) if r["confirmatory"] else "n/a"
+        lines.append(
+            f"| {r['prefix_depth']}/6 | {r['method']} | {r['baseline']} | {interval_text(r)} | {r['wins']}/{r['pairs']} | {fresh} |"
+        )
+    lines.append("")
     if recovery:
         fixtures = sum(r["fixtures"] for r in recovery)
         failed = sum(len(r["failed"]) for r in recovery)
@@ -211,6 +326,13 @@ def summarize_comparison(baseline, orbit_dirs):
         ]
     else:
         lines += ["Automatic duplicate-recovery audit records were unavailable to this join.", ""]
+    if "ward_scalar" in methods:
+        total = sum(len(a["fixtures"]) for a in scalar_recovery)
+        passed = sum(r["recovery_passed"] for a in scalar_recovery for r in a["fixtures"])
+        lines += [
+            f"Scalar Ward duplicate recovery: {passed}/{total} passed; audit coverage {len(scalar_recovery)}/{len(seen)} source pairs. Incomplete or failed audits do not count as passed controls.",
+            "",
+        ]
     (baseline / "comparison.md").write_text("\n".join(lines))
     write_json(
         baseline / "comparison_complete.json",
@@ -291,6 +413,55 @@ def reachable(n1, n2, n4, target):
                 continue
             return True
     return False
+
+
+def scalar_ward(correlation, target):
+    """The same standardized Ward objective, with unrestricted pair merges."""
+    products = correlation.detach().double().cpu().numpy().copy()
+    width = len(products)
+    if products.shape != (width, width) or not 0 < target <= width:
+        raise ValueError("Expected a square correlation matrix and valid target")
+    clusters = [np.array([i]) for i in range(width)]
+    history = []
+    while len(clusters) > target:
+        sizes = np.array([len(c) for c in clusters])
+        diagonal = np.diag(products)
+        # E_after - E_before for joining two cluster centroids.
+        loss = (diagonal / sizes)[:, None] + (diagonal / sizes)[None, :]
+        loss -= (diagonal[:, None] + diagonal[None, :] + 2 * products) / (
+            sizes[:, None] + sizes[None, :]
+        )
+        lefts, rights = np.triu_indices(len(clusters), 1)
+        selected = np.argmin(loss[lefts, rights])
+        left, right = int(lefts[selected]), int(rights[selected])
+        history.append(
+            dict(
+                delta_standardized_sse=float(loss[left, right]),
+                coordinate_reduction=1,
+                left=clusters[left].tolist(),
+                right=clusters[right].tolist(),
+            )
+        )
+        clusters[left] = np.concatenate((clusters[left], clusters[right]))
+        clusters.pop(right)
+        products[left, :] += products[right, :]
+        products[:, left] += products[:, right]
+        keep = np.arange(len(products)) != right
+        products = products[np.ix_(keep, keep)]
+    u = torch.zeros(width, target)
+    for k, members in enumerate(clusters):
+        u[members, k] = 1
+    m = (u / u.sum(0, keepdim=True)).T
+    return ZipMap(
+        m,
+        u,
+        dict(
+            matcher="unrestricted scalar Ward",
+            objective="increase in standardized reconstruction SSE per removed coordinate",
+            cluster_sizes=[len(c) for c in clusters],
+            history=history,
+        ),
+    )
 
 
 def orbit_ward(correlation, target, regular_only=False, group_name="C4"):
@@ -570,6 +741,7 @@ def diagnose(
     replication=False,
     depths=None,
     reference=None,
+    ward_methods=None,
 ):
     """Audit one pair and compare regular-only/mixed-orbit restrictions separately."""
     import json
@@ -585,6 +757,13 @@ def diagnose(
         raise FileExistsError(f"Choose a fresh diagnostic directory: {output}")
     output.mkdir(parents=True)
     training, settings = config["training"], config["merging"]
+    selected_methods = tuple(ward_methods or ("orbit_ward_regular", "orbit_ward_mixed"))
+    if len(set(selected_methods)) != len(selected_methods) or set(selected_methods) - {
+        "ward_scalar",
+        "orbit_ward_regular",
+        "orbit_ward_mixed",
+    }:
+        raise ValueError("Select distinct known Ward methods")
     group = planar_group(training.get("group", "C4"))
     depths = [2] if depths is None else list(depths)
     if not depths or len(set(depths)) != len(depths) or any(d not in range(1, 7) for d in depths):
@@ -633,6 +812,14 @@ def diagnose(
         map_location="cpu",
         weights_only=True,
     )
+    if "ward_scalar" in selected_methods:
+        fixtures = study.automatic_duplicate_audit(
+            stats, 0, [None], group.name, matching=scalar_ward
+        )
+        write_json(
+            output / "scalar_duplicate_checks.json",
+            dict(fixtures=fixtures, all_passed=all(r["recovery_passed"] for r in fixtures)),
+        )
     cached = None
     if reference is not None:
         ref_protocol = json.loads((reference / "protocol.json").read_text())
@@ -653,11 +840,11 @@ def diagnose(
         )
         maps = [ZipMap(row["merge"], row["unmerge"], row["metadata"]) for row in stored]
         variants[method] = maps
-    for regular_only in (True, False):
-        method = "orbit_ward_regular" if regular_only else "orbit_ward_mixed"
+    for method in selected_methods:
+        regular_only = method == "orbit_ward_regular"
         maps = []
         for index, record in enumerate(stats[:max_depth]):
-            if cached is not None and index < len(cached[method]):
+            if cached is not None and method in cached and index < len(cached[method]):
                 item = cached[method][index]
                 mapping = ZipMap(
                     item["merge"].clone(),
@@ -669,10 +856,17 @@ def diagnose(
                 continue
             correlation, _, _ = study.similarities(record, group.name)
             started = time.perf_counter()
-            mapping = orbit_ward(correlation, len(correlation) // 2, regular_only, group.name)
+            mapping = (
+                scalar_ward(correlation, len(correlation) // 2)
+                if method == "ward_scalar"
+                else orbit_ward(correlation, len(correlation) // 2, regular_only, group.name)
+            )
             mapping.metadata["seconds"] = time.perf_counter() - started
             maps.append(mapping)
-            print(f'{method} layer {index+1}: orbits={mapping.metadata["orbit_sizes"]}', flush=True)
+            print(
+                f'{method} layer {index+1}: orbits={mapping.metadata.get("orbit_sizes", "unconstrained")}',
+                flush=True,
+            )
         variants[method] = maps
     for method, maps in variants.items():
         for index, mapping in enumerate(maps[:max_depth]):
@@ -726,8 +920,9 @@ def diagnose(
         ),
         replication=replication,
         prefix_depths=depths,
+        ward_methods=selected_methods,
         reference_maps=str(reference.resolve()) if reference is not None else None,
-        objective="same Ward objective for regular-only and mixed-orbit controls",
+        objective="same standardized Ward increment per removed coordinate for all requested variants",
         test_evaluated=False,
         code_sha256=study.checkpoint_sha256(Path(__file__).resolve()),
     )
@@ -741,7 +936,11 @@ def diagnose(
     )
 
     def build(method, kind, nodes, maps):
-        base = scalar if method == "official_scalar" or method.startswith("orbit_ward") else tied
+        base = (
+            scalar
+            if method in ("official_scalar", "ward_scalar") or method.startswith("orbit_ward")
+            else tied
+        )
         if kind == "projection":
             return ProjectedSources(base, maps, nodes).to(device)
         depth = max(nodes) + 1
@@ -751,13 +950,13 @@ def diagnose(
         # BN using their induced action, which is functionally the same tying.
         return (
             mixed_orbit_prefix(scalar, maps, depth).to(device)
-            if method != "official_scalar"
+            if method not in ("official_scalar", "ward_scalar")
             else study.PrefixTaskMerge(base, maps, depth).to(device)
         )
 
     results = []
     for method, maps in variants.items():
-        if replication and not method.startswith("orbit_ward"):
+        if replication and method not in selected_methods:
             continue
         profiles = (
             tuple(("shared", tuple(range(depth))) for depth in depths)
@@ -812,7 +1011,7 @@ def diagnose(
                     width = reference.shape[1]
                     errors = []
                     for g, (_, transform) in enumerate(study.symmetry_actions(group.name)):
-                        if method == "official_scalar":
+                        if method in ("official_scalar", "ward_scalar"):
                             action = torch.kron(
                                 torch.eye(width // group.order, device=device),
                                 group.left_regular_matrix(g).to(device),
@@ -831,7 +1030,7 @@ def diagnose(
                         )
                     hidden = max(errors)
             if (
-                method != "official_scalar"
+                method not in ("official_scalar", "ward_scalar")
                 and max(row["max_logit_rotation_error"] for row in metrics["tasks"].values()) > 1e-3
             ):
                 raise AssertionError(f"Equivariance failed: {label}")
@@ -874,7 +1073,7 @@ def diagnose(
         )
     lines += [
         "",
-        "Interfaces are zero-based convolution indices. Mixed quotient actions, coordinate cluster sizes and reconstruction errors are recorded in map_audit.json. All orbit norms tie parameters and normalization sets over actual action orbits. At depth six the decoder is applied before the original group pooling and task readouts. No map is pushed through ReLU as an exact identity. These are lossy models.",
+        "Interfaces are zero-based convolution indices. Quotient actions, coordinate clusters and reconstruction errors are in map_audit.json. Structured Ward variants tie normalization over actual action orbits. ward_scalar uses independent scalar BN and has no equivariance guarantee; its hidden error uses the canonical regular action and its induced-action residual is audited separately. At depth six copying precedes original group pooling/readouts. No map is pushed through ReLU as an exact identity. These are lossy models.",
         "",
     ]
     (output / "report.md").write_text("\n".join(lines))

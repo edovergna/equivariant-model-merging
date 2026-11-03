@@ -1,5 +1,17 @@
 # Jobs for the staged study
 
+## D4 scalar control and 15-pair confirmation
+
+See [the fixed design](../docs/d4-confirmation.md). Set
+`TASK_STUDY_CONFIG=configs/mnist/stage1_fashion_d4_15pairs.json`,
+`STAGE1_TASK_ROOT=results/stage1/fashion_d4` and
+`TASK_STUDY_SCALAR_WARD=1`. Submit `scalar-ward` (0–4%4), followed by CPU
+`summarize-control` and source training `train-all-pairs` (10–29%4).
+The latter feeds `compare-all-pairs` (5–14%4), then CPU `summarize-expanded`.
+Pass after-success dependencies and `--kill-on-invalid-dep=yes`; use 30-minute
+GPU and 10-minute CPU limits. Arrays never retrain old pairs 0–4. All five
+job IDs are recorded in `results/stage1/fashion_d4/confirmation_submission.json`.
+
 ## D4 validation
 
 Use the existing stages with
