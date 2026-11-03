@@ -1,4 +1,4 @@
-"""Separate-task C4 CNN study with shared convolution prefixes and original heads.
+"""Separate-task finite-group CNN study with shared convolution prefixes and original heads.
 
 The scalar control uses the pinned official matcher and an explicit exported
 tensor-model adapter. No arbitrary channel map is pushed through group max-pooling.
@@ -51,13 +51,19 @@ def channel_map(value):
     return ZipMap(value.channel_merge, value.channel_unmerge, value.metadata)
 
 
-def identity_maps(fields):
+def identity_maps(fields, group_order=4):
     result = []
     for fields_at_layer in fields:
         identity = torch.eye(fields_at_layer)
         m, u = 0.5 * torch.cat((identity, identity), 1), torch.cat((identity, identity))
         result.append(
-            RegularZipMap(m, u, torch.kron(m, torch.eye(4)), torch.kron(u, torch.eye(4)), {})
+            RegularZipMap(
+                m,
+                u,
+                torch.kron(m, torch.eye(group_order)),
+                torch.kron(u, torch.eye(group_order)),
+                {},
+            )
         )
     return result
 
@@ -67,7 +73,7 @@ def apply_block(model, index, value):
     if model.tied_batch_norm:
         shape = value.shape
         value = model.batch_norms[index](
-            value.reshape(shape[0], model.fields[index], 4, *shape[2:])
+            value.reshape(shape[0], model.fields[index], model.group_order, *shape[2:])
         ).reshape(shape)
     else:
         value = model.batch_norms[index](value)
@@ -156,7 +162,11 @@ class PrefixTaskMerge(nn.Module):
             for index in range(self.depth, 6):
                 value = apply_block(suffix, index, value)
             value = suffix._pool(value, suffix.pool3_filter, 1, 0)
-            value = value.reshape(len(value), suffix.fields[-1], 4, *value.shape[2:]).max(2).values
+            value = (
+                value.reshape(len(value), suffix.fields[-1], suffix.group_order, *value.shape[2:])
+                .max(2)
+                .values
+            )
             outputs.append(suffix.fully_net(value.flatten(1)))
         return torch.cat(outputs, dim=1) if task is None else outputs[0]
 
@@ -184,8 +194,9 @@ class TaskSource(nn.Module):
 
 
 @torch.inference_mode()
-def collect_statistics(sources, loader, device, examples, samples_per_batch):
+def collect_statistics(sources, loader, device, examples, samples_per_batch, group_name="C4"):
     """One shared spatial sample set yields scalar and relative-field statistics."""
+    group = planar_group(group_name)
     values, handles = {}, []
     for origin, source in enumerate(sources):
         source.eval()
@@ -197,8 +208,10 @@ def collect_statistics(sources, loader, device, examples, samples_per_batch):
             )
     records = [
         dict(
-            sum=torch.zeros(8 * fields, dtype=torch.float64),
-            product=torch.zeros(8 * fields, 8 * fields, dtype=torch.float64),
+            sum=torch.zeros(2 * group.order * fields, dtype=torch.float64),
+            product=torch.zeros(
+                2 * group.order * fields, 2 * group.order * fields, dtype=torch.float64
+            ),
             count=0,
         )
         for fields in sources[0].fields
@@ -209,7 +222,7 @@ def collect_statistics(sources, loader, device, examples, samples_per_batch):
             if seen >= examples:
                 break
             images = images[: examples - seen].to(device)
-            for _, action in symmetry_actions("C4"):
+            for _, action in symmetry_actions(group_name):
                 for source in sources:
                     source(action(images))
                 for index, record in enumerate(records):
@@ -235,23 +248,24 @@ def collect_statistics(sources, loader, device, examples, samples_per_batch):
     return records
 
 
-def similarities(record):
+def similarities(record, group_name="C4"):
+    group = planar_group(group_name)
+    order = group.order
     total, product, n = record["sum"], record["product"], record["count"]
     covariance = (product - torch.outer(total, total) / n) / (n - 1)
     variance = covariance.diag().clamp_min(0)
     scale = variance.sqrt()
     scalar = (covariance / torch.outer(scale, scale).clamp_min(1e-7)).clamp(-1, 1).float()
-    fields = len(total) // 4
-    field_sum = total.reshape(fields, 4).sum(1)
-    field_squares = product.diag().reshape(fields, 4).sum(1)
-    count = 4 * n
+    fields = len(total) // order
+    field_sum = total.reshape(fields, order).sum(1)
+    field_squares = product.diag().reshape(fields, order).sum(1)
+    count = order * n
     field_scale = ((field_squares - field_sum.square() / count) / (count - 1)).clamp_min(0).sqrt()
-    blocks = product.reshape(fields, 4, fields, 4)
-    group = planar_group("C4")
+    blocks = product.reshape(fields, order, fields, order)
     relative = []
-    for phase in range(4):
+    for phase in range(order):
         indices = group.right_action_indices(phase)
-        cross = sum(blocks[:, g, :, indices[g]] for g in range(4))
+        cross = sum(blocks[:, g, :, indices[g]] for g in range(order))
         cov = (cross - torch.outer(field_sum, field_sum) / count) / (count - 1)
         relative.append((cov / torch.outer(field_scale, field_scale).clamp_min(1e-7)).clamp(-1, 1))
     return (
@@ -261,12 +275,12 @@ def similarities(record):
     )
 
 
-def make_maps(statistics, method, alpha, beta):
+def make_maps(statistics, method, alpha, beta, group_name="C4"):
     functions, _ = official()
-    group = planar_group("C4")
+    group = planar_group(group_name)
     result = []
     for record in statistics:
-        scalar, relative, diagnostic = similarities(record)
+        scalar, relative, diagnostic = similarities(record, group_name)
         if method == "official_scalar":
             m, u = functions["match_tensors_zipit"](
                 {"cossim": scalar.clone()}, r=0.5, a=alpha, b=beta
@@ -283,17 +297,18 @@ def make_maps(statistics, method, alpha, beta):
     return result
 
 
-def map_checks(maps, fields, require_equivariant):
+def map_checks(maps, fields, require_equivariant, group_name="C4"):
+    group = planar_group(group_name)
     result = []
     for value, count in zip(maps, fields):
         mapping = channel_map(value)
-        identity = torch.eye(4 * count)
+        identity = torch.eye(group.order * count)
         mu_error = (mapping.merge @ mapping.unmerge - identity).abs().max().item()
         if mu_error > 2e-5:
             raise AssertionError(f"Merge/unmerge inverse error: {mu_error}")
         commutator = 0.0
-        for element in range(4):
-            rho = torch.kron(torch.eye(count), planar_group("C4").left_regular_matrix(element))
+        for element in range(group.order):
+            rho = torch.kron(torch.eye(count), group.left_regular_matrix(element))
             source = torch.block_diag(rho, rho)
             commutator = max(
                 commutator,
@@ -312,7 +327,7 @@ def map_checks(maps, fields, require_equivariant):
     return result
 
 
-def automatic_duplicate_audit(records, alpha, betas):
+def automatic_duplicate_audit(records, alpha, betas, group_name="C4"):
     """Measure official automatic self-matching separately from the oracle gate.
 
     Raw second moments expose loss even in nonzero constant coordinates, for
@@ -331,7 +346,7 @@ def automatic_duplicate_audit(records, alpha, betas):
                     product=product.repeat(2, 2),
                     count=record["count"],
                 )
-                score, _, diagnostic = similarities(duplicate)
+                score, _, diagnostic = similarities(duplicate, group_name)
                 m, u = functions["match_tensors_zipit"](
                     {"cossim": score.clone()}, r=0.5, a=alpha, b=beta
                 )
@@ -353,12 +368,13 @@ def automatic_duplicate_audit(records, alpha, betas):
 
 
 @torch.inference_mode()
-def evaluate(model, loader, device, supported=("a", "b")):
+def evaluate(model, loader, device, supported=("a", "b"), group_name="C4"):
     model.eval()
     logits, targets = [], []
     for images, labels in loader:
         values = torch.stack(
-            [model(action(images.to(device))).cpu() for _, action in symmetry_actions("C4")], 1
+            [model(action(images.to(device))).cpu() for _, action in symmetry_actions(group_name)],
+            1,
         )
         logits.append(values)
         targets.append(labels)
@@ -409,17 +425,18 @@ def resources(model):
 
 
 @torch.inference_mode()
-def prefix_equivariance(model, images):
+def prefix_equivariance(model, images, group_name="C4"):
+    group = planar_group(group_name)
     reference = model.shared_features(images)
     batch, channels, height, width = reference.shape
-    fields = channels // 4
+    fields = channels // group.order
     error = 0.0
-    for turn in range(4):
-        expected = reference.rot90(turn, (-2, -1)).reshape(batch, fields, 4, height, width)
+    for element, (_, transform) in enumerate(symmetry_actions(group_name)):
+        expected = transform(reference).reshape(batch, fields, group.order, height, width)
         expected = expected.index_select(
-            2, planar_group("C4").left_action_indices(turn).to(images.device)
+            2, group.left_action_indices(element).to(images.device)
         ).reshape_as(reference)
-        actual = model.shared_features(images.rot90(turn, (-2, -1)))
+        actual = model.shared_features(transform(images))
         relative = (
             actual - expected
         ).square().mean().sqrt() / expected.square().mean().sqrt().clamp_min(1e-12)
@@ -445,6 +462,7 @@ def same_training_recipe(left, right):
 
 def merge(config, source, output, root, device, replicates=None):
     training, settings = config["training"], config["merging"]
+    group = planar_group(training.get("group", "C4"))
     replicates = selected_replicates(config, replicates)
     torch.set_num_threads(training["threads"])
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -537,7 +555,7 @@ def merge(config, source, output, root, device, replicates=None):
         def clone_source(index):
             # R2Conv's eval filters can be non-leaf tensors; recreate from the
             # canonical persistent state instead of deep-copying those caches.
-            model = build_task_model("eq", training["width_scale"], "C4")[0].to(device)
+            model = build_task_model("eq", training["width_scale"], group.name)[0].to(device)
             model.load_state_dict(native_states[index], strict=True)
             return model.eval()
 
@@ -551,7 +569,7 @@ def merge(config, source, output, root, device, replicates=None):
         with torch.inference_mode():
             for index in range(2):
                 for variant in (tied[index], scalar_sources[index]):
-                    for _, action in symmetry_actions("C4"):
+                    for _, action in symmetry_actions(group.name):
                         torch.testing.assert_close(
                             variant(action(images)),
                             native[index](action(images)),
@@ -562,7 +580,9 @@ def merge(config, source, output, root, device, replicates=None):
             for depth in settings["prefix_depths"]:
                 # This oracle tests transport, not automatic greedy duplicate recovery.
                 oracle = (
-                    PrefixTaskMerge([tied[0], tied[0]], identity_maps(tied[0].fields), depth)
+                    PrefixTaskMerge(
+                        [tied[0], tied[0]], identity_maps(tied[0].fields, group.order), depth
+                    )
                     .to(device)
                     .eval()
                 )
@@ -580,13 +600,14 @@ def merge(config, source, output, root, device, replicates=None):
             device,
             settings["calibration_examples"],
             settings["samples_per_batch"],
+            group_name=group.name,
         )
         collection_seconds = time.perf_counter() - start
         torch.save(moments, directory / "activation_statistics.pt")
         native_cost = resources(SourcePair(native).eval())
         export_cost = resources(SourcePair(tied).eval())
         checks["official_automatic_duplicate_matching"] = automatic_duplicate_audit(
-            moments, settings["alpha"], settings["betas"]
+            moments, settings["alpha"], settings["betas"], group_name=group.name
         )
         checks["official_automatic_duplicate_all_passed"] = all(
             row["recovery_passed"] for row in checks["official_automatic_duplicate_matching"]
@@ -639,23 +660,26 @@ def merge(config, source, output, root, device, replicates=None):
             )
             if method.startswith("source"):
                 reloaded = TaskSource(
-                    build_task_model("eq", training["width_scale"], "C4")[0].to(device), method[-1]
+                    build_task_model("eq", training["width_scale"], group.name)[0].to(device),
+                    method[-1],
                 )
             elif method == "unmerged_pair":
                 fresh = [
-                    build_task_model("eq", training["width_scale"], "C4")[0].to(device)
+                    build_task_model("eq", training["width_scale"], group.name)[0].to(device)
                     for _ in range(2)
                 ]
                 reloaded = SourcePair(fresh)
             else:
                 dummy = [
                     expand_equivariant_model(
-                        build_task_model("eq", training["width_scale"], "C4")[0],
+                        build_task_model("eq", training["width_scale"], group.name)[0],
                         candidate.prefix.tied_batch_norm,
                     ).to(device)
                     for _ in range(2)
                 ]
-                reloaded = PrefixTaskMerge(dummy, identity_maps(dummy[0].fields), depth).to(device)
+                reloaded = PrefixTaskMerge(
+                    dummy, identity_maps(dummy[0].fields, group.order), depth
+                ).to(device)
             reloaded.train()
             reloaded.load_state_dict(
                 torch.load(path / "model.pt", map_location=device, weights_only=True)["state_dict"],
@@ -670,7 +694,9 @@ def merge(config, source, output, root, device, replicates=None):
                 torch.testing.assert_close(
                     reloaded(images), candidate(images), atol=3e-5, rtol=3e-4
                 )
-            metrics, predictions = evaluate(reloaded, val_loader, device, supported)
+            metrics, predictions = evaluate(
+                reloaded, val_loader, device, supported, group_name=group.name
+            )
             if method in ("group_aware", "phase_blind_fields", "weight_average"):
                 if max(row["max_logit_rotation_error"] for row in metrics["tasks"].values()) > 1e-3:
                     raise AssertionError("Equivariant candidate failed the model rotation check")
@@ -697,7 +723,7 @@ def merge(config, source, output, root, device, replicates=None):
                     "official_automatic_duplicate_all_passed"
                 ],
                 canonical_regular_prefix_relative_rms=(
-                    prefix_equivariance(reloaded, images)
+                    prefix_equivariance(reloaded, images, group.name)
                     if isinstance(reloaded, PrefixTaskMerge)
                     else None
                 ),
@@ -748,15 +774,18 @@ def merge(config, source, output, root, device, replicates=None):
         record(
             "unmerged_pair", SourcePair([clone_source(0), clone_source(1)]), method="unmerged_pair"
         )
-        average = PrefixTaskMerge(tied, identity_maps(tied[0].fields), 6).to(device)
+        average = PrefixTaskMerge(tied, identity_maps(tied[0].fields, group.order), 6).to(device)
         record("weight_average", average, method="weight_average", depth=6)
         for beta in settings["betas"]:
             for method in METHODS:
                 start = time.perf_counter()
-                maps = make_maps(moments, method, settings["alpha"], beta)
+                maps = make_maps(moments, method, settings["alpha"], beta, group.name)
                 seconds = time.perf_counter() - start
                 checks[f"{method}_beta{beta}"] = map_checks(
-                    maps, tied[0].fields, method in ("group_aware", "phase_blind_fields")
+                    maps,
+                    tied[0].fields,
+                    method in ("group_aware", "phase_blind_fields"),
+                    group.name,
                 )
                 torch.save(
                     [
@@ -808,7 +837,7 @@ def merge(config, source, output, root, device, replicates=None):
         writer.writeheader()
         writer.writerows(results)
     lines = [
-        "# Separate-task C4 CNN comparison",
+        f"# Separate-task {group.name} CNN comparison",
         "",
         "Validation only. Each source has a five-class head; an unsupported task is recorded as zero, with no arbitrary output relabelling. Joint accuracy uses the official per-head softmax convention. Original source controls are labelled *_original; all other rows use the same training-only BN reset. One replicate is not a seed robustness estimate.",
         "",
@@ -996,7 +1025,7 @@ def summarize(input_dirs, output, expected_replicates):
         writer.writerows(rows)
     flat = []
     lines = [
-        "# Separate-task C4 CNN seed replication",
+        f"# Separate-task {reference['training'].get('group', 'C4')} CNN seed replication",
         "",
         f"{len(seen)} non-overlapping source pairs ({len(sources)} checkpoints). Values are validation means +/- sample SD across pairs, on a fixed split. "
         + (
@@ -1140,7 +1169,10 @@ def benchmark(
         reference = next(r for r in baseline_rows if r["candidate"] == "unmerged_pair")
         native = load(
             SourcePair(
-                [build_task_model("eq", training["width_scale"], "C4")[0] for _ in range(2)]
+                [
+                    build_task_model("eq", training["width_scale"], training.get("group", "C4"))[0]
+                    for _ in range(2)
+                ]
             ),
             directory / "unmerged_pair/model.pt",
         )
@@ -1271,8 +1303,10 @@ def load_config(path):
     if set(config) != {"training", "merging"}:
         raise ValueError("Expected training and merging sections")
     validate_config(config["training"])
-    if config["training"].get("group") != "C4" or config["training"]["models"] != ["eq"]:
-        raise ValueError("This task study currently requires the C4 EQ architecture")
+    if config["training"].get("group") not in ("C4", "D4") or config["training"]["models"] != [
+        "eq"
+    ]:
+        raise ValueError("This task study currently requires the C4/D4 EQ architecture")
     settings = config["merging"]
     if set(settings) != {
         "prefix_depths",
@@ -1307,7 +1341,9 @@ def load_config(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("train", "merge", "summarize", "diagnose", "benchmark"))
+    parser.add_argument(
+        "command", choices=("train", "merge", "summarize", "diagnose", "benchmark", "smoke")
+    )
     parser.add_argument("--study-root", type=Path, help="completed study root for benchmarking")
     parser.add_argument("--batch-sizes", type=int, nargs="+", default=[1, 64])
     parser.add_argument("--flops-only", action="store_true")
@@ -1353,6 +1389,50 @@ def main():
     args = parser.parse_args()
     config = load_config(args.config)
     replicates = selected_replicates(config, args.replicates)
+    if args.command == "smoke":
+        if args.output_dir.exists():
+            raise FileExistsError(f"Choose a fresh smoke directory: {args.output_dir}")
+        config = copy.deepcopy(config)
+        config["training"].update(
+            seeds=[0], epochs=1, train_limit=200, validation_limit=100, num_workers=0
+        )
+        config["merging"].update(
+            calibration_examples=40,
+            recalibration_examples=80,
+            samples_per_batch=20,
+            probe_examples=4,
+        )
+        output, device = args.output_dir, select_device(args.device)
+        output.mkdir(parents=True)
+        write_json(output / "config.json", config)
+        for task in ("a", "b"):
+            train_endpoints(
+                config["training"], args.data_root, output / "sources", device, "eq", task, [0]
+            )
+        merge(config, output / "sources", output / "merging", args.data_root, device, [0])
+        from experiments.mnist.orbit_merging import diagnose, summarize_comparison
+
+        diagnose(
+            config,
+            output / "sources",
+            output / "merging",
+            output / "reconstruction",
+            args.data_root,
+            device,
+            0,
+            replication=True,
+            depths=[2, 4, 6],
+        )
+        summarize([output / "merging"], output / "summary", [0])
+        summarize_comparison(output / "summary", [output / "reconstruction"])
+        write_json(
+            output / "complete.json",
+            dict(
+                execution_passed=True,
+                automatic_duplicate_audit="see merging/pair_0/checks.json; not implied by completion",
+            ),
+        )
+        return
     if args.command == "benchmark":
         if args.study_root is None:
             parser.error("benchmark requires --study-root")

@@ -10,7 +10,8 @@ import torch
 from torch import nn
 
 from experiments.mnist.disjoint_tasks import build_task_model
-from experiments.mnist.finite_group import planar_group
+from experiments.mnist.finite_group import planar_group, quotient_types, quotient_rank_reachable
+from experiments.mnist.run import symmetry_actions
 from experiments.mnist.orbit_merging import (
     OrbitBatchNorm,
     action_orbits,
@@ -18,6 +19,7 @@ from experiments.mnist.orbit_merging import (
     load_orbit_maps,
     orbit_ward,
     quotient_action,
+    quotient_actions,
     reachable,
     summarize_comparison,
 )
@@ -29,6 +31,93 @@ class OrbitMergingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_d4_requires_reflection_closure_as_well_as_rotations(self):
+        clusters = [[0, 2], [1, 3], [4], [5], [6], [7]]
+        u = torch.zeros(8, 6)
+        for k, members in enumerate(clusters):
+            u[members, k] = 1
+        quotient_action(u, 1, "D4")  # Rotation alone accepts the partition.
+        with self.assertRaisesRegex(ValueError, "no consistent"):
+            quotient_actions(u, "D4")
+
+    def test_d4_matcher_and_quotient_obey_all_group_products(self):
+        torch.manual_seed(98)
+        correlation = torch.corrcoef(torch.randn(300, 32).T)
+        group = planar_group("D4")
+        for regular in (False, True):
+            mapping = orbit_ward(correlation, 16, regular, "D4")
+            actions = quotient_actions(mapping.unmerge, "D4")
+            torch.testing.assert_close(mapping.merge @ mapping.unmerge, torch.eye(16))
+            torch.testing.assert_close(
+                torch.linalg.pinv(mapping.merge), mapping.unmerge, atol=1e-6, rtol=1e-6
+            )
+            if regular:
+                self.assertTrue(all(size == 8 for size in mapping.metadata["orbit_sizes"]))
+            for g in range(8):
+                rho = torch.kron(torch.eye(4), group.left_regular_matrix(g))
+                torch.testing.assert_close(mapping.merge @ rho, actions[g] @ mapping.merge)
+                torch.testing.assert_close(rho @ mapping.unmerge, mapping.unmerge @ actions[g])
+                for h in range(8):
+                    torch.testing.assert_close(
+                        actions[g] @ actions[h], actions[group.multiply(g, h)]
+                    )
+
+    def test_d4_rank_feasibility_tracks_actual_stabilizer_types(self):
+        catalog = quotient_types("D4")
+        self.assertEqual(sorted(catalog["sizes"]), [1, 2, 2, 2, 4, 4, 4, 8])
+        for i, size in enumerate(catalog["sizes"]):
+            counts = tuple(int(j == i) for j in range(len(catalog["sizes"])))
+            for target in range(1, size + 1):
+                possible = {catalog["sizes"][j] for j in catalog["images"][i]}
+                self.assertEqual(quotient_rank_reachable(counts, target, "D4"), target in possible)
+        counts = (2, 0, 0, 0, 0, 0, 0, 0)
+        possible = {1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 16}
+        self.assertEqual(
+            {n for n in range(1, 17) if quotient_rank_reachable(counts, n, "D4")}, possible
+        )
+
+    def test_d4_mixed_coset_prefix_and_full_backbone_are_equivariant(self):
+        from experiments.mnist.zipit import ZipMap
+
+        group = planar_group("D4")
+        sources = [
+            expand_equivariant_model(build_task_model("eq", 0.125, "D4")[0], False).eval()
+            for _ in range(2)
+        ]
+        # Each regular field maps to G/{e,s}: four reflection cosets.
+        cosets, remaining = [], set(range(8))
+        while remaining:
+            g = min(remaining)
+            coset = sorted({g, group.multiply(g, 4)})
+            cosets.append(coset)
+            remaining.difference_update(coset)
+        maps = []
+        for fields in sources[0].fields:
+            u = torch.zeros(16 * fields, 8 * fields)
+            for field in range(2 * fields):
+                for k, members in enumerate(cosets):
+                    u[[8 * field + m for m in members], 4 * field + k] = 1
+            maps.append(ZipMap((u / u.sum(0, keepdim=True)).T, u, {}))
+        images = torch.randn(3, 1, 29, 29)
+        for depth in (2, 4, 6):
+            model = mixed_orbit_prefix(sources, maps, depth).eval()
+            with torch.no_grad():
+                expected = model(images)
+                features = model.shared_features(images)
+                for g, (_, transform) in enumerate(symmetry_actions("D4")):
+                    torch.testing.assert_close(
+                        model(transform(images)), expected, atol=3e-5, rtol=3e-4
+                    )
+                    transformed = torch.einsum(
+                        "ij,bjhw->bihw", getattr(model, f"action_{depth-1}")[g], transform(features)
+                    )
+                    torch.testing.assert_close(
+                        model.shared_features(transform(images)), transformed, atol=3e-5, rtol=3e-4
+                    )
+                    torch.testing.assert_close(
+                        model(transform(images), task="b"), expected[:, 5:], atol=3e-5, rtol=3e-4
+                    )
 
     def test_comparison_joins_exact_sources_and_rejects_wrong_provenance(self):
         with tempfile.TemporaryDirectory() as temporary:

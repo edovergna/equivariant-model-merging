@@ -147,6 +147,20 @@ class TaskStudyTests(unittest.TestCase):
         self.assertEqual(len(stats), 6)
         self.assertTrue(all(torch.isfinite(similarities(r)[0]).all() for r in stats))
 
+    def test_d4_statistics_use_all_eight_coordinates_and_right_actions(self):
+        torch.manual_seed(28)
+        x = torch.randn(200, 32, dtype=torch.float64)
+        scalar, fields, _ = similarities(dict(sum=x.sum(0), product=x.T @ x, count=len(x)), "D4")
+        torch.testing.assert_close(scalar, torch.corrcoef(x.T).float(), atol=1e-6, rtol=1e-6)
+        flattened = x.reshape(200, 4, 8).permute(0, 2, 1).reshape(-1, 4)
+        for g in range(8):
+            shifted = x.reshape(200, 4, 8).index_select(
+                2, planar_group("D4").right_action_indices(g)
+            )
+            shifted = shifted.permute(0, 2, 1).reshape(-1, 4)
+            expected = torch.corrcoef(torch.cat([flattened, shifted], 1).T)[:4, 4:]
+            torch.testing.assert_close(fields[g], expected.float(), atol=1e-6, rtol=1e-6)
+
     def test_official_conv_and_bn_transport(self):
         functions, _ = official()
         x = torch.randn(64, 8)

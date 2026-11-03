@@ -1,5 +1,10 @@
 # Weakest-pair constraint audit
 
+The full explanation of the current reconstruction method and its distinction
+from the older whole-field matcher is in
+[the meeting notes](orbit-merging-explained.md). This file preserves the
+selected-pair diagnostic that motivated it.
+
 Updated 2026-11-02. Pair 1 uses source seeds 1 (digits 0–4) and 10001
 (digits 5–9). It was selected after inspecting the five-pair results; every
 follow-up here is exploratory. Existing source and five-pair artifacts stay

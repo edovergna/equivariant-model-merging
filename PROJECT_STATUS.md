@@ -19,9 +19,27 @@ and actual compactness are separate checks.
 | 1B: structured CNN compression | Official scalar, custom scalar, phase-blind and group-aware; 2/4/6 shared convolutions | Completed five pairs: depth 2/beta 1 group-aware 80.56 +/- 9.53%, scalar 84.80 +/- 3.26%; group-aware does not reliably beat scalar |
 | 1B: reconstruction variants | Same Ward-style rule, regular or mixed output orbits; 2/4/6 shared convolutions | Completed five pairs: regular 83.19/62.25/45.91%, mixed 83.79/59.24/44.53%; equivariance preserved |
 | 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Completed: depth-two scalar 64.92%, regular reconstruction 67.13%, mixed 69.15%; all 120 duplicate fixtures pass |
+| 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Implemented; 23 task/orbit tests and CPU preflight pass; GPU-gated pipeline submitted below |
 | 2: C4 Wide ResNet | Author CIFAR recipe adaptation; residual maps and mixed field types | Upstream sources inspected; execution gated |
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
+
+## D4 extension and meeting explanation
+
+The user authorized D4 Fashion-MNIST on 2026-11-03. Source fields are
+3/6/6/12/12/8 with eight components, matching the C4 convolution channel
+widths. Five fresh pairs, the class split and training/matching recipe are
+prespecified. The matcher now enforces every D4 action; budget lookahead
+tracks stabilizer types, and normalization uses actual induced orbits.
+Twenty-three task/orbit tests pass, including reflection-sensitive failure
+cases, all group products and mixed-orbit shared networks at all depths.
+CPU preflight also recovered native/identity predictions under every action
+and exactly recovered the old C4 maps on a frozen comparison fixture.
+
+A GPU smoke gates full training, comparisons, summary and latency. Submission
+receipt and IDs: `results/stage1/fashion_d4/submission.json`. No D4 accuracy
+result is claimed before completion. See [the protocol](docs/fashion-d4.md)
+and [the detailed meeting explanation](docs/orbit-merging-explained.md).
 
 ## Fashion-MNIST validation
 

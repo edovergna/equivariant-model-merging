@@ -222,9 +222,10 @@ def hidden_equivariance(model, images):
             name: enn.GeometricTensor(value.tensor.clone(), value.type)
             for name, value in values.items()
         }
-        for turn, element in enumerate(model.r2_act.fibergroup.elements):
+        actions = run.symmetry_actions(model.group_name)
+        for element, (_, action) in zip(model.r2_act.fibergroup.elements, actions):
             rotated = enn.GeometricTensor(images, model.input_type).transform(element).tensor
-            torch.testing.assert_close(rotated, torch.rot90(images, turn, (-2, -1)))
+            torch.testing.assert_close(rotated, action(images))
             model(rotated)
             for name, value in values.items():
                 expected = reference[name].transform(element).tensor
@@ -243,7 +244,7 @@ def hidden_equivariance(model, images):
         for handle in handles:
             handle.remove()
         model.train(previous)
-    return dict(probe_examples=len(images), actions=4, layers=errors)
+    return dict(probe_examples=len(images), actions=len(actions), layers=errors)
 
 
 class PredictionEnsemble(nn.Module):

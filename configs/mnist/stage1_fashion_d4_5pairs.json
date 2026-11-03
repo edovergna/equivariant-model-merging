@@ -1,0 +1,44 @@
+{
+  "training": {
+    "experiment": "mnist",
+    "models": [
+      "eq"
+    ],
+    "group": "D4",
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "epochs": 31,
+    "batch_size": 64,
+    "learning_rate": 5e-05,
+    "weight_decay": 1e-05,
+    "width_scale": 0.125,
+    "validation_size": 5000,
+    "split_seed": 20261001,
+    "train_limit": null,
+    "validation_limit": null,
+    "num_workers": 4,
+    "threads": 4,
+    "dataset": "fashion_mnist"
+  },
+  "merging": {
+    "prefix_depths": [
+      2,
+      4,
+      6
+    ],
+    "alpha": 0.3,
+    "betas": [
+      0.125,
+      1.0
+    ],
+    "calibration_examples": 1024,
+    "recalibration_examples": 4096,
+    "samples_per_batch": 512,
+    "probe_examples": 16
+  }
+}

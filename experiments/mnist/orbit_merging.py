@@ -1,6 +1,6 @@
-"""C4-invariant coordinate partitions with permutation-compatible nonlinearities.
+"""Finite-group-invariant coordinate partitions with permutation-compatible nonlinearities.
 
-Unlike whole-field clustering, quotient feature orbits may have size 1, 2 or 4.
+Unlike whole-field clustering, output orbits may be smaller than regular fields.
 All maps remain literal coordinate averages/copies. The greedy objective is
 Ward reconstruction loss on standardized activation correlations, not ZipIt's
 alpha/beta recurrence. A regular-only control uses exactly the same objective.
@@ -12,7 +12,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from experiments.mnist.finite_group import planar_group
+from experiments.mnist.finite_group import planar_group, quotient_types, quotient_rank_reachable
 from experiments.mnist.task_study import PrefixTaskMerge
 from experiments.mnist.zipit import ZipMap
 
@@ -220,6 +220,17 @@ def summarize_comparison(baseline, orbit_dirs):
 
 
 def action_orbits(action):
+    if action.ndim == 3:
+        permutations = action.argmax(1)
+        remaining, orbits = set(range(action.shape[1])), []
+        while remaining:
+            start = min(remaining)
+            orbit = sorted(set(permutations[:, start].tolist()))
+            if start not in orbit or not set(orbit) <= remaining:
+                raise ValueError("Matrices do not describe a complete group action")
+            remaining.difference_update(orbit)
+            orbits.append(orbit)
+        return orbits
     permutation = action.argmax(0).tolist()
     remaining = set(range(len(permutation)))
     orbits = []
@@ -229,28 +240,39 @@ def action_orbits(action):
         while current not in orbit:
             orbit.append(current)
             current = permutation[current]
-        if current != start or len(orbit) not in (1, 2, 4):
-            raise ValueError("Expected a C4 permutation action")
+        if current != start:
+            raise ValueError("Expected a permutation action")
         remaining.difference_update(orbit)
         orbits.append(orbit)
     return orbits
 
 
-def quotient_action(unmerge, element=1):
+def quotient_action(unmerge, element=1, group_name="C4"):
     width = unmerge.shape[0]
+    group = planar_group(group_name)
     rho = torch.kron(
-        torch.eye(width // 4, dtype=unmerge.dtype),
-        planar_group("C4").left_regular_matrix(element).to(unmerge),
+        torch.eye(width // group.order, dtype=unmerge.dtype, device=unmerge.device),
+        group.left_regular_matrix(element).to(unmerge),
     )
     m = (unmerge / unmerge.sum(0, keepdim=True)).T
     action = m @ rho @ unmerge
     if not torch.allclose(rho @ unmerge, unmerge @ action, atol=1e-6, rtol=0):
         raise ValueError("Partition has no consistent induced group action")
     if not torch.allclose(
-        action @ action.T, torch.eye(len(action), dtype=action.dtype), atol=1e-6, rtol=0
+        action @ action.T,
+        torch.eye(len(action), dtype=action.dtype, device=action.device),
+        atol=1e-6,
+        rtol=0,
     ):
         raise ValueError("Induced action is not a permutation")
     return action
+
+
+def quotient_actions(unmerge, group_name):
+    """Every group matrix, not just a rotation generator."""
+    return torch.stack(
+        [quotient_action(unmerge, g, group_name) for g in range(planar_group(group_name).order)]
+    )
 
 
 @lru_cache(None)
@@ -271,13 +293,18 @@ def reachable(n1, n2, n4, target):
     return False
 
 
-def orbit_ward(correlation, target, regular_only=False):
-    """Coarsen coordinate clusters by whole C4 orbits of pair identifications."""
+def orbit_ward(correlation, target, regular_only=False, group_name="C4"):
+    """Coarsen coordinate clusters by all group translates of an identification."""
+    group = planar_group(group_name)
+    catalog = quotient_types(group_name) if group_name == "D4" else None
     c = correlation.detach().double().cpu().numpy()
     n = len(c)
-    if c.shape != (n, n) or n % 4 or not 0 < target <= n:
-        raise ValueError("Expected complete C4 source fields and a valid target")
-    generator = np.arange(n).reshape(-1, 4)[:, [1, 2, 3, 0]].reshape(-1)
+    if c.shape != (n, n) or n % group.order or not 0 < target <= n:
+        raise ValueError("Expected complete source fields and a valid target")
+    offsets = group.order * np.arange(n // group.order)[:, None]
+    source_translations = [
+        (offsets + group.multiplication[g].numpy()).reshape(-1) for g in range(group.order)
+    ]
     # For a valid initial partition, ordinary coordinates each form a singleton.
     clusters = [np.array([i]) for i in range(n)]
     history = []
@@ -286,10 +313,8 @@ def orbit_ward(correlation, target, regular_only=False):
         labels = np.empty(n, dtype=int)
         for index, members in enumerate(clusters):
             labels[members] = index
-        permutation = labels[generator[np.array([members[0] for members in clusters])]]
-        translations = [np.arange(k)]
-        for _ in range(3):
-            translations.append(permutation[translations[-1]])
+        representatives = np.array([members[0] for members in clusters])
+        translations = [labels[t[representatives]] for t in source_translations]
         sizes = np.array([len(members) for members in clusters])
         products = np.array([[c[np.ix_(a, b)].sum() for b in clusters] for a in clusters])
         current_orbits = []
@@ -299,7 +324,22 @@ def orbit_ward(correlation, target, regular_only=False):
                 orbit = set(int(t[i]) for t in translations)
                 seen.update(orbit)
                 current_orbits.append(orbit)
-        base_counts = {d: sum(len(o) == d for o in current_orbits) for d in (1, 2, 4)}
+        if catalog is None:
+            base_counts = {d: sum(len(o) == d for o in current_orbits) for d in (1, 2, 4)}
+        else:
+
+            def orbit_type(start, owners=None):
+                stabilized = tuple(
+                    g
+                    for g, t in enumerate(translations)
+                    if (int(t[start]) if owners is None else owners[int(t[start])]) == start
+                )
+                return catalog["lookup"][stabilized]
+
+            current_types = {min(o): orbit_type(min(o)) for o in current_orbits}
+            base_counts = {
+                d: sum(t == d for t in current_types.values()) for d in range(len(catalog["sizes"]))
+            }
         best, seen_proposals = None, set()
         for left in range(k):
             for right in range(left + 1, k):
@@ -335,21 +375,40 @@ def orbit_ward(correlation, target, regular_only=False):
                 owners = {i: min(component) for component in components for i in component}
                 new_nodes = {owners[i] for i in changed}
                 new_orbits = []
+                new_types = []
                 while new_nodes:
                     start = min(new_nodes)
                     orbit = {owners[int(t[start])] for t in translations}
                     new_nodes.difference_update(orbit)
                     new_orbits.append(orbit)
-                counts = {
-                    d: base_counts[d]
-                    - sum(len(o) == d for o in affected)
-                    + sum(len(o) == d for o in new_orbits)
-                    for d in (1, 2, 4)
-                }
-                if regular_only and (counts[1] or counts[2]):
-                    continue
-                if not reachable(counts[1], counts[2], counts[4], target):
-                    continue
+                    if catalog is not None:
+                        new_types.append(orbit_type(start, owners))
+                if catalog is None:
+                    counts = {
+                        d: base_counts[d]
+                        - sum(len(o) == d for o in affected)
+                        + sum(len(o) == d for o in new_orbits)
+                        for d in (1, 2, 4)
+                    }
+                    if regular_only and (counts[1] or counts[2]):
+                        continue
+                    if not reachable(counts[1], counts[2], counts[4], target):
+                        continue
+                else:
+                    counts = tuple(
+                        base_counts[d]
+                        - sum(current_types[min(o)] == d for o in affected)
+                        + new_types.count(d)
+                        for d in range(len(catalog["sizes"]))
+                    )
+                    if regular_only:
+                        if target % group.order or any(
+                            count and size != group.order
+                            for count, size in zip(counts, catalog["sizes"])
+                        ):
+                            continue
+                    elif not quotient_rank_reachable(counts, target, group_name):
+                        continue
                 loss = 0.0
                 for component in components:
                     ids = list(component)
@@ -378,7 +437,7 @@ def orbit_ward(correlation, target, regular_only=False):
     for i, members in enumerate(clusters):
         u[members, i] = 1
     m = (u / u.sum(0, keepdim=True)).T
-    action = quotient_action(u)
+    action = quotient_action(u) if group_name == "C4" else quotient_actions(u, group_name)
     orbits = action_orbits(action)
     return ZipMap(
         m,
@@ -442,16 +501,24 @@ class OrbitBatchNorm(nn.Module):
 def mixed_orbit_prefix(sources, maps, depth):
     # Construction first uses scalar-shaped BN vectors; replace them with
     # strictly orbit-tied normalization, including the retained source suffixes.
+    order = sources[0].group_order
+    group_name = {4: "C4", 8: "D4"}[order]
     model = PrefixTaskMerge(sources, maps, depth)
     for index in range(depth):
-        action = quotient_action(maps[index].unmerge)
+        action = (
+            quotient_action(maps[index].unmerge)
+            if order == 4
+            else quotient_actions(maps[index].unmerge, group_name)
+        )
         model.register_buffer(f"action_{index}", action)
         model.prefix.batch_norms[index] = OrbitBatchNorm(
             action_orbits(action), model.prefix.batch_norms[index]
         )
     for suffix in model.suffixes:
         for index in range(depth, 6):
-            orbits = [list(range(4 * f, 4 * f + 4)) for f in range(suffix.fields[index])]
+            orbits = [
+                list(range(order * f, order * f + order)) for f in range(suffix.fields[index])
+            ]
             suffix.batch_norms[index] = OrbitBatchNorm(orbits, suffix.batch_norms[index])
     return model
 
@@ -483,7 +550,11 @@ class ProjectedSources(nn.Module):
         outputs = []
         for source, value in zip(self.sources, values):
             value = source._pool(value, source.pool3_filter, 1, 0)
-            value = value.reshape(len(value), source.fields[-1], 4, *value.shape[2:]).max(2).values
+            value = (
+                value.reshape(len(value), source.fields[-1], source.group_order, *value.shape[2:])
+                .max(2)
+                .values
+            )
             outputs.append(source.fully_net(value.flatten(1)))
         return torch.cat(outputs, 1)
 
@@ -514,6 +585,7 @@ def diagnose(
         raise FileExistsError(f"Choose a fresh diagnostic directory: {output}")
     output.mkdir(parents=True)
     training, settings = config["training"], config["merging"]
+    group = planar_group(training.get("group", "C4"))
     depths = [2] if depths is None else list(depths)
     if not depths or len(set(depths)) != len(depths) or any(d not in range(1, 7) for d in depths):
         raise ValueError("Select distinct prefix depths in 1..6")
@@ -595,9 +667,9 @@ def diagnose(
                 maps.append(mapping)
                 print(f"{method} layer {index+1}: reused frozen map", flush=True)
                 continue
-            correlation, _, _ = study.similarities(record)
+            correlation, _, _ = study.similarities(record, group.name)
             started = time.perf_counter()
-            mapping = orbit_ward(correlation, len(correlation) // 2, regular_only)
+            mapping = orbit_ward(correlation, len(correlation) // 2, regular_only, group.name)
             mapping.metadata["seconds"] = time.perf_counter() - started
             maps.append(mapping)
             print(f'{method} layer {index+1}: orbits={mapping.metadata["orbit_sizes"]}', flush=True)
@@ -609,18 +681,23 @@ def diagnose(
             error = u @ m - torch.eye(len(u), dtype=torch.float64)
             rms = float(((error @ moment @ error.T).trace() / moment.trace()).clamp_min(0).sqrt())
             clusters = [torch.where(u[:, k] != 0)[0].tolist() for k in range(u.shape[1])]
-            same = [c for c in clusters if len({i // 4 for i in c}) == 1]
+            same = [c for c in clusters if len({i // group.order for i in c}) == 1]
             try:
-                action = quotient_action(u)
+                action = (
+                    quotient_action(u) if group.name == "C4" else quotient_actions(u, group.name)
+                )
                 orbits = [len(orbit) for orbit in action_orbits(action)]
                 action_residual = 0.0
             except ValueError:
-                rho = torch.kron(
-                    torch.eye(len(u) // 4, dtype=u.dtype),
-                    planar_group("C4").left_regular_matrix(1).to(u),
-                )
-                proposed = torch.linalg.pinv(u) @ rho @ u
-                action_residual = float((rho @ u - u @ proposed).abs().max())
+                residuals = []
+                for g in range(group.order):
+                    rho = torch.kron(
+                        torch.eye(len(u) // group.order, dtype=u.dtype),
+                        group.left_regular_matrix(g).to(u),
+                    )
+                    proposed = torch.linalg.pinv(u) @ rho @ u
+                    residuals.append(float((rho @ u - u @ proposed).abs().max()))
+                action_residual = max(residuals)
                 orbits = None
             audit.append(
                 dict(
@@ -712,7 +789,7 @@ def diagnose(
             restored.eval()
             with torch.inference_mode():
                 torch.testing.assert_close(restored(images), model(images), atol=3e-5, rtol=3e-4)
-            metrics, predictions = study.evaluate(restored, val, device)
+            metrics, predictions = study.evaluate(restored, val, device, group_name=group.name)
             if (
                 kind == "shared"
                 and nodes == (0, 1)
@@ -733,21 +810,19 @@ def diagnose(
                 with torch.inference_mode():
                     reference = restored.shared_features(images)
                     width = reference.shape[1]
-                    if method == "official_scalar":
-                        action = torch.kron(
-                            torch.eye(width // 4, device=device),
-                            planar_group("C4").left_regular_matrix(1).to(device),
-                        )
-                    else:
-                        action = quotient_action(maps[max(nodes)].unmerge).to(device)
                     errors = []
-                    for g in range(4):
-                        expected = torch.einsum(
-                            "ij,bjhw->bihw",
-                            torch.linalg.matrix_power(action, g),
-                            reference.rot90(g, (-2, -1)),
-                        )
-                        actual = restored.shared_features(images.rot90(g, (-2, -1)))
+                    for g, (_, transform) in enumerate(study.symmetry_actions(group.name)):
+                        if method == "official_scalar":
+                            action = torch.kron(
+                                torch.eye(width // group.order, device=device),
+                                group.left_regular_matrix(g).to(device),
+                            )
+                        else:
+                            action = quotient_action(maps[max(nodes)].unmerge, g, group.name).to(
+                                device
+                            )
+                        expected = torch.einsum("ij,bjhw->bihw", action, transform(reference))
+                        actual = restored.shared_features(transform(images))
                         errors.append(
                             float(
                                 (actual - expected).square().mean().sqrt()
@@ -780,7 +855,7 @@ def diagnose(
                 flush=True,
             )
     lines = [
-        "# C4 compression and orbit comparison",
+        f"# {group.name} compression and orbit comparison",
         "",
         f"Pair {replicate} (seeds {replicate}/{10000+replicate}), development validation only. "
         + (

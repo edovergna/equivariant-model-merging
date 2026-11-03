@@ -1,5 +1,17 @@
 # Jobs for the staged study
 
+## D4 validation
+
+Use the existing stages with
+`TASK_STUDY_CONFIG=configs/mnist/stage1_fashion_d4_5pairs.json` and
+`STAGE1_TASK_ROOT=results/stage1/fashion_d4`. Submit a single `smoke-group`
+task first; gate the `train-all-pairs` array (0–9%4) on its success, then
+`compare-all-pairs` (0–4%4), `summarize-all-pairs` (one CPU task), and
+`benchmark` (one A100 task). Pass `--kill-on-invalid-dep=yes` downstream.
+Use 30-minute GPU and 10-minute summary limits. See
+[the D4 protocol](../docs/fashion-d4.md); accepted IDs are recorded in
+`results/stage1/fashion_d4/submission.json`.
+
 ## Fashion-MNIST frozen validation
 
 For saved-checkpoint FLOPs and measured A100 latency (no training):

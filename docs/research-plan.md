@@ -9,6 +9,14 @@ experiments are preserved. No large training sweep belongs to the first stage.
 
 ## Current decision after the reconstruction depth sweep
 
+The C4 Fashion-MNIST study is now complete: useful shallow merging transfers,
+with mixed/regular means 69.15/67.13% versus scalar 64.92%, while preserving
+equivariance. Seed-wise gains vary and deeper sharing remains lossy. The user
+has authorized the next controlled group change to D4 on the same data/model,
+before introducing residual connections. See [the D4 protocol](fashion-d4.md).
+The current method and differences from earlier work are explained in
+[the meeting notes](orbit-merging-explained.md).
+
 Five disjoint-digit source pairs now support useful partial merging with
 equivariance preserved and aggregate accuracy close to the official scalar
 control. Regular reconstruction matching obtains 83.19/62.25/45.91% task mean

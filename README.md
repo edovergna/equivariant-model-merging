@@ -5,7 +5,16 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-## Latest results: Fashion-MNIST validation
+## Next experiment: D4 Fashion-MNIST
+
+The current reconstruction matcher and shared-network adapter now support
+all D4 rotations/reflections. The authorized study keeps the Fashion-MNIST
+class split, five source pairs and 2/4/6 sharing depths, matching C4 scalar
+convolution widths. A GPU smoke gates training, merging, summary and latency.
+See [the protocol](docs/fashion-d4.md) and
+[the detailed method explanation](docs/orbit-merging-explained.md).
+
+## Latest results: C4 Fashion-MNIST validation
 
 The completed experiment freezes the MNIST matching rules and changes the data to
 Fashion-MNIST: disjoint class IDs 0–4/5–9, ten independently trained sources,

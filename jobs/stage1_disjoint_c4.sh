@@ -20,7 +20,12 @@ source "${ENV_DIR}/bin/activate"
 cd "${REPO_DIR}"
 export OMP_NUM_THREADS=4
 python -m unittest discover -s tests -p 'test_task_study.py' -v
-if [[ "${STUDY_STAGE}" == benchmark ]]; then
+if [[ "${STUDY_STAGE}" == smoke-group ]]; then
+    python -m unittest discover -s tests -p 'test_orbit_merging.py' -v
+    python -m experiments.mnist.task_study smoke \
+        --config "${STUDY_CONFIG}" \
+        --output-dir "${STUDY_ROOT}/preflight_${SLURM_JOB_ID}" --device cuda
+elif [[ "${STUDY_STAGE}" == benchmark ]]; then
     python -m experiments.mnist.task_study benchmark \
         --config "${STUDY_CONFIG}" --study-root "${STUDY_ROOT}" \
         --output-dir "${STUDY_ROOT}/inference_cost/gpu_${SLURM_JOB_ID}" \
