@@ -5,16 +5,20 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-## Next experiment: D4 Fashion-MNIST
+## Latest results: D4 Fashion-MNIST
 
 The current reconstruction matcher and shared-network adapter now support
 all D4 rotations/reflections. The authorized study keeps the Fashion-MNIST
 class split, five source pairs and 2/4/6 sharing depths, matching C4 scalar
-convolution widths. A GPU smoke gates training, merging, summary and latency.
+convolution widths. All jobs completed: mixed reconstruction reaches
+73.33 +/- 4.67% at depth two versus scalar 69.81 +/- 5.97%, winning 4/5 pairs.
+All 120 duplicate checks pass and symmetry is retained. GPU timing reveals
+that the current shallow mixed implementation is slower than the equivalent
+exported unmerged pair despite fewer convolution FLOPs.
 See [the protocol](docs/fashion-d4.md) and
 [the detailed method explanation](docs/orbit-merging-explained.md).
 
-## Latest results: C4 Fashion-MNIST validation
+## Completed: C4 Fashion-MNIST validation
 
 The completed experiment freezes the MNIST matching rules and changes the data to
 Fashion-MNIST: disjoint class IDs 0–4/5–9, ten independently trained sources,

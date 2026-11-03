@@ -5,6 +5,73 @@ noncommutative group, using the same dataset and separate-task protocol as
 the C4 study. Older D4 experiments used the previous matching rule and are
 historical evidence, not validation of this extension.
 
+## Completed results — 2026-11-03
+
+All jobs completed: GPU smoke, ten source trainings, five pair comparisons,
+CPU summary and A100 latency measurement. The matching objective was frozen.
+Task-aware validation accuracy, mean +/- sample SD over five source pairs:
+
+| Shared convolutions | Official scalar (beta=1) | Regular reconstruction | Mixed reconstruction |
+|---|---:|---:|---:|
+| 2/6 | 69.81 +/- 5.97% | 64.16 +/- 7.71% | 73.33 +/- 4.67% |
+| 4/6 | 47.02 +/- 3.69% | 42.54 +/- 6.17% | 49.92 +/- 8.19% |
+| 6/6 | 41.72 +/- 2.81% | 36.84 +/- 7.39% | 40.70 +/- 7.59% |
+
+After common BN reset, the unmerged pair gives 93.22 +/- 0.34% task mean,
+with A/B 90.74/95.70% and joint 75.49 +/- 1.88%. At depth two, mixed A/B
+accuracies are 69.66/76.99%, versus scalar 66.82/72.81%. Mixed joint accuracy
+is 50.75 +/- 6.78%, versus scalar 48.91 +/- 5.49%.
+
+Mixed reconstruction improves over scalar by +3.51 points at depth two
+(4/5 wins), +2.91 at depth four (3/5), and -1.02 at depth six (2/5).
+It also exceeds regular reconstruction by 9.17 points at depth two, with the
+same objective and scalar width. The output-family restriction matters in
+this setting; five pairs do not establish universal superiority. The older
+phase-aware whole-field method gives 65.97/44.49/38.41% across depths;
+phase-blind fields give 49.99/32.44/22.75%.
+
+Both reconstruction variants preserve output invariance (maximum MSE
+3.63e-12) and hidden equivariance (maximum relative RMS 1.02e-6).
+Scalar maximum invariance MSE reaches 0.12/0.17/0.44 across depths.
+All 120/120 automatic duplicate fixtures pass on the trained sources.
+All 30 reconstruction checkpoints pass strict reload and physically share
+all listed prefix convolutions. All scores remain validation-only. Fifty primary accuracy rows were independently
+verified from saved predictions; both 330-row runtime tables passed consistency
+checks. Receipt: `summary/verification.json`.
+Main table: `results/stage1/fashion_d4/summary/comparison.md`.
+
+## Measured inference cost
+
+A100, resident FP32 inputs, TF32 disabled, eager execution; median of three
+50-forward rounds per model, then mean over five pairs. Both task outputs,
+batch size 64:
+
+| Construction | Shared convs | Conv/matmul MFLOPs/image | Batch latency (ms) |
+|---|---:|---:|---:|
+| Native escnn source pair | 0 | 253.56 | 5.224 |
+| Equivalent exported source pair | 0 | 253.56 | 2.199 |
+| Scalar ZipIt | 2 | 215.69 | 1.882 |
+| Regular reconstruction | 2 | 215.69 | 2.673 |
+| Mixed reconstruction | 2 | 215.69 | 2.870 |
+| Scalar ZipIt | 6 | 126.79 | 1.203 |
+| Regular reconstruction | 6 | 126.79 | 1.827 |
+| Mixed reconstruction | 6 | 126.79 | 2.489 |
+
+At depth two, mixed is 1.82x faster than native sources but 30.5% slower than
+the mathematically equivalent exported pair and 52.5% slower than scalar.
+Thus much of the native-relative benefit comes from export, and lower
+convolution FLOPs do not establish a practical speedup from this merge.
+Normalization/indexing/copy overhead is an implementation target; a profiler
+is needed to attribute the measured gap. Full-depth regular reconstruction
+is faster than the exported pair, while mixed still is not.
+
+Known-task routes retain the same convolution arithmetic as one specialist.
+For example, depth-two mixed task-A latency is 1.743 ms versus native 2.608 ms
+and exported 1.099 ms. This is the same export-versus-merging distinction.
+Complete runtime table: `inference_cost/gpu_28862924/report.md` under the D4 root.
+The C4 cost experiment also completed and shows the same qualitative overhead.
+No new jobs are launched during this results check.
+
 ## Frozen setup
 
 - D4 consists of four quarter-turn rotations and four reflections. Training
@@ -83,7 +150,7 @@ ten-source training array **28862918**, five-pair comparison array **28862920**,
 CPU summary **28862922**, and saved-checkpoint timing **28862924**.
 Submission hashes match the committed implementation. Full training depends
 on GPU smoke success; summary and timing depend on successful comparisons.
-No D4 predictive or runtime result is claimed yet.
+All these jobs completed; predictive and runtime results are reported above.
 
 For the meeting, see [the complete method explanation](orbit-merging-explained.md).
 
@@ -93,5 +160,5 @@ Frozen code: `60c3683`. GPU end-to-end smoke **28862912** gates ten-source
 training array **28862918**, followed by five-pair comparisons **28862920**.
 CPU summary **28862922** and latency benchmark **28862924** depend on successful
 comparisons. Submission receipt: `results/stage1/fashion_d4/submission.json`.
-These are submitted jobs, not completed performance results. No polling is
-performed after submission.
+All submissions completed successfully; the measured findings are above.
+No further jobs are submitted during the results check.

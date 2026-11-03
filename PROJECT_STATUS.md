@@ -6,7 +6,7 @@ Detailed stage gates and qualifications: [research plan](docs/research-plan.md).
 ## Current objective
 
 Compare group-aware and scalar merging on independently initialized,
-separate-task small C4 CNNs, then add residual connections and eventually attention. Isolate one source
+separate-task small C4/D4 CNNs, then add residual connections and eventually attention. Isolate one source
 of error at a time. Equivariance, function preservation, performance retention
 and actual compactness are separate checks.
 
@@ -19,30 +19,38 @@ and actual compactness are separate checks.
 | 1B: structured CNN compression | Official scalar, custom scalar, phase-blind and group-aware; 2/4/6 shared convolutions | Completed five pairs: depth 2/beta 1 group-aware 80.56 +/- 9.53%, scalar 84.80 +/- 3.26%; group-aware does not reliably beat scalar |
 | 1B: reconstruction variants | Same Ward-style rule, regular or mixed output orbits; 2/4/6 shared convolutions | Completed five pairs: regular 83.19/62.25/45.91%, mixed 83.79/59.24/44.53%; equivariance preserved |
 | 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Completed: depth-two scalar 64.92%, regular reconstruction 67.13%, mixed 69.15%; all 120 duplicate fixtures pass |
-| 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Implemented; 23 task/orbit tests and CPU preflight pass; GPU-gated pipeline submitted below |
+| 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed: depth-two mixed 73.33% vs scalar 69.81%, 4/5 wins; 120 duplicate checks pass |
 | 2: C4 Wide ResNet | Author CIFAR recipe adaptation; residual maps and mixed field types | Upstream sources inspected; execution gated |
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## D4 extension and meeting explanation
+## D4 validation complete
 
-The user authorized D4 Fashion-MNIST on 2026-11-03. Source fields are
-3/6/6/12/12/8 with eight components, matching the C4 convolution channel
-widths. Five fresh pairs, the class split and training/matching recipe are
-prespecified. The matcher now enforces every D4 action; budget lookahead
-tracks stabilizer types, and normalization uses actual induced orbits.
-Twenty-three task/orbit tests pass, including reflection-sensitive failure
-cases, all group products and mixed-orbit shared networks at all depths.
-CPU preflight also recovered native/identity predictions under every action
-and exactly recovered the old C4 maps on a frozen comparison fixture.
+All D4 jobs completed: smoke 28862912, ten sources 28862918, five comparisons
+28862920, summary 28862922 and GPU cost 28862924. Five-pair task means at
+2/4/6 shared convolutions are scalar 69.81/47.02/41.72%, regular reconstruction
+64.16/42.54/36.84%, mixed reconstruction 73.33/49.92/40.70%. Unmerged sources
+average 93.22%. Mixed exceeds scalar by +3.51 points at depth two (4/5 wins)
+and +2.91 at depth four (3/5), with -1.02 at full sharing. Mixed exceeds the
+same-objective regular-only control by 9.17 points at depth two (4/5 wins).
+This supports relaxing the regular-field output restriction for D4, without
+establishing universal superiority. All 120 trained-source duplicate fixtures
+pass. Reconstruction invariance MSE is below 3.63e-12 and hidden relative RMS
+below 1.02e-6. Fifty main result rows were verified from saved predictions;
+both 330-row C4/D4 runtime tables passed consistency checks.
 
-A GPU smoke gates full training: **28862912 → 28862918 → 28862920**, followed
-by CPU summary **28862922** and GPU timing **28862924**. All submissions were
-accepted and file hashes match frozen commit `60c3683`. Submission receipt:
-`results/stage1/fashion_d4/submission.json`. No D4 accuracy or timing result
-is claimed before completion, and no ongoing job monitoring is performed.
-See [the protocol](docs/fashion-d4.md)
-and [the detailed meeting explanation](docs/orbit-merging-explained.md).
+D4 latency at batch 64 for both heads: native sources 5.224 ms, equivalent
+exported sources 2.199 ms, depth-two scalar 1.882 ms, regular 2.673 ms, mixed
+2.870 ms. The mixed merge is slower than the exported pair despite 14.94%
+fewer convolution FLOPs. Export accounts for much of the native-relative
+speedup. Optimization/profiling is needed to obtain a practical shallow-merge
+speed benefit beyond export. No new jobs are launched in this results check.
+
+Full findings: [D4 protocol/results](docs/fashion-d4.md). Method and proof:
+[meeting explanation](docs/orbit-merging-explained.md). Artifacts are under
+`results/stage1/fashion_d4/summary/` and `inference_cost/gpu_28862924/`.
+Results remain validation-only; runtime measures eager resident-input FP32
+inference on an A100, not a compiled deployment.
 
 ## Fashion-MNIST validation
 
@@ -89,34 +97,16 @@ With a known task and only one suffix/head evaluated, every depth uses
 depend on the workload. BN, activations, reductions and copying are excluded
 from the arithmetic count, but included in the latency measurement.
 
-GPU timing job `28854845` is submitted (one A100, no training), testing all
-five pairs, joint/known-task inference, batch sizes 1/64, 10 warmups and
-three rounds of 50 forwards. Eleven task/cost tests passed, including an
-analytic grouped-convolution count and known-task route equivalence. Protocol
-and measured rows will be under
-`results/stage1/fashion_c4/inference_cost/gpu_28854845/`; CPU counts are in
-`inference_cost/flops_pair0/`. No latency speedup is claimed before completion.
-No ongoing monitoring is performed. Standard accuracy/sharing trade-offs
-should be assessed relative to scalar ZipIt at matching cost, rather than
-presented as an equivariant-specific defect.
-
-## D4 validation submitted
-
-The current reconstruction matcher and shared-network adapter now support
-actual D4 rotations/reflections. CPU verification passed 12 task and 11 orbit
-tests, native/identity recovery at 2/4/6 layers, every induced group product,
-and a pre-extension C4 map regression. Mixed-orbit normalization uses all
-D4 matrices; budget feasibility distinguishes stabilizer-conjugacy types.
-
-The gated pipeline is submitted: smoke `28862912` → ten source trainings
-`28862918` → five pair comparisons `28862920` → summary `28862922` and runtime
-benchmark `28862924`. Configuration uses the same Fashion-MNIST tasks and
-scalar convolution widths as C4, with 3/6/6/12/12/8 regular D4 fields. No D4
-performance result is claimed yet. Source/merge protocol and submission IDs:
-[the D4 study](docs/fashion-d4.md). Meeting explanation, including maps,
-objective, proof, nonlinear operations and differences from prior methods:
-[the method walkthrough](docs/orbit-merging-explained.md). No job polling
-is performed after launch.
+GPU timing jobs 28854845 (C4) and 28862924 (D4) completed across five pairs,
+joint/known-task inference and batch sizes 1/64, with three 50-forward rounds.
+For C4 both-head batch 64, native/exported sources take 5.201/2.194 ms,
+depth-two scalar 1.877 ms, regular reconstruction 2.662 ms and mixed 2.966 ms.
+The exported reference is necessary to separate implementation effects from
+sharing. Full-depth regular reconstruction is faster than exported sources;
+shallow reconstruction and the mixed implementation do not show that benefit.
+Known-task FLOPs remain equal to one specialist. Results:
+`results/stage1/fashion_c4/inference_cost/gpu_28854845/report.md` and the
+corresponding D4 report linked above.
 
 ## Report update
 

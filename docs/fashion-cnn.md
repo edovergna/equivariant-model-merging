@@ -88,8 +88,12 @@ corresponding joint-output slices. No fitting or BN reset is performed.
 
 CPU counts: `results/stage1/fashion_c4/inference_cost/flops_pair0/`.
 GPU timing job **28854845** was submitted from frozen code commit `9e3bbe1`.
-Outputs use `inference_cost/gpu_28854845/`; latency remains unmeasured
-until that benchmark completes. The cost command is part of the existing
+Outputs use `inference_cost/gpu_28854845/`; that benchmark completed.
+For both outputs at batch 64, native and exported unmerged pairs take
+5.201/2.194 ms, depth-two scalar 1.877 ms, regular 2.662 ms and mixed
+2.966 ms. Mixed is 1.75x faster than native but 35.2% slower than the
+equivalent exported pair. Lower convolution FLOPs have not produced a
+shallow-merge speedup beyond export in this implementation. The cost command is part of the existing
 task runner, with shared counting/timing helpers in `common/runtime.py`.
 
 ## Frozen protocol
