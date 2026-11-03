@@ -79,3 +79,12 @@ No manual handoff or job polling is required. Output root:
 `results/stage1/fashion_d4/`; job IDs and frozen hashes are in `submission.json`.
 
 For the meeting, see [the complete method explanation](orbit-merging-explained.md).
+
+## Accepted submissions
+
+Frozen code: `60c3683`. GPU end-to-end smoke **28862912** gates ten-source
+training array **28862918**, followed by five-pair comparisons **28862920**.
+CPU summary **28862922** and latency benchmark **28862924** depend on successful
+comparisons. Submission receipt: `results/stage1/fashion_d4/submission.json`.
+These are submitted jobs, not completed performance results. No polling is
+performed after submission.

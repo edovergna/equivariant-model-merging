@@ -97,6 +97,24 @@ No ongoing monitoring is performed. Standard accuracy/sharing trade-offs
 should be assessed relative to scalar ZipIt at matching cost, rather than
 presented as an equivariant-specific defect.
 
+## D4 validation submitted
+
+The current reconstruction matcher and shared-network adapter now support
+actual D4 rotations/reflections. CPU verification passed 12 task and 11 orbit
+tests, native/identity recovery at 2/4/6 layers, every induced group product,
+and a pre-extension C4 map regression. Mixed-orbit normalization uses all
+D4 matrices; budget feasibility distinguishes stabilizer-conjugacy types.
+
+The gated pipeline is submitted: smoke `28862912` → ten source trainings
+`28862918` → five pair comparisons `28862920` → summary `28862922` and runtime
+benchmark `28862924`. Configuration uses the same Fashion-MNIST tasks and
+scalar convolution widths as C4, with 3/6/6/12/12/8 regular D4 fields. No D4
+performance result is claimed yet. Source/merge protocol and submission IDs:
+[the D4 study](docs/fashion-d4.md). Meeting explanation, including maps,
+objective, proof, nonlinear operations and differences from prior methods:
+[the method walkthrough](docs/orbit-merging-explained.md). No job polling
+is performed after launch.
+
 ## Report update
 
 The [local report](overleaf/main.pdf) now starts with the staged plan, links
