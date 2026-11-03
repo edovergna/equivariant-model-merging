@@ -5,15 +5,19 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-## Active experiment: Fashion-MNIST validation
+## Latest results: Fashion-MNIST validation
 
-The next experiment freezes the MNIST matching rules and changes the data to
+The completed experiment freezes the MNIST matching rules and changes the data to
 Fashion-MNIST: disjoint class IDs 0–4/5–9, ten independently trained sources,
 five pairs and 2/4/6 shared convolutions. The same scalar and equivariant
 controls, calibration, BN policy and evaluation are retained. See
 [the frozen protocol](docs/fashion-cnn.md) and [jobs](jobs/README.md).
-Outputs use a separate `results/stage1/fashion_c4/` root; the joined table will
-be `summary/comparison.md` there.
+At two shared convolutions, scalar/regular/mixed task means are
+64.92/67.13/69.15%, with equivariance retained by reconstruction variants.
+The mixed average improvement is seed-dependent (2/5 wins), and deeper
+sharing remains lossy. All 120 official duplicate fixtures passed on trained
+sources. Outputs use `results/stage1/fashion_c4/`; the joined table is
+`summary/comparison.md` there.
 
 ## Completed experiment: separate-task MNIST C4 CNNs
 

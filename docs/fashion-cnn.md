@@ -4,6 +4,50 @@ Requested 2026-11-03. This changes the dataset while retaining the small C4
 CNN and merging rules developed on MNIST. It does not validate another
 architecture or group. Quarter-turn augmentation is our constructed benchmark.
 
+## Completed results — 2026-11-03
+
+All ten source trainings, five comparison tasks and CPU summary completed
+successfully. The frozen rules were evaluated without retuning or gradient
+fitting. Task-aware validation accuracy, mean +/- sample SD over five pairs:
+
+| Shared convolutions | Official scalar (beta=1) | Regular reconstruction | Mixed-orbit reconstruction |
+|---|---:|---:|---:|
+| 2/6 | 64.92 +/- 8.70% | 67.13 +/- 4.35% | 69.15 +/- 6.00% |
+| 4/6 | 48.15 +/- 5.33% | 47.98 +/- 7.48% | 46.60 +/- 6.09% |
+| 6/6 | 37.30 +/- 6.56% | 35.74 +/- 6.48% | 34.89 +/- 6.78% |
+
+After the common training-only BN reset, unmerged sources obtain task A
+91.33%, B 96.18%, task mean 93.76 +/- 0.28%, and joint 75.44 +/- 1.20%.
+Before reset their task mean is 94.33 +/- 0.36%. At depth two, scalar task
+A/B accuracies are 59.01/70.84%, regular reconstruction 63.87/70.39%, and
+mixed reconstruction 63.49/74.81%. Joint accuracies are 44.05 +/- 9.86%,
+44.21 +/- 6.24%, and 47.27 +/- 5.92%, respectively.
+
+The mixed shallow mean exceeds scalar by 4.23 points, but it wins in only
+2/5 pairs; paired differences are +13.98, +20.01, -8.20, -4.06, -0.61 points.
+Regular reconstruction averages +2.21 points with 3/5 wins. These results
+support useful equivariant partial merging on new data, not a consistent
+seed-wise advantage or statistical equivalence. The deeper MNIST advantage
+does not transfer: both reconstruction variants are below scalar at full
+sharing and all methods lose substantial source performance.
+
+The old phase-aware whole-field means at 2/4/6 shared layers are
+63.28/45.72/37.03%; phase-blind fields give 60.42/39.79/31.49%.
+Both reconstruction variants retain output invariance MSE below 4.60e-12
+and hidden equivariance relative RMS below 9.47e-7. Scalar output invariance
+MSE reaches 0.23/0.33/0.45 across depths. Every reconstruction model physically
+shares its listed prefix and passed strict reload. Expanded-storage caveats
+still apply.
+
+All **120/120** official automatic duplicate fixtures passed on the trained
+sources, resolving the failed tiny-smoke checks for this experiment.
+The summary contains 185 rows. Fifty main result rows (15 scalar, 30
+reconstruction, five unmerged controls) were independently recomputed from
+saved predictions; aggregate means/sample SDs were checked separately.
+Receipt: `summary/verification.json`. The main table is
+`results/stage1/fashion_c4/summary/comparison.md`. No new jobs are launched
+as part of this results check. Held-out test performance remains unevaluated.
+
 ## Frozen protocol
 
 - Fashion-MNIST's 60,000 training images use the same fixed stratified
