@@ -5,7 +5,15 @@ noncommutative group, using the same dataset and separate-task protocol as
 the C4 study. Older D4 experiments used the previous matching rule and are
 historical evidence, not validation of this extension.
 
-## Completed results — 2026-11-03
+The expanded **15-pair confirmation and scalar Ward control are complete**.
+At depth two, official/scalar Ward/regular Ward/mixed Ward task means are
+72.53/75.16/66.25/72.70%. Mixed retains symmetry, but its initial average
+advantage over official ZipIt did not replicate on the new ten pairs.
+See [the confirmation findings](d4-confirmation.md) for paired intervals,
+new-cohort results and all three depths. The original five-pair results and
+runtime measurements below are preserved with their original scope.
+
+## Initial five-pair results — 2026-11-03
 
 All jobs completed: GPU smoke, ten source trainings, five pair comparisons,
 CPU summary and A100 latency measurement. The matching objective was frozen.

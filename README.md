@@ -5,16 +5,19 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-## Active validation: scalar Ward and 15 independent D4 pairs
+## Completed validation: scalar Ward and 15 independent D4 pairs
 
-The user requested a scalar reconstruction control on existing checkpoints
-and ten additional D4 Fashion-MNIST pairs. The fixed plan preserves all
-training/matching hyperparameters and reports both all 15 pairs and the ten
-new pairs separately. See [the design](docs/d4-confirmation.md). Outputs use
-`summary_control_5pairs/` and `summary_15pairs/` under the existing D4 root;
-the original five-pair results remain unchanged.
+The scalar reconstruction control and ten additional D4 Fashion-MNIST pairs
+are complete. At two shared convolutions, all-15-pair task means are official
+scalar ZipIt 72.53%, scalar Ward 75.16%, regular Ward 66.25%, mixed Ward 72.70%.
+Mixed retains equivariance, but the initial mean advantage over official ZipIt
+did not replicate on the ten new pairs (72.38% versus 73.89%). The paired
+all-pair difference is +0.17 points, 95% CI [-4.86, +5.20].
+See [the full findings and fixed design](docs/d4-confirmation.md).
+Outputs use `summary_control_5pairs/` and `summary_15pairs/` under the existing
+D4 root; original five-pair results and timing measurements remain unchanged.
 
-## Latest results: D4 Fashion-MNIST
+## Initial five-pair results: D4 Fashion-MNIST
 
 The current reconstruction matcher and shared-network adapter now support
 all D4 rotations/reflections. The authorized study keeps the Fashion-MNIST

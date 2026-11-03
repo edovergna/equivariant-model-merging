@@ -19,37 +19,38 @@ and actual compactness are separate checks.
 | 1B: structured CNN compression | Official scalar, custom scalar, phase-blind and group-aware; 2/4/6 shared convolutions | Completed five pairs: depth 2/beta 1 group-aware 80.56 +/- 9.53%, scalar 84.80 +/- 3.26%; group-aware does not reliably beat scalar |
 | 1B: reconstruction variants | Same Ward-style rule, regular or mixed output orbits; 2/4/6 shared convolutions | Completed five pairs: regular 83.19/62.25/45.91%, mixed 83.79/59.24/44.53%; equivariance preserved |
 | 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Completed: depth-two scalar 64.92%, regular reconstruction 67.13%, mixed 69.15%; all 120 duplicate fixtures pass |
-| 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed: depth-two mixed 73.33% vs scalar 69.81%, 4/5 wins; 120 duplicate checks pass |
+| 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 2: C4 Wide ResNet | Author CIFAR recipe adaptation; residual maps and mixed field types | Upstream sources inspected; execution gated |
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## D4 confirmation study submitted
+## D4 confirmation complete — 15 independent pairs
 
-Authorized steps 1–2 are queued from code commit `cd4dd84`: scalar Ward on
-existing pairs `28868511`, initial control summary `28868514`, twenty new
-source trainings `28868517`, ten pair comparisons `28868518`, and final
-15-pair/new-ten summary `28868520`. New pairs are fixed at A seeds 5–14,
-B seeds 10005–10014. All group-aware objectives and training settings are
-unchanged. Primary depth-two mixed-vs-official and mixed-vs-scalar-Ward
-contrasts are prespecified; no optional stopping. Source hash/recipe checks
-preserve the initial results, and paired confidence intervals report seed
-uncertainty on the fixed split. All 26 regression tests and the saved-source
-scalar-control smoke pass; duplicate recovery remains a separate audit.
+The scalar Ward control and twenty new source trainings are complete, with
+all 15 pair comparisons aggregated into 600 validation rows. The final CPU
+job 28868520 was stuck on a down partition; the same summary command was
+completed directly and the redundant queued job cancelled. All source hashes,
+recipes, calibration identities and per-condition coverage passed validation.
 
-Outputs are `results/stage1/fashion_d4/summary_control_5pairs/` and
-`summary_15pairs/`; the source/output root is otherwise unchanged.
-No confirmation results are claimed yet and no polling is performed.
-[Design and job IDs](docs/d4-confirmation.md).
+At 2/4/6 shared convolutions, official scalar ZipIt task means are
+72.53/49.60/39.78%, scalar Ward 75.16/52.37/39.65%, regular Ward
+66.25/43.55/34.23%, and mixed Ward 72.70/50.58/38.93%.
+The primary depth-two mixed-minus-official difference is +0.17 points,
+95% paired interval [-4.86, +5.20], with 10/15 wins. On the new ten pairs
+alone it is -1.51 [-8.96, +5.95]: the initial mean advantage did not replicate.
+This does not establish equivalence. Mixed-minus-scalar-Ward is -2.46
+[-5.99, +1.06] overall. Scalar Ward's higher shallow mean shows that the
+reconstruction objective is useful without the group constraints too.
 
-## D4 validation complete
+Mixed retains invariance MSE below 2.40e-12 and improves over regular Ward
+by 6.45 shallow accuracy points. Official/scalar-Ward automatic duplicate
+recovery passes 360/360 and 180/180 fixtures; all 135 Ward/control models
+pass strict reload and physically share their prefixes. Results are validation
+only; no new runtime jobs were run. Full findings and fixed protocol:
+[confirmation study](docs/d4-confirmation.md). Tables and verification receipt:
+`results/stage1/fashion_d4/summary_15pairs/`.
 
-Follow-up authorized: scalar Ward on the existing five pairs, plus ten new
-independent pairs (A seeds 5–14, B 10005–10014). Group-aware matching is
-frozen. All 15 pairs and the new ten are reported separately with paired
-intervals. Full prespecified design: [confirmation study](docs/d4-confirmation.md).
-The scalar control passed a real saved-source smoke at depths 2/4/6;
-its automatic duplicate audit is separate from execution success.
+## Initial five-pair D4 validation
 
 All D4 jobs completed: smoke 28862912, ten sources 28862918, five comparisons
 28862920, summary 28862922 and GPU cost 28862924. Five-pair task means at

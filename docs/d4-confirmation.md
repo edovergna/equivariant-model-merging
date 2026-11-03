@@ -5,6 +5,51 @@ Fashion-MNIST checkpoints, then add ten independent pairs (15 total).
 Architecture, data, group, optimizer, epoch count, calibration, BN reset,
 matching objectives, source selection and sharing depths remain fixed.
 
+## Completed results — 2026-11-03
+
+All twenty new source trainings and all merging/control jobs completed.
+The final CPU job 28868520 remained pending with `PartitionDown`; the same
+summary command was executed directly, then the redundant queued job was
+cancelled. Source hashes, recipe/calibration identity and full coverage passed:
+600 rows, including 135 Ward/control models, across all 15 pairs.
+
+Task-aware validation accuracy, mean +/- sample SD over all 15 pairs:
+
+| Shared convolutions | Official scalar ZipIt | Scalar Ward | Regular Ward | Mixed Ward |
+|---|---:|---:|---:|---:|
+| 2/6 | 72.53 +/- 5.09% | 75.16 +/- 4.51% | 66.25 +/- 7.14% | 72.70 +/- 7.01% |
+| 4/6 | 49.60 +/- 5.60% | 52.37 +/- 5.54% | 43.55 +/- 6.18% | 50.58 +/- 6.36% |
+| 6/6 | 39.78 +/- 5.02% | 39.65 +/- 5.81% | 34.23 +/- 5.88% | 38.93 +/- 6.16% |
+
+The prespecified depth-two mixed-minus-official contrast is +0.17 points,
+paired 95% CI [-4.86, +5.20], with 10/15 wins. On the ten new pairs alone,
+mixed is 72.38% versus official 73.89%: -1.51 points [-8.96, +5.95]. The
+initial five-pair mean advantage did not replicate. Similar observed overall
+means do not establish statistical equivalence or noninferiority.
+
+Scalar Ward has the highest shallow mean. Mixed-minus-scalar-Ward is -2.46
+points [-5.99, +1.06] overall and -3.34 [-8.82, +2.14] on the new ten.
+Thus reconstruction is useful without symmetry constraints too; these runs
+do not establish a predictive advantage from imposing them. Mixed's 6.45-point
+shallow mean improvement over regular Ward supports relaxing the output
+representation family while preserving the full D4 action.
+
+For depth-two mixed, task A/B accuracy is 69.12/76.27%, joint 50.87%; official
+scalar gives 68.15/76.91%, joint 51.26%; scalar Ward gives 73.04/77.28%,
+joint 52.72%. All evaluation remains validation-only on the fixed data split.
+Mixed invariance MSE is at most 2.40e-12 across all pairs/depths, while the
+scalar controls reach 0.49 (official) and 0.37 (Ward). Automatic duplicate
+recovery passes 360/360 official and 180/180 scalar-Ward fixtures. All 135
+Ward/control models pass strict reload and use actual shared prefixes.
+Hidden equivariance relative RMS is at most 1.09e-6 for the structured
+variants. Independently recomputed 195 primary prediction rows across all
+eight group actions and checked all 600 rows' aggregate means/sample SDs;
+receipt: `summary_15pairs/verification.json`.
+
+Full tables: `results/stage1/fashion_d4/summary_15pairs/comparison.md` and
+`comparison.json`. The original five-pair files remain unchanged. Runtime
+measurements still refer to the earlier five pairs; no new timing was run.
+
 ## Prespecified design
 
 - Existing pairs 0–4 are reused without training or overwriting their
