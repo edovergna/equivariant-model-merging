@@ -56,6 +56,29 @@ predictions and aggregate sample SDs checked separately. Full interpretation
 is in [the Fashion findings](docs/fashion-cnn.md). No new jobs are launched;
 all scores remain validation results.
 
+## Inference cost
+
+The CPU operation count on saved Fashion-MNIST pair-0 models is complete,
+with prediction recovery verified. Native and exported unmerged pairs use
+253.5646 convolution/matmul MFLOPs per image for both outputs. Sharing
+2/4/6 convolutions gives 215.6890/157.0474/126.7882 MFLOPs: reductions of
+14.94/38.06/50.00%. Scalar and both reconstruction variants have equal counts.
+With a known task and only one suffix/head evaluated, every depth uses
+126.7823 MFLOPs, equal to one original specialist. FLOP savings therefore
+depend on the workload. BN, activations, reductions and copying are excluded
+from the arithmetic count, but included in the latency measurement.
+
+GPU timing job `28854845` is submitted (one A100, no training), testing all
+five pairs, joint/known-task inference, batch sizes 1/64, 10 warmups and
+three rounds of 50 forwards. Eleven task/cost tests passed, including an
+analytic grouped-convolution count and known-task route equivalence. Protocol
+and measured rows will be under
+`results/stage1/fashion_c4/inference_cost/gpu_28854845/`; CPU counts are in
+`inference_cost/flops_pair0/`. No latency speedup is claimed before completion.
+No ongoing monitoring is performed. Standard accuracy/sharing trade-offs
+should be assessed relative to scalar ZipIt at matching cost, rather than
+presented as an equivariant-specific defect.
+
 ## Report update
 
 The [local report](overleaf/main.pdf) now starts with the staged plan, links

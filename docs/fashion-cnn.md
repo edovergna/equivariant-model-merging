@@ -87,7 +87,8 @@ reproducibly within each pair. Known-task routes are checked against the
 corresponding joint-output slices. No fitting or BN reset is performed.
 
 CPU counts: `results/stage1/fashion_c4/inference_cost/flops_pair0/`.
-GPU outputs use `inference_cost/gpu_<jobid>/`; latency remains unmeasured
+GPU timing job **28854845** was submitted from frozen code commit `9e3bbe1`.
+Outputs use `inference_cost/gpu_28854845/`; latency remains unmeasured
 until that benchmark completes. The cost command is part of the existing
 task runner, with shared counting/timing helpers in `common/runtime.py`.
 
