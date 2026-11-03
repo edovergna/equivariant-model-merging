@@ -69,3 +69,22 @@ Ward. No runtime optimization or new architecture is included in this run.
 
 Submission IDs and hashes: `results/stage1/fashion_d4/confirmation_submission.json`.
 No ongoing monitoring is performed after submission.
+
+## Accepted submissions
+
+Frozen code commit: `cd4dd84`. All submissions were accepted:
+
+| Stage | Job | Dependency |
+|---|---|---|
+| Scalar Ward on existing five pairs | 28868511 | None |
+| Initial five-pair control summary | 28868514 | Scalar control succeeds |
+| Twenty new source trainings | 28868517 | Scalar control succeeds |
+| Ten new pair comparisons | 28868518 | Training succeeds |
+| Fifteen-pair / new-ten summary | 28868520 | Comparisons succeed |
+
+Thirteen task and thirteen orbit/control tests passed. The new scalar-control
+path also passed a saved-source smoke at all three depths, including strict
+reload, symmetry diagnostics and separately recorded automatic duplicate
+audits. Source matching functions for the group-aware variants are unchanged.
+The five old source pairs are reused; all twenty new source endpoints were
+verified absent before submission. No jobs are monitored after launch.

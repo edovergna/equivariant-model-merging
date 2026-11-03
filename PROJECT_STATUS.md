@@ -24,6 +24,24 @@ and actual compactness are separate checks.
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## D4 confirmation study submitted
+
+Authorized steps 1–2 are queued from code commit `cd4dd84`: scalar Ward on
+existing pairs `28868511`, initial control summary `28868514`, twenty new
+source trainings `28868517`, ten pair comparisons `28868518`, and final
+15-pair/new-ten summary `28868520`. New pairs are fixed at A seeds 5–14,
+B seeds 10005–10014. All group-aware objectives and training settings are
+unchanged. Primary depth-two mixed-vs-official and mixed-vs-scalar-Ward
+contrasts are prespecified; no optional stopping. Source hash/recipe checks
+preserve the initial results, and paired confidence intervals report seed
+uncertainty on the fixed split. All 26 regression tests and the saved-source
+scalar-control smoke pass; duplicate recovery remains a separate audit.
+
+Outputs are `results/stage1/fashion_d4/summary_control_5pairs/` and
+`summary_15pairs/`; the source/output root is otherwise unchanged.
+No confirmation results are claimed yet and no polling is performed.
+[Design and job IDs](docs/d4-confirmation.md).
+
 ## D4 validation complete
 
 Follow-up authorized: scalar Ward on the existing five pairs, plus ten new
