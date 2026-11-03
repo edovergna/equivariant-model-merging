@@ -36,9 +36,12 @@ cases, all group products and mixed-orbit shared networks at all depths.
 CPU preflight also recovered native/identity predictions under every action
 and exactly recovered the old C4 maps on a frozen comparison fixture.
 
-A GPU smoke gates full training, comparisons, summary and latency. Submission
-receipt and IDs: `results/stage1/fashion_d4/submission.json`. No D4 accuracy
-result is claimed before completion. See [the protocol](docs/fashion-d4.md)
+A GPU smoke gates full training: **28862912 → 28862918 → 28862920**, followed
+by CPU summary **28862922** and GPU timing **28862924**. All submissions were
+accepted and file hashes match frozen commit `60c3683`. Submission receipt:
+`results/stage1/fashion_d4/submission.json`. No D4 accuracy or timing result
+is claimed before completion, and no ongoing job monitoring is performed.
+See [the protocol](docs/fashion-d4.md)
 and [the detailed meeting explanation](docs/orbit-merging-explained.md).
 
 ## Fashion-MNIST validation

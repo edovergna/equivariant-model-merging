@@ -78,6 +78,13 @@ latency at batch sizes 1/64. Invalid dependencies cancel downstream jobs.
 No manual handoff or job polling is required. Output root:
 `results/stage1/fashion_d4/`; job IDs and frozen hashes are in `submission.json`.
 
+Accepted submissions from frozen code commit `60c3683`: GPU smoke **28862912**,
+ten-source training array **28862918**, five-pair comparison array **28862920**,
+CPU summary **28862922**, and saved-checkpoint timing **28862924**.
+Submission hashes match the committed implementation. Full training depends
+on GPU smoke success; summary and timing depend on successful comparisons.
+No D4 predictive or runtime result is claimed yet.
+
 For the meeting, see [the complete method explanation](orbit-merging-explained.md).
 
 ## Accepted submissions
