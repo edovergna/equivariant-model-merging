@@ -397,6 +397,211 @@ def quotient_actions(unmerge, group_name):
     )
 
 
+def audit_partition_map(merge, unmerge, group_name):
+    """Audit a saved partition without assuming its output is regular or closed.
+
+    Free output orbits are reordered by g -> g*representative before checking
+    the regular-kernel formula M[(a,g),(b,h)] = K[a,b,g^-1 h].
+    """
+    group = planar_group(group_name)
+    m, u = merge.detach().double().cpu(), unmerge.detach().double().cpu()
+    n, k = u.shape
+    if m.shape != (k, n) or n % group.order or not torch.isfinite(m).all():
+        raise ValueError("Expected finite maps with complete regular source fields")
+    owners = u.argmax(1)
+    indicators = torch.nn.functional.one_hot(owners, k).double()
+    sizes = indicators.sum(0)
+    if not torch.equal(u, indicators) or (sizes == 0).any():
+        raise ValueError("Unmerge must copy to a nonempty disjoint partition")
+    if (m * (1 - u.T)).abs().max() > 1e-12 or (m.square().sum(1) == 0).any():
+        raise ValueError("Merge rows must have disjoint support matching the partition")
+    mean = (u / sizes).T
+    representatives = torch.tensor([torch.where(owners == i)[0][0] for i in range(k)])
+    offsets = group.order * torch.arange(n // group.order)[:, None]
+    pushes = [(offsets + group.multiplication[g]).flatten() for g in range(group.order)]
+    output_pushes = [owners[p[representatives]] for p in pushes]
+    closed = all(torch.equal(owners[p], q[owners]) for p, q in zip(pushes, output_pushes))
+    # U^dagger rho U is only a candidate action until closure is established.
+    actions = [mean @ u[p.argsort()] for p in pushes]
+    result = dict(
+        input_coordinates=n,
+        output_coordinates=k,
+        partition_closed=closed,
+        exact_mean_max_error=float((m - mean).abs().max()),
+        copying_pseudoinverse_max_error=float((m.T / m.square().sum(1) - u).abs().max()),
+        merge_unmerge_identity_max_error=float((m @ u - torch.eye(k)).abs().max()),
+        unmerge_intertwiner_max_error=max(
+            float((u[p.argsort()] - u @ a).abs().max()) for p, a in zip(pushes, actions)
+        ),
+        merge_intertwiner_max_error=max(
+            float((m[:, p] - a @ m).abs().max()) for p, a in zip(pushes, actions)
+        ),
+        group_law_exact=None,
+        output_orbit_sizes=None,
+        fiber_action_kernel=None,
+        regular_weight_sharing=None,
+    )
+    if not closed:
+        return result
+    result["group_law_exact"] = all(
+        torch.equal(output_pushes[g][output_pushes[h]], output_pushes[group.multiply(g, h)])
+        for g in range(group.order)
+        for h in range(group.order)
+    )
+    result["fiber_action_kernel"] = [
+        g for g, p in enumerate(output_pushes) if torch.equal(p, torch.arange(k))
+    ]
+    remaining, orbits = set(range(k)), []
+    while remaining:
+        representative = min(remaining)
+        orbit = sorted({int(p[representative]) for p in output_pushes})
+        remaining.difference_update(orbit)
+        stabilizer = [
+            g for g, p in enumerate(output_pushes) if int(p[representative]) == representative
+        ]
+        orbits.append(dict(representative=representative, members=orbit, stabilizer=stabilizer))
+    result["output_orbit_sizes"] = [len(o["members"]) for o in orbits]
+    result["output_orbits"] = orbits
+    result["representative_row_generation_max_error"] = max(
+        float(
+            (
+                m[int(output_pushes[g][o["representative"]])]
+                - m[o["representative"], pushes[g].argsort()]
+            )
+            .abs()
+            .max()
+        )
+        for o in orbits
+        for g in range(group.order)
+    )
+    result["stabilizer_row_invariance_max_error"] = max(
+        float((m[o["representative"], pushes[g]] - m[o["representative"]]).abs().max())
+        for o in orbits
+        for g in o["stabilizer"]
+    )
+    if all(len(o["members"]) == group.order for o in orbits):
+        order = [int(p[o["representative"]]) for o in orbits for p in output_pushes]
+        # Field-major source order is already canonical; only output rows move.
+        blocks = m[order].reshape(-1, group.order, n // group.order, group.order)
+        expected = torch.stack(
+            [blocks[:, 0, :, group.multiplication[group.inverse(g)]] for g in range(group.order)],
+            1,
+        )
+        result["regular_weight_sharing"] = dict(
+            applicable=True,
+            merge_max_error=float((blocks - expected).abs().max()),
+            output_reordering=order,
+        )
+        blocks = u[:, order].reshape(n // group.order, group.order, -1, group.order)
+        expected = torch.stack(
+            [blocks[:, 0, :, group.multiplication[group.inverse(g)]] for g in range(group.order)],
+            1,
+        )
+        result["regular_weight_sharing"]["unmerge_max_error"] = float(
+            (blocks - expected).abs().max()
+        )
+    else:
+        result["regular_weight_sharing"] = dict(
+            applicable=False,
+            reason="output contains nonregular orbits; use induced action",
+        )
+    return result
+
+
+def audit_saved_maps(study_root, output, group_name, replicates):
+    """Structural audit of existing maps; no fitting, source forward or GPU work."""
+    from collections import Counter
+    from common.runtime import write_json
+    from experiments.mnist.run import checkpoint_sha256
+
+    rows, files = [], {}
+    for pair in replicates:
+        directory = study_root / "merging" / f"pair_{pair}" / f"pair_{pair}"
+        variants = {}
+        for method in ("official_scalar", "phase_blind_fields", "group_aware"):
+            path = directory / f"{method}_beta1.0_maps.pt"
+            variants[method] = load_orbit_maps(path)
+            files[str(path)] = checkpoint_sha256(path)
+        for name in ("reconstruction", "scalar_ward"):
+            path = study_root / name / f"pair_{pair}" / "maps.pt"
+            if not path.exists() and name == "scalar_ward" and "ward_scalar" in variants:
+                continue
+            stored = load_orbit_maps(path)
+            for method in variants.keys() & stored.keys():
+                if len(variants[method]) != len(stored[method]) or any(
+                    not torch.equal(a[key], b[key])
+                    for a, b in zip(variants[method], stored[method])
+                    for key in ("merge", "unmerge")
+                ):
+                    raise ValueError("Saved reference maps disagree between audit inputs")
+            variants.update(stored)
+            files[str(path)] = checkpoint_sha256(path)
+        for method, maps in variants.items():
+            for layer, mapping in enumerate(maps[:6], 1):
+                row = audit_partition_map(mapping["merge"], mapping["unmerge"], group_name)
+                rows.append(dict(replicate=pair, method=method, layer=layer, **row))
+    summary = []
+    for method in sorted({r["method"] for r in rows}):
+        selected = [r for r in rows if r["method"] == method]
+        entry = dict(
+            method=method,
+            maps=len(selected),
+            closed=sum(r["partition_closed"] for r in selected),
+            max_merge_residual=max(r["merge_intertwiner_max_error"] for r in selected),
+            max_unmerge_residual=max(r["unmerge_intertwiner_max_error"] for r in selected),
+            max_pseudoinverse_error=max(r["copying_pseudoinverse_max_error"] for r in selected),
+            regular_maps=sum(
+                bool(r["regular_weight_sharing"] and r["regular_weight_sharing"]["applicable"])
+                for r in selected
+            ),
+            orbit_counts=dict(
+                Counter(s for r in selected for s in (r["output_orbit_sizes"] or []))
+            ),
+        )
+        if method not in ("official_scalar", "ward_scalar"):
+            if entry["closed"] != len(selected) or any(
+                r["group_law_exact"] is not True for r in selected
+            ):
+                raise AssertionError(f"Structured map failed exact closure/group law: {method}")
+            if max(entry["max_merge_residual"], entry["max_unmerge_residual"]) > 1e-6:
+                raise AssertionError(f"Structured map failed intertwining: {method}")
+            if any(
+                r["regular_weight_sharing"]["applicable"]
+                and max(
+                    r["regular_weight_sharing"]["merge_max_error"],
+                    r["regular_weight_sharing"]["unmerge_max_error"],
+                )
+                > 1e-6
+                for r in selected
+            ):
+                raise AssertionError(f"Regular map failed canonical weight sharing: {method}")
+        summary.append(entry)
+    output.mkdir(parents=True, exist_ok=True)
+    write_json(
+        output / "audit.json",
+        dict(group=group_name, files_sha256=files, rows=rows, summary=summary),
+    )
+    lines = [
+        "# Saved merge-map structural audit",
+        "",
+        f"Group: {group_name}; {len(replicates)} source pairs; first six interfaces; baseline beta=1. No fitting or new inference.",
+        "",
+        "| Method | Closed maps | Regular outputs | Max M intertwiner error | Max U intertwiner error |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for entry in summary:
+        lines.append(
+            f"| {entry['method']} | {entry['closed']}/{entry['maps']} | {entry['regular_maps']}/{entry['maps']} | {entry['max_merge_residual']:.3e} | {entry['max_unmerge_residual']:.3e} |"
+        )
+    lines += [
+        "",
+        "Regular weight sharing is checked after canonical output-orbit reordering. Mixed outputs use their actual induced action. Failed scalar closure is an unconstrained control result. Pseudoinverse/mean errors are reported separately from equivariance.",
+        "",
+    ]
+    (output / "report.md").write_text("\n".join(lines))
+    print("\n".join(lines), flush=True)
+
+
 @lru_cache(None)
 def reachable(n1, n2, n4, target):
     """Ranks of C4-set quotients; prevents a greedy step stranding the budget."""

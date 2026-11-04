@@ -134,6 +134,39 @@ These verify the hypotheses of Theorem 1. Zeros and averaging coefficients
 alone do not establish them. This construction is sufficient for the theorem;
 it does not cover every possible linear intertwiner.
 
+### Why fewer group coordinates still permit the full group action
+
+The group order is not a minimum representation dimension. A regular field
+has |G| coordinates, but a general output orbit can have fewer. In particular,
+the number of fields and the number of coordinates in each field/orbit are
+different quantities.
+
+The precise guarantee is a representation of the **same full group**, rather
+than equivalence to the original regular representation. To see this directly,
+the partition condition gives g C_k = C_{pi_g(k)}. Then
+
+    (gh) C_k = g (h C_k) = C_{pi_g(pi_h(k))}.
+
+Distinct nonempty clusters imply pi_gh = pi_g composed with pi_h, and pi_e is
+the identity. The induced matrices therefore obey the full group law. The
+averaging/copying identities above make the compression an equivariant map
+onto this representation. No assumption of invertibility is made.
+
+For a cluster C_k, let H_k = {g : g C_k = C_k}. This is its stabilizer subgroup.
+The orbit of C_k is identified with the left cosets G/H_k by gH_k -> g C_k,
+so its size is |G|/|H_k|. Every g still acts. For C4, opposite-pair averaging
+has a two-coordinate orbit: quarter-turns swap the two averages, while a
+half-turn fixes both. This loses orientation information and the fiber action
+is not faithful, but the action is a valid representation of C4. Spatial
+positions still transform. A smaller orbit need not be nonfaithful: the
+four-coset D4 action for a reflection stabilizer is faithful. In any case,
+equivariance alone promises neither injectivity nor preservation of accuracy.
+
+This is why smaller orbits do not need to be discarded. They need a defined
+output action, a proof of the group/intertwining identities, and compatible
+operations throughout the network. An arbitrary truncated regular field
+without these properties would not be justified.
+
 ## 5. A concrete two-source example
 
 Let A=(a0,a1,a2,a3), B=(b0,b1,b2,b3) be two regular C4 fields, with opposite
@@ -238,10 +271,11 @@ hard-partition/equal-average family is still an algorithmic restriction;
 broader intertwiners can require different nonlinear adapters.
 
 The models merge independent, separate-task checkpoints without gradient
-retraining, retaining useful partial-merge performance comparable to scalar
-ZipIt on the current datasets. They do not consistently beat scalar or match
-the specialists. These standard sharing/accuracy trade-offs are assessed
-against matched scalar baselines, alongside the added symmetry guarantee.
+retraining. Our goal is useful performance comparable to scalar ZipIt while
+retaining equivariance. The 15-pair D4 shallow means are 72.70% mixed versus
+72.53% official scalar; the paired interval remains wide. We assess the
+sharing/accuracy trade-off against matched scalar baselines alongside the
+added symmetry guarantee. Superior accuracy is not a success requirement.
 
 At source scalar widths, both-head inference saves about 15/38/50% of
 convolution/matmul FLOPs at depths 2/4/6. Known-task execution has the same
@@ -249,3 +283,79 @@ arithmetic cost as one specialist; latency depends on actual implementation.
 Expanded filters do not establish storage savings over native steerable
 coefficients. FLOPs, wall time, storage, equivariance and accuracy are separate
 measurements, not interchangeable meanings of a successful merge.
+
+## 10. Structural audit after the meeting — 2026-11-04
+
+Audited the first six saved interfaces for all 15 D4 Fashion-MNIST pairs,
+six methods, baseline beta=1: 540 maps. No fitting, inference or GPU job.
+The repeated reference maps in diagnostic files agree exactly. Input map
+file hashes and per-map results are recorded under
+`results/stage1/fashion_d4/structural_audit/audit.json`.
+
+| Method | Group-closed maps | All output orbits regular | Maximum M/U intertwiner residual |
+|---|---:|---:|---:|
+| Older phase-aware whole fields | 90/90 | 90/90 | 0 |
+| Phase-blind whole fields | 90/90 | 90/90 | 0 |
+| Regular Ward | 90/90 | 90/90 | 1.12e-16 |
+| Mixed Ward | 90/90 | 0/90 | 1.12e-16 |
+| Official scalar ZipIt | 38/90 | 0/90 | 0.75 |
+| Scalar Ward | 11/90 | 0/90 | 0.875 |
+
+For all structured maps, every D4 multiplication identity is verified exactly
+on the induced permutations. Regular outputs are reordered using each orbit's
+representative and the known group multiplication; both M and U then satisfy
+the group-convolution weight-sharing formula exactly. Checking the raw saved
+row order without this reordering would be misleading.
+
+Mixed maps have 12 size-one, 32 size-two, 725 size-four and 333 size-eight
+output orbits across these interfaces. Each representative row is invariant
+under its stabilizer and generates every row in its orbit by input coordinate
+permutations, with zero measured residual. Every one of the 90 complete mixed
+fiber actions is faithful (kernel contains only the identity), despite having
+smaller constituent orbits. Thus these particular maps preserve distinct
+actions for all eight elements even on the complete channel space alone.
+
+Some scalar-control partitions happen to be group closed. This is not a
+guarantee for the scalar method or its assembled network: the scalar adapter
+does not propagate these induced representations through all interfaces and
+normalizations. Conversely, closed-map checks are stronger than just testing
+whether a chosen canonical regular action fits an arbitrary output ordering.
+
+Copying differs from the numerical pseudoinverse by at most 2.99e-8 for the
+structured float32 maps. The official epsilon normalization gives an error
+around 1e-5; this is recorded separately from symmetry, as in the theorem notes.
+
+### Which restrictions are mathematical, and which are our algorithm
+
+| Restriction | Reason |
+|---|---|
+| A representation of the full group at each interface | Required for the stated equivariance guarantee |
+| M and U intertwine the chosen actions | Sufficient conditions used by Theorem 1 |
+| Nonlinearities, normalization and branches use compatible actions | Required to apply the guarantee to the assembled network |
+| Group-closed clusters | Necessary and sufficient within our hard-partition/copying family, not for arbitrary linear intertwiners |
+| Regular output fields only | Optional architectural restriction; mixed relaxes it |
+| Permutation output actions | Our sufficient choice supporting ordinary pointwise nonlinearities |
+| Disjoint clusters, equal averages and copying | Our chosen compression family; not required by equivariance alone |
+| Ward objective, Pearson statistics, greedy proposals and half-width budget | Selection/design choices; not assumptions of the equivariance proof |
+
+For regular outputs, the meeting notes' free identity-row kernel and group
+weight sharing describe all linear intertwiners. Our whole-field blocks are
+a restricted subset. For smaller orbits, a representative row must also be
+invariant under its stabilizer, so it is not completely unconstrained.
+The score-selection procedure need not itself be equivariant to guarantee
+that a structurally admissible selected map is an intertwiner. Robustness of
+selection to data/basis changes is a separate question with its own explicitly
+specified transformation law.
+
+Reproduce with the existing runner:
+
+```bash
+python -m experiments.mnist.task_study audit-maps \
+  --config configs/mnist/stage1_fashion_d4_15pairs.json \
+  --study-root results/stage1/fashion_d4 \
+  --output-dir results/stage1/fashion_d4/structural_audit
+```
+
+The local appendix proposition on group-closed partitions now states the full
+group law and the coset interpretation explicitly. These are symmetry
+guarantees, not a claim of equivalent representations or lossless merging.

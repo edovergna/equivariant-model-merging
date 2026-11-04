@@ -1346,7 +1346,8 @@ def load_config(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "command", choices=("train", "merge", "summarize", "diagnose", "benchmark", "smoke")
+        "command",
+        choices=("train", "merge", "summarize", "diagnose", "benchmark", "audit-maps", "smoke"),
     )
     parser.add_argument("--study-root", type=Path, help="completed study root for benchmarking")
     parser.add_argument("--batch-sizes", type=int, nargs="+", default=[1, 64])
@@ -1411,6 +1412,14 @@ def main():
     args = parser.parse_args()
     config = load_config(args.config)
     replicates = selected_replicates(config, args.replicates)
+    if args.command == "audit-maps":
+        if args.study_root is None:
+            parser.error("audit-maps requires --study-root")
+        from experiments.mnist.orbit_merging import audit_saved_maps
+
+        torch.set_num_threads(2)
+        audit_saved_maps(args.study_root, args.output_dir, config["training"]["group"], replicates)
+        return
     if args.command == "smoke":
         if args.output_dir.exists():
             raise FileExistsError(f"Choose a fresh smoke directory: {args.output_dir}")

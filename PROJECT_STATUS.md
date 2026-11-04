@@ -24,6 +24,22 @@ and actual compactness are separate checks.
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## Structural guarantee audited — 2026-11-04
+
+All 540 saved maps (15 D4 pairs, six interfaces, six methods) were audited
+without training/inference. Every structured map passes full-group closure,
+the exact induced group law and both intertwining identities. Regular maps
+also satisfy the meeting notes' weight-sharing formula after canonical orbit
+reordering. Mixed's 90 maps have smaller output orbits but each complete fiber
+action is faithful to D4; residuals are at most 1.12e-16. This guarantees
+equivariance under their induced representations, not equivalence to source
+regular representations or lossless reconstruction. The appendix proof now
+states the group law and coset interpretation explicitly. Mathematical versus
+algorithmic restrictions and full audit results are in
+[the method explanation](docs/orbit-merging-explained.md#10-structural-audit-after-the-meeting--2026-11-04).
+Artifacts: `results/stage1/fashion_d4/structural_audit/`. The objective remains
+performance comparable to ZipIt with equivariance retained.
+
 ## D4 confirmation complete — 15 independent pairs
 
 The scalar Ward control and twenty new source trainings are complete, with

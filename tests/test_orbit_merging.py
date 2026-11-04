@@ -23,6 +23,7 @@ from experiments.mnist.orbit_merging import (
     reachable,
     scalar_ward,
     summarize_comparison,
+    audit_partition_map,
 )
 from experiments.mnist.task_study import identity_maps
 from experiments.mnist.zipit_eq import expand_equivariant_model
@@ -32,6 +33,35 @@ class OrbitMergingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_structural_audit_distinguishes_cosets_regular_and_invalid_partitions(self):
+        # A C4 regular field quotiented by opposite orientations has two entries.
+        u = torch.tensor([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 1.0]])
+        result = audit_partition_map(u.T / 2, u, "C4")
+        self.assertTrue(result["partition_closed"])
+        self.assertTrue(result["group_law_exact"])
+        self.assertEqual(result["fiber_action_kernel"], [0, 2])
+        self.assertEqual(result["output_orbit_sizes"], [2])
+        self.assertFalse(result["regular_weight_sharing"]["applicable"])
+        self.assertEqual(result["merge_intertwiner_max_error"], 0.0)
+        # A non-group-closed partition must fail even though M U = I exactly.
+        bad = torch.tensor([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+        result = audit_partition_map((bad / bad.sum(0)).T, bad, "C4")
+        self.assertFalse(result["partition_closed"])
+        self.assertGreater(result["unmerge_intertwiner_max_error"], 0.0)
+        self.assertEqual(result["merge_unmerge_identity_max_error"], 0.0)
+        # Scrambled output order is legal and must be canonicalized first.
+        group = planar_group("D4")
+        u = torch.cat([torch.eye(8), group.right_regular_matrix(3)], 0)
+        u = u[:, torch.tensor([3, 7, 1, 4, 6, 2, 0, 5])]
+        result = audit_partition_map(u.T / 2, u, "D4")
+        self.assertTrue(result["group_law_exact"])
+        self.assertEqual(result["regular_weight_sharing"]["merge_max_error"], 0.0)
+        self.assertEqual(result["fiber_action_kernel"], [0])
+        # Epsilon scaling does not break symmetry but copying is no longer M^dagger.
+        scaled = audit_partition_map(u.T / 2.00001, u, "D4")
+        self.assertLess(scaled["merge_intertwiner_max_error"], 1e-12)
+        self.assertGreater(scaled["copying_pseudoinverse_max_error"], 1e-6)
 
     def test_scalar_ward_greedily_minimizes_exact_standardized_reconstruction(self):
         torch.manual_seed(54)
