@@ -829,6 +829,105 @@ def orbit_ward(correlation, target, regular_only=False, group_name="C4"):
     )
 
 
+def dense_map_checks(merge, unmerge, actions, group_name):
+    """Check dense maps against an explicitly assigned output permutation action."""
+    group = planar_group(group_name)
+    m, u, a = merge.double().cpu(), unmerge.double().cpu(), actions.double().cpu()
+    if a.shape != (group.order, len(m), len(m)):
+        raise ValueError("Expected one output action for every group element")
+    torch.testing.assert_close(a, a.round(), atol=1e-12, rtol=0)
+    if (
+        a.min() < 0
+        or not torch.allclose(a.sum(1), torch.ones(group.order, len(m), dtype=a.dtype))
+        or not torch.allclose(a.sum(2), torch.ones(group.order, len(m), dtype=a.dtype))
+    ):
+        raise ValueError("Dense-map adapter requires permutation output actions")
+    residual = 0.0
+    for g in range(group.order):
+        rho = torch.kron(
+            torch.eye(m.shape[1] // group.order), group.left_regular_matrix(g)
+        ).double()
+        residual = max(
+            residual,
+            float((m @ rho - a[g] @ m).abs().max()),
+            float((rho @ u - u @ a[g]).abs().max()),
+        )
+        for h in range(group.order):
+            torch.testing.assert_close(a[g] @ a[h], a[group.multiply(g, h)], atol=1e-12, rtol=0)
+    result = dict(
+        intertwiner_max_error=residual,
+        merge_unmerge_identity_max_error=float((m @ u - torch.eye(len(m))).abs().max()),
+        pseudoinverse_max_error=float((torch.linalg.pinv(m, rtol=1e-12) - u).abs().max()),
+    )
+    if not all(torch.isfinite(t).all() for t in (m, u, a)) or residual > 2e-6:
+        raise AssertionError(f"Dense map does not intertwine assigned actions: {result}")
+    if result["merge_unmerge_identity_max_error"] > 2e-5:
+        raise AssertionError(f"Dense map lost full row rank: {result}")
+    return result
+
+
+def fit_equivariant_decoder(record, reference, group_name, strength=1.0, ridge=1e-4):
+    """Fit a dense decoder while anchoring coordinates to frozen cluster means.
+
+    Q is the group-averaged, uncentered calibration second moment. For the
+    original mean/copy maps M0,U0 and P0=U0 M0, solve
+        D = U0 + t (I-P0) Q M0^T (M0 Q M0^T + lambda I)^-1.
+    Thus M0 D=I, D intertwines the SAME output action, and M=D^dagger.
+    This fits residual reconstruction, not task labels or network parameters.
+    """
+    if not 0 <= strength <= 1 or ridge <= 0:
+        raise ValueError("Require strength in [0,1] and positive relative ridge")
+    group = planar_group(group_name)
+    u0 = reference.unmerge.double().cpu()
+    actions = quotient_actions(u0, group_name)
+    m0 = (u0 / u0.sum(0)).T
+    q_raw = record["product"].double().cpu() / record["count"]
+    n, k = u0.shape
+    if q_raw.shape != (n, n):
+        raise ValueError("Calibration moment shape differs from frozen maps")
+    offsets = group.order * torch.arange(n // group.order)[:, None]
+    pulls = [(offsets + group.left_action_indices(g)).flatten() for g in range(group.order)]
+    q = sum(q_raw[p][:, p] for p in pulls) / group.order
+    gram = m0 @ q @ m0.T
+    penalty = ridge * float(gram.trace() / k)
+    penalty = max(penalty, 1e-12)
+    cross = (torch.eye(n) - u0 @ m0) @ q @ m0.T
+    correction = torch.linalg.solve(gram + penalty * torch.eye(k), cross.T).T
+    u = u0 + strength * correction
+    m = torch.linalg.pinv(u, rtol=1e-12)
+    torch.testing.assert_close(m0 @ u, torch.eye(k, dtype=torch.float64), atol=1e-8, rtol=1e-8)
+
+    def error(moment, encoder, decoder):
+        residual = torch.eye(n) - decoder @ encoder
+        return float(
+            (residual @ moment @ residual.T).trace().clamp_min(0) / moment.trace().clamp_min(1e-30)
+        )
+
+    before, after = error(q, m0, u0), error(q, m, u)
+    if after > before + 1e-8:
+        raise AssertionError("Fitted subspace worsened group-averaged reconstruction")
+    checks = dense_map_checks(m.float(), u.float(), actions, group_name)
+    metadata = dict(
+        matcher="anchored equivariant residual regression",
+        strength=strength,
+        relative_ridge=ridge,
+        absolute_ridge=penalty,
+        output_action="frozen mixed Ward",
+        objective="uncentered raw-activation reconstruction; group-averaged second moments",
+        baseline_group_reconstruction_mse_ratio=before,
+        fitted_group_reconstruction_mse_ratio=after,
+        baseline_raw_reconstruction_mse_ratio=error(q_raw, m0, u0),
+        fitted_raw_reconstruction_mse_ratio=error(q_raw, m, u),
+        anchored_decoder_mse_ratio=error(q, m0, u),
+        decoder_condition_number=float(torch.linalg.cond(u)),
+        moment_symmetrization_relative_norm=float(
+            (q - q_raw).norm() / q_raw.norm().clamp_min(1e-30)
+        ),
+        **checks,
+    )
+    return ZipMap(m.float(), u.float(), metadata)
+
+
 class OrbitBatchNorm(nn.Module):
     """Normalize jointly over coordinates in each permutation orbit and space."""
 
@@ -874,17 +973,21 @@ class OrbitBatchNorm(nn.Module):
         return result
 
 
-def mixed_orbit_prefix(sources, maps, depth):
+def mixed_orbit_prefix(sources, maps, depth, actions=None, normalization_maps=None):
     # Construction first uses scalar-shaped BN vectors; replace them with
     # strictly orbit-tied normalization, including the retained source suffixes.
     order = sources[0].group_order
     group_name = {4: "C4", 8: "D4"}[order]
-    model = PrefixTaskMerge(sources, maps, depth)
+    model = PrefixTaskMerge(sources, maps, depth, normalization_maps=normalization_maps)
     for index in range(depth):
         action = (
-            quotient_action(maps[index].unmerge)
-            if order == 4
-            else quotient_actions(maps[index].unmerge, group_name)
+            actions[index]
+            if actions is not None
+            else (
+                quotient_action(maps[index].unmerge)
+                if order == 4
+                else quotient_actions(maps[index].unmerge, group_name)
+            )
         )
         model.register_buffer(f"action_{index}", action)
         model.prefix.batch_norms[index] = OrbitBatchNorm(
@@ -967,6 +1070,8 @@ def diagnose(
         "ward_scalar",
         "orbit_ward_regular",
         "orbit_ward_mixed",
+        "orbit_fit_half",
+        "orbit_fit_full",
     }:
         raise ValueError("Select distinct known Ward methods")
     group = planar_group(training.get("group", "C4"))
@@ -976,6 +1081,11 @@ def diagnose(
     if not replication and depths != [2]:
         raise ValueError("Custom prefix depths require replication mode")
     max_depth = max(depths) if replication else 2
+    fitted = any(method.startswith("orbit_fit_") for method in selected_methods)
+    if fitted and (reference is None or max_depth > 5):
+        raise ValueError(
+            "Dense reconstruction fitting requires frozen reference maps and depth <=5"
+        )
     torch.set_num_threads(training["threads"])
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
@@ -1031,10 +1141,18 @@ def diagnose(
         if (
             ref_protocol["sources"] != sources
             or ref_protocol["calibration_indices"] != indices
-            or ref_protocol["config"] != config
+            or not study.same_training_recipe(ref_protocol["config"]["training"], training)
+            or ref_protocol["config"]["merging"] != settings
         ):
             raise ValueError("Reference maps use different sources, settings or calibration data")
         cached = load_orbit_maps(reference / "maps.pt")
+    fixed_maps, fixed_actions = None, None
+    if fitted:
+        fixed_maps = [
+            ZipMap(item["merge"], item["unmerge"], item["metadata"])
+            for item in cached["orbit_ward_mixed"][:max_depth]
+        ]
+        fixed_actions = [quotient_actions(mapping.unmerge, group.name) for mapping in fixed_maps]
     variants = {}
     audit = []
     for method in ("official_scalar", "phase_blind_fields", "group_aware"):
@@ -1049,6 +1167,16 @@ def diagnose(
         regular_only = method == "orbit_ward_regular"
         maps = []
         for index, record in enumerate(stats[:max_depth]):
+            if method.startswith("orbit_fit_"):
+                mapping = fit_equivariant_decoder(
+                    record,
+                    fixed_maps[index],
+                    group.name,
+                    strength=0.5 if method == "orbit_fit_half" else 1.0,
+                )
+                maps.append(mapping)
+                print(f"{method} layer {index+1}: {mapping.metadata}", flush=True)
+                continue
             if cached is not None and method in cached and index < len(cached[method]):
                 item = cached[method][index]
                 mapping = ZipMap(
@@ -1079,6 +1207,17 @@ def diagnose(
             moment = stats[index]["product"] / stats[index]["count"]
             error = u @ m - torch.eye(len(u), dtype=torch.float64)
             rms = float(((error @ moment @ error.T).trace() / moment.trace()).clamp_min(0).sqrt())
+            if method.startswith("orbit_fit_"):
+                audit.append(
+                    dict(
+                        method=method,
+                        layer=index + 1,
+                        activation_reconstruction_rms=rms,
+                        metadata=mapping.metadata,
+                        **dense_map_checks(m, u, fixed_actions[index], group.name),
+                    )
+                )
+                continue
             clusters = [torch.where(u[:, k] != 0)[0].tolist() for k in range(u.shape[1])]
             same = [c for c in clusters if len({i // group.order for i in c}) == 1]
             try:
@@ -1127,14 +1266,35 @@ def diagnose(
         prefix_depths=depths,
         ward_methods=selected_methods,
         reference_maps=str(reference.resolve()) if reference is not None else None,
-        objective="same standardized Ward increment per removed coordinate for all requested variants",
+        reference_maps_sha256=(
+            study.checkpoint_sha256(reference / "maps.pt") if reference is not None else None
+        ),
+        fitted_maps_policy=(
+            "raw uncentered residual regression, relative ridge 1e-4, strengths .5/1; "
+            "frozen mixed output actions, baseline BN affine initialization; no labels or gradients"
+            if fitted
+            else None
+        ),
+        objective=(
+            "fixed-action raw reconstruction fitting; frozen mixed Ward control"
+            if fitted
+            else "same standardized Ward increment per removed coordinate for all requested variants"
+        ),
         test_evaluated=False,
         code_sha256=study.checkpoint_sha256(Path(__file__).resolve()),
     )
     write_json(output / "protocol.json", protocol)
     torch.save(
         {
-            key: [dict(merge=m.merge, unmerge=m.unmerge, metadata=m.metadata) for m in maps]
+            key: [
+                dict(
+                    merge=m.merge,
+                    unmerge=m.unmerge,
+                    metadata=m.metadata,
+                    output_actions=fixed_actions[i] if key.startswith("orbit_fit_") else None,
+                )
+                for i, m in enumerate(maps)
+            ]
             for key, maps in variants.items()
         },
         output / "maps.pt",
@@ -1149,6 +1309,10 @@ def diagnose(
         if kind == "projection":
             return ProjectedSources(base, maps, nodes).to(device)
         depth = max(nodes) + 1
+        if method.startswith("orbit_fit_"):
+            return mixed_orbit_prefix(
+                scalar, maps, depth, actions=fixed_actions, normalization_maps=fixed_maps
+            ).to(device)
         if method.startswith("orbit_ward"):
             return mixed_orbit_prefix(scalar, maps, depth).to(device)
         # Current group maps have regular fields; rebuild with exact orbit-tied
@@ -1222,9 +1386,11 @@ def diagnose(
                                 group.left_regular_matrix(g).to(device),
                             )
                         else:
-                            action = quotient_action(maps[max(nodes)].unmerge, g, group.name).to(
-                                device
-                            )
+                            action = (
+                                fixed_actions[max(nodes)][g]
+                                if method.startswith("orbit_fit_")
+                                else quotient_action(maps[max(nodes)].unmerge, g, group.name)
+                            ).to(device)
                         expected = torch.einsum("ij,bjhw->bihw", action, transform(reference))
                         actual = restored.shared_features(transform(images))
                         errors.append(
@@ -1251,6 +1417,13 @@ def diagnose(
                 retained_source_prefixes=(kind == "projection"),
                 strict_reload_passed=True,
             )
+            if fitted and method == "orbit_ward_mixed":
+                saved_rows = json.loads((reference / "results.json").read_text())
+                saved = next(
+                    r for r in saved_rows if r["method"] == method and r["prefix_depth"] == depth
+                )
+                if abs(saved["mean_task_accuracy"] - row["mean_task_accuracy"]) > 2e-4:
+                    raise AssertionError("Failed to reproduce frozen mixed control")
             results.append(row)
             write_json(output / "results.json", results)
             torch.save(predictions, output / f"{label}_predictions.pt")
@@ -1266,6 +1439,11 @@ def diagnose(
             "Replication of the matching rules developed on pair 1. "
             if replication
             else "The pair was selected after examining results; all findings are exploratory. "
+        )
+        + (
+            "Dense fits retain frozen output actions and baseline BN affine initialization; maps use raw training-moment regression, ridge 1e-4, strengths .5/1. "
+            if fitted
+            else ""
         )
         + "Projection rows retain both source computations. Shared rows physically share the listed prefix. Ward regular/mixed controls use identical standardized reconstruction objectives and no alpha/beta penalty.",
         "",
@@ -1283,3 +1461,149 @@ def diagnose(
     ]
     (output / "report.md").write_text("\n".join(lines))
     write_json(output / "complete.json", dict(rows=len(results), test_evaluated=False))
+
+
+def summarize_fitted_maps(config, study_root, directories, output, replicates):
+    """Aggregate the prespecified dense-map experiment and saved scalar controls."""
+    import json
+    import statistics
+    from scipy.stats import t
+    from common.runtime import write_json
+    from experiments.mnist.task_study import same_training_recipe
+
+    methods = {"orbit_ward_mixed", "orbit_fit_half", "orbit_fit_full"}
+    rows, seen = [], set()
+    for directory in directories:
+        protocol = json.loads((directory / "protocol.json").read_text())
+        complete = json.loads((directory / "complete.json").read_text())
+        pair = protocol["replicate"]
+        if pair in seen or pair not in replicates or complete["test_evaluated"]:
+            raise ValueError("Duplicate, unknown or test-evaluated fitted pair")
+        if not same_training_recipe(protocol["config"]["training"], config["training"]):
+            raise ValueError("Fitted source training recipe differs")
+        if protocol["config"]["merging"] != config["merging"] or not protocol.get(
+            "fitted_maps_policy"
+        ):
+            raise ValueError("Fitted merge protocol differs")
+        from experiments.mnist.run import checkpoint_sha256
+
+        reference_path = study_root / "reconstruction" / f"pair_{pair}"
+        if checkpoint_sha256(reference_path / "maps.pt") != protocol["reference_maps_sha256"]:
+            raise ValueError("Frozen reference maps changed after fitting")
+        baseline = study_root / "merging" / f"pair_{pair}"
+        base_protocol = json.loads((baseline / "protocol.json").read_text())
+        sources = json.loads((baseline / f"pair_{pair}" / "sources.json").read_text())
+        if protocol["calibration_indices"] != base_protocol["calibration_indices"] or [
+            s["sha256"] for s in sources
+        ] != [s["sha256"] for s in protocol["sources"]]:
+            raise ValueError("Fitted candidate source hashes or calibration differ")
+        values = json.loads((directory / "results.json").read_text())
+        if {(r["method"], r["prefix_depth"]) for r in values} != {(m, 2) for m in methods} or len(
+            values
+        ) != 3:
+            raise ValueError("Expected three fixed depth-two candidates")
+        if any(not r["strict_reload_passed"] or r["retained_source_prefixes"] for r in values):
+            raise ValueError("Expected strict-reloaded actual shared models")
+        rows.extend(dict(r, replicate=pair) for r in values)
+        baseline = study_root / "merging" / f"pair_{pair}"
+        original = json.loads((baseline / "results.json").read_text())
+        for candidate in ("unmerged_pair", "official_scalar_beta1.0_depth2"):
+            rows.append(next(r for r in original if r["candidate"] == candidate))
+        scalar = (
+            study_root
+            / ("scalar_ward" if pair < 5 else "reconstruction")
+            / f"pair_{pair}"
+            / "results.json"
+        )
+        rows.append(
+            dict(
+                next(
+                    r
+                    for r in json.loads(scalar.read_text())
+                    if r["method"] == "ward_scalar" and r["prefix_depth"] == 2
+                ),
+                replicate=pair,
+            )
+        )
+        seen.add(pair)
+    if seen != set(replicates):
+        raise ValueError("Missing fitted source pair")
+    metrics = ("task_a_accuracy", "task_b_accuracy", "mean_task_accuracy", "joint_accuracy")
+    summary, contrasts = [], []
+    reference = {r["replicate"]: r for r in rows if r["method"] == "orbit_ward_mixed"}
+    for method in sorted({r["method"] for r in rows}):
+        values = [r for r in rows if r["method"] == method]
+        if len(values) != len(replicates):
+            raise ValueError("Unequal fitted candidate coverage")
+        summary.append(
+            dict(
+                method=method,
+                pairs=len(values),
+                max_invariance_mse=max(r["mean_invariance_error"] for r in values),
+                **{
+                    k: dict(
+                        mean=statistics.mean(r[k] for r in values),
+                        sd=statistics.stdev(r[k] for r in values) if len(values) > 1 else 0.0,
+                    )
+                    for k in metrics
+                },
+            )
+        )
+        if method.startswith("orbit_fit_"):
+            delta = [
+                100 * (r["mean_task_accuracy"] - reference[r["replicate"]]["mean_task_accuracy"])
+                for r in values
+            ]
+            mu = statistics.mean(delta)
+            radius = (
+                float(t.ppf(0.975, len(delta) - 1) * statistics.stdev(delta) / np.sqrt(len(delta)))
+                if len(delta) > 1
+                else None
+            )
+            contrasts.append(
+                dict(
+                    method=method,
+                    baseline="orbit_ward_mixed",
+                    mean_delta_pp=mu,
+                    wins=sum(d > 0 for d in delta),
+                    ci95_pp=[mu - radius, mu + radius] if radius is not None else None,
+                    pair_deltas_pp=delta,
+                )
+            )
+    output.mkdir(parents=True, exist_ok=True)
+    write_json(output / "results.json", rows)
+    write_json(
+        output / "summary.json",
+        dict(
+            summary=summary,
+            paired_differences=contrasts,
+            validation_only=True,
+            independent_test_evaluated=False,
+        ),
+    )
+    lines = [
+        "# Fixed-action dense reconstruction maps",
+        "",
+        "D4 Fashion-MNIST; two shared convolutions; validation only. Sources, widths, output actions and BN affine initialization are fixed. No gradient training or validation tuning.",
+        "",
+        "| Method | Task A | Task B | Task mean +/- SD | Joint +/- SD | Max invariance MSE |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for r in summary:
+        lines.append(
+            f"| {r['method']} | {100*r['task_a_accuracy']['mean']:.2f}% | {100*r['task_b_accuracy']['mean']:.2f}% | {100*r['mean_task_accuracy']['mean']:.2f} +/- {100*r['mean_task_accuracy']['sd']:.2f}% | {100*r['joint_accuracy']['mean']:.2f} +/- {100*r['joint_accuracy']['sd']:.2f}% | {r['max_invariance_mse']:.2e} |"
+        )
+    lines += [
+        "",
+        "Paired differences against equal averaging; 95% Student-t intervals describe seed variability on the fixed split.",
+        "",
+        *[
+            f"- {r['method']}: {r['mean_delta_pp']:+.2f} pp, CI {r['ci95_pp']}, wins {r['wins']}/{len(replicates)}"
+            for r in contrasts
+        ],
+        "",
+    ]
+    (output / "report.md").write_text("\n".join(lines))
+    write_json(
+        output / "complete.json", dict(pairs=len(seen), rows=len(rows), test_evaluated=False)
+    )

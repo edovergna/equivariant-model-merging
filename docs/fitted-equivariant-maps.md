@@ -1,0 +1,105 @@
+# Fixed-action reconstruction fitting — 2026-11-04
+
+The objective is useful separate-task accuracy comparable to ZipIt with
+equivariance retained. This experiment tests whether hard clusters and equal
+averaging discard avoidable information, keeping the current mixed output
+representations and widths fixed. It uses all fifteen existing D4
+Fashion-MNIST source pairs; no source training is performed.
+
+## Fixed design
+
+- Two shared convolutions, the primary condition from the completed study.
+- Frozen mixed-Ward partitions define the output permutation actions. No
+  matching decisions, output orbit types or feature widths are changed.
+- Three actual shared networks per pair: reproduced equal-mean control,
+  half-strength fitted decoder, full-strength fitted decoder. These choices
+  are fixed before new validation predictions; no parameter sweep or stopping
+  based on accuracy. The existing official scalar and scalar-Ward scores and
+  unmerged sources are included in the final table.
+- Exact same saved FP64 training-activation second moments, calibration IDs,
+  source hashes and 4,096-image forward-only BN reset as the completed study.
+- BN affine initialization comes from the frozen equal-mean maps in all
+  three variants. Norm sets and tying follow the unchanged output actions.
+  Running statistics are recalibrated independently by the existing policy.
+- No task labels enter the regression and there is no gradient optimization.
+  Existing task-balanced calibration selection is retained. All performance
+  evaluation remains validation-only on the fixed split.
+- No attention, residual, depth-six pooling adapter or runtime optimization
+  is introduced. Dense U is absorbed into the first retained suffix convolution.
+
+## Closed-form construction
+
+At one interface, let U0 copy cluster values to source coordinates and let
+M0 be its exact cluster-mean pseudoinverse. Set P0=U0 M0. Let Q_raw be the
+uncentered calibration second moment (including means), and symmetrize it:
+
+    Q = (1/|G|) sum_g rho_source(g) Q_raw rho_source(g)^T.
+
+Using raw moments rather than standardized correlations aligns the objective
+with deployed activations. Symmetrization makes the fitted map exactly
+equivariant despite finite spatial subsampling; errors on both Q and Q_raw
+are recorded separately. This is not an isolated change of weights within
+the old standardized Ward objective.
+
+Define y=M0 x and fit the source residual x-U0 y from y. With relative ridge
+1e-4, lambda=1e-4 trace(M0 Q M0^T)/dim(y), floored at 1e-12, the correction is
+
+    B = (I-P0) Q M0^T (M0 Q M0^T + lambda I)^(-1),
+    U_t = U0 + t B,       M_t = U_t^dagger,       t in {0.5, 1}.
+
+This is a general equivariant linear decoder, allowing signed, overlapping
+combinations across original clusters. It is not a fitted neuron permutation
+or another hard partition. M0 B=0, hence M0 U_t=I: U_t remains full column
+rank and the output coordinate gauge stays anchored to the original means.
+At t=0, the original M0,U0 are recovered. Fixing U0 and only fitting M would
+leave the reconstruction-optimal encoder equal to M0; both maps must be
+allowed to change to test a larger reconstruction subspace.
+
+Every factor above respects the frozen source/output actions. Q commutes
+with the source action, its merged Gram commutes with the output action,
+and isotropic ridge preserves that property. Thus U_t intertwines the same
+actions, and so does its Moore--Penrose pseudoinverse M_t. The output action
+remains a permutation, supporting the existing ReLU and orbit-tied BN.
+
+The correction minimizes
+
+    E_Q ||x-U0 y-B y||^2 + lambda ||B||_F^2.
+
+The zero correction is feasible, so the optimized decoder has no larger
+unpenalized reconstruction error than U0. Convexity gives the same conclusion
+for t in [0,1]. Orthogonal projection U_t U_t^dagger reconstructs at least as
+well as the candidate U_t M0. Therefore its Q-reconstruction error cannot
+exceed the baseline projection error. This guarantee concerns the chosen
+calibration moment, not unseen data, raw nonsymmetrized moments or network
+accuracy. The maps are still fitted on natural-source activations, not on
+activations of the already merged prefix.
+
+## Validation and outputs
+
+Synthetic tests verify reconstruction improvement, zero-strength recovery,
+identical-source recovery, the full D4 action after dense-map insertion,
+unchanged BN affine initialization and strict checkpoint reload. Existing
+task and orbit regressions are run before submission. A calibration-only
+preflight fitted all 60 maps (15 pairs, two layers, two strengths), with
+intertwiner residual below 1.95e-14 and relative Q-reconstruction error
+reductions of 34.9–86.3%. No new validation predictions were evaluated in
+this preflight. Receipt: `fitted_maps/calibration_preflight.json` under the
+existing D4 result root.
+
+The GPU job first runs pair 0 as an integration gate, including reproduction
+of its saved equal-average accuracy. A successful gate releases pairs 1–14,
+with at most four GPUs concurrently. A CPU job after all pairs writes the
+table, paired differences/Student-t intervals and symmetry metrics. There is
+no idle job monitoring after submission.
+
+Per-pair outputs: `results/stage1/fashion_d4/fitted_maps/pair_<r>/`.
+Final outputs: `results/stage1/fashion_d4/fitted_maps/summary/report.md` and
+`summary.json`. Saved maps include the explicit frozen output actions;
+protocols hash the reference maps and verify source and calibration identity.
+Fitted maps, moments and old checkpoints are written to separate directories.
+
+Reproduction uses the existing runner and job script, with
+`TASK_STUDY_CONFIG=configs/mnist/stage1_fashion_d4_15pairs.json`,
+`STAGE1_TASK_ROOT=results/stage1/fashion_d4`, and stages
+`fit-reconstruction` / `summarize-fitted`. Submission metadata is recorded
+in `results/stage1/fashion_d4/fitted_maps/submission.json`.

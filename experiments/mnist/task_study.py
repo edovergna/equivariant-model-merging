@@ -91,7 +91,7 @@ class PrefixTaskMerge(nn.Module):
     remain separate. This avoids the historical approximate pooled_unmerge rule.
     """
 
-    def __init__(self, sources, maps, depth):
+    def __init__(self, sources, maps, depth, normalization_maps=None):
         super().__init__()
         if depth not in range(1, 7):
             raise ValueError("Prefix depth must be 1..6 convolutions")
@@ -118,7 +118,11 @@ class PrefixTaskMerge(nn.Module):
                     )
                 )
                 # Regular field BN has one affine/moment value per field.
-                bn_merge = maps[index].field_merge if self.prefix.tied_batch_norm else mapping.merge
+                bn_maps = maps if normalization_maps is None else normalization_maps
+                bn_mapping = channel_map(bn_maps[index])
+                bn_merge = (
+                    bn_maps[index].field_merge if self.prefix.tied_batch_norm else bn_mapping.merge
+                )
                 for name in ("weight", "bias", "running_mean", "running_var"):
                     values = torch.cat(
                         [getattr(source.batch_norms[index], name) for source in sources]
@@ -1347,7 +1351,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("train", "merge", "summarize", "diagnose", "benchmark", "audit-maps", "smoke"),
+        choices=(
+            "train",
+            "merge",
+            "summarize",
+            "diagnose",
+            "benchmark",
+            "audit-maps",
+            "summarize-fitted",
+            "smoke",
+        ),
     )
     parser.add_argument("--study-root", type=Path, help="completed study root for benchmarking")
     parser.add_argument("--batch-sizes", type=int, nargs="+", default=[1, 64])
@@ -1377,7 +1390,13 @@ def main():
     parser.add_argument(
         "--ward-methods",
         nargs="+",
-        choices=("ward_scalar", "orbit_ward_regular", "orbit_ward_mixed"),
+        choices=(
+            "ward_scalar",
+            "orbit_ward_regular",
+            "orbit_ward_mixed",
+            "orbit_fit_half",
+            "orbit_fit_full",
+        ),
         help="Ward variants to evaluate; defaults to the two group-aware variants",
     )
     parser.add_argument(
@@ -1412,6 +1431,13 @@ def main():
     args = parser.parse_args()
     config = load_config(args.config)
     replicates = selected_replicates(config, args.replicates)
+    if args.command == "summarize-fitted":
+        if args.study_root is None or not args.input_dirs:
+            parser.error("summarize-fitted requires --study-root and --input-dirs")
+        from experiments.mnist.orbit_merging import summarize_fitted_maps
+
+        summarize_fitted_maps(config, args.study_root, args.input_dirs, args.output_dir, replicates)
+        return
     if args.command == "audit-maps":
         if args.study_root is None:
             parser.error("audit-maps requires --study-root")

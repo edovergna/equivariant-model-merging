@@ -24,6 +24,9 @@ from experiments.mnist.orbit_merging import (
     scalar_ward,
     summarize_comparison,
     audit_partition_map,
+    dense_map_checks,
+    fit_equivariant_decoder,
+    summarize_fitted_maps,
 )
 from experiments.mnist.task_study import identity_maps
 from experiments.mnist.zipit_eq import expand_equivariant_model
@@ -33,6 +36,168 @@ class OrbitMergingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_fitted_summary_checks_frozen_reference_and_source_coverage(self):
+        from experiments.mnist.run import checkpoint_sha256
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, ref, fit = (
+                root / "merging/pair_0",
+                root / "reconstruction/pair_0",
+                root / "fitted_maps/pair_0",
+            )
+            for p in (base / "pair_0", ref, fit, root / "scalar_ward/pair_0"):
+                p.mkdir(parents=True, exist_ok=True)
+
+            def write(path, value):
+                path.write_text(json.dumps(value))
+
+            (ref / "maps.pt").write_bytes(b"frozen reference")
+            config = dict(training=dict(seeds=[0], group="D4"), merging=dict(prefix_depths=[2]))
+            protocol = dict(
+                config=config,
+                replicate=0,
+                calibration_indices=[10, 11],
+                sources=[dict(sha256="source-a"), dict(sha256="source-b")],
+                reference_maps_sha256=checkpoint_sha256(ref / "maps.pt"),
+                fitted_maps_policy="fixed regression",
+            )
+            write(fit / "protocol.json", protocol)
+            write(fit / "complete.json", dict(test_evaluated=False))
+            write(base / "protocol.json", protocol)
+            write(base / "pair_0/sources.json", protocol["sources"])
+
+            def row(method, score, candidate=None):
+                return dict(
+                    method=method,
+                    replicate=0,
+                    prefix_depth=2,
+                    candidate=candidate,
+                    task_a_accuracy=score,
+                    task_b_accuracy=score,
+                    mean_task_accuracy=score,
+                    joint_accuracy=score / 2,
+                    mean_invariance_error=0.0,
+                    strict_reload_passed=True,
+                    retained_source_prefixes=False,
+                )
+
+            write(
+                fit / "results.json",
+                [
+                    row("orbit_ward_mixed", 0.7),
+                    row("orbit_fit_half", 0.75),
+                    row("orbit_fit_full", 0.8),
+                ],
+            )
+            write(
+                base / "results.json",
+                [
+                    row("unmerged_pair", 0.9, "unmerged_pair"),
+                    row("official_scalar", 0.7, "official_scalar_beta1.0_depth2"),
+                ],
+            )
+            write(root / "scalar_ward/pair_0/results.json", [row("ward_scalar", 0.72)])
+            summarize_fitted_maps(config, root, [fit], root / "summary", [0])
+            summary = json.loads((root / "summary/summary.json").read_text())
+            full = next(r for r in summary["paired_differences"] if r["method"] == "orbit_fit_full")
+            self.assertAlmostEqual(full["mean_delta_pp"], 10.0)
+            (ref / "maps.pt").write_bytes(b"changed reference")
+            with self.assertRaisesRegex(ValueError, "reference maps changed"):
+                summarize_fitted_maps(config, root, [fit], root / "summary", [0])
+
+    def test_dense_decoder_fit_improves_reconstruction_with_fixed_mixed_actions(self):
+        from experiments.mnist.zipit import ZipMap
+
+        torch.manual_seed(307)
+        group = planar_group("D4")
+        cosets, remaining = [], set(range(8))
+        while remaining:
+            h = min(remaining)
+            members = {h, group.multiply(h, 4)}
+            cosets.append(sorted(members))
+            remaining.difference_update(members)
+        u = torch.zeros(32, 16)
+        u[:8, :8] = torch.eye(8)
+        u[8:16, :8] = torch.eye(8)
+        for field in range(2):
+            for k, members in enumerate(cosets):
+                u[[16 + 8 * field + h for h in members], 8 + 4 * field + k] = 1
+        reference = ZipMap((u / u.sum(0)).T, u, {})
+        x = torch.randn(300, 32, dtype=torch.float64) @ torch.randn(32, 32, dtype=torch.float64)
+        record = dict(product=x.T @ x, count=len(x))
+        full = fit_equivariant_decoder(record, reference, "D4")
+        self.assertLess(
+            full.metadata["fitted_group_reconstruction_mse_ratio"],
+            full.metadata["baseline_group_reconstruction_mse_ratio"] - 1e-4,
+        )
+        torch.testing.assert_close(
+            reference.merge @ full.unmerge, torch.eye(16), atol=1e-6, rtol=1e-6
+        )
+        actions = quotient_actions(u, "D4")
+        self.assertLess(
+            dense_map_checks(full.merge, full.unmerge, actions, "D4")["intertwiner_max_error"], 1e-6
+        )
+        zero = fit_equivariant_decoder(record, reference, "D4", strength=0)
+        torch.testing.assert_close(zero.merge, reference.merge)
+        torch.testing.assert_close(zero.unmerge, reference.unmerge)
+        # An identical-source pair must retain exact reconstructability.
+        x = torch.randn(100, 8, dtype=torch.float64).repeat(1, 2)
+        u = torch.eye(8).repeat(2, 1)
+        duplicate = fit_equivariant_decoder(
+            dict(product=x.T @ x, count=len(x)), ZipMap(u.T / 2, u, {}), "D4"
+        )
+        torch.testing.assert_close(x @ duplicate.merge.double().T @ duplicate.unmerge.double().T, x)
+
+    def test_dense_mixed_prefix_keeps_normalization_actions_and_strict_reload(self):
+        from experiments.mnist.zipit import ZipMap
+
+        torch.manual_seed(308)
+        group = planar_group("D4")
+        sources = [
+            expand_equivariant_model(build_task_model("eq", 0.125, "D4")[0], False).eval()
+            for _ in range(2)
+        ]
+        reference, fitted, actions = [], [], []
+        for fields in sources[0].fields[:2]:
+            u = torch.zeros(16 * fields, 8 * fields)
+            remaining, cosets = set(range(8)), []
+            while remaining:
+                h = min(remaining)
+                members = {h, group.multiply(h, 4)}
+                cosets.append(sorted(members))
+                remaining.difference_update(members)
+            for field in range(2 * fields):
+                for k, members in enumerate(cosets):
+                    u[[8 * field + h for h in members], 4 * field + k] = 1
+            mapping = ZipMap((u / u.sum(0)).T, u, {})
+            x = torch.randn(200, len(u), dtype=torch.float64)
+            reference.append(mapping)
+            fitted.append(
+                fit_equivariant_decoder(dict(product=x.T @ x, count=len(x)), mapping, "D4")
+            )
+            actions.append(quotient_actions(u, "D4"))
+        model = mixed_orbit_prefix(sources, fitted, 2, actions, reference).eval()
+        baseline = mixed_orbit_prefix(sources, reference, 2).eval()
+        for bn, old in zip(model.prefix.batch_norms, baseline.prefix.batch_norms):
+            for key, bank in bn.banks.items():
+                torch.testing.assert_close(bank.weight, old.banks[key].weight)
+                torch.testing.assert_close(bank.bias, old.banks[key].bias)
+        restored = mixed_orbit_prefix(sources, fitted, 2, actions, reference).eval()
+        restored.load_state_dict(model.state_dict(), strict=True)
+        images = torch.randn(2, 1, 29, 29)
+        with torch.inference_mode():
+            torch.testing.assert_close(model(images), restored(images))
+            features = model.shared_features(images)
+            for g, (_, transform) in enumerate(symmetry_actions("D4")):
+                expected = torch.einsum("ij,bjhw->bihw", actions[-1][g], transform(features))
+                torch.testing.assert_close(
+                    model.shared_features(transform(images)), expected, atol=3e-5, rtol=3e-4
+                )
+                torch.testing.assert_close(
+                    model(transform(images)), model(images), atol=3e-5, rtol=3e-4
+                )
 
     def test_structural_audit_distinguishes_cosets_regular_and_invalid_partitions(self):
         # A C4 regular field quotiented by opposite orientations has two entries.

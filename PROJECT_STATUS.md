@@ -24,6 +24,18 @@ and actual compactness are separate checks.
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## Fixed-action dense reconstruction experiment — 2026-11-04
+
+Authorized next test: replace hard equal averaging by a closed-form
+equivariant residual-regression decoder and its pseudoinverse, keeping the
+mixed output representations and widths fixed. Three depth-two candidates
+per pair: frozen equal means, half fit, full fit. All fifteen existing D4
+pairs are reused; no source training. BN affine initialization and tying
+are controlled, and only the usual running-stat reset is performed.
+Calibration-only preflight passes all 60 fitted maps, reducing the selected
+reconstruction loss by 35–86% with symmetry retained. Task accuracy remains
+to be evaluated. [Design, mathematics and outputs](docs/fitted-equivariant-maps.md).
+
 ## Structural guarantee audited — 2026-11-04
 
 All 540 saved maps (15 D4 pairs, six interfaces, six methods) were audited

@@ -1,5 +1,14 @@
 # Jobs for the staged study
 
+## Fixed-action dense reconstruction maps
+
+Use the existing D4 fifteen-pair config/root and stage `fit-reconstruction`.
+Submit array task 0 as the integration gate, then array 1–14%4 after its
+success. A CPU `summarize-fitted` stage depends on the second array.
+Three depth-two models are evaluated per pair; no training is run.
+See [the fixed design](../docs/fitted-equivariant-maps.md) and submission
+receipt under `results/stage1/fashion_d4/fitted_maps/submission.json`.
+
 ## D4 scalar control and 15-pair confirmation
 
 See [the fixed design](../docs/d4-confirmation.md). Set
