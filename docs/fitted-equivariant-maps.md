@@ -103,3 +103,17 @@ Reproduction uses the existing runner and job script, with
 `STAGE1_TASK_ROOT=results/stage1/fashion_d4`, and stages
 `fit-reconstruction` / `summarize-fitted`. Submission metadata is recorded
 in `results/stage1/fashion_d4/fitted_maps/submission.json`.
+
+## Accepted submissions
+
+Frozen code: `2d60de2`. All 30 focused tests passed.
+
+| Stage | Job | Dependency |
+|---|---|---|
+| Pair-zero integration gate | 28892576 | None |
+| Remaining pairs 1–14, at most four GPUs | 28892577 | Gate succeeds |
+| CPU summary | 28892578 | Remaining pairs succeed |
+
+The scheduler accepted all submissions and warned that the allocation budget
+is low; jobs can be cancelled if insufficient budget remains when they start.
+This is recorded as a scheduler warning, not a test or execution failure.

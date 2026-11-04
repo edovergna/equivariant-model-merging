@@ -35,6 +35,10 @@ are controlled, and only the usual running-stat reset is performed.
 Calibration-only preflight passes all 60 fitted maps, reducing the selected
 reconstruction loss by 35–86% with symmetry retained. Task accuracy remains
 to be evaluated. [Design, mathematics and outputs](docs/fitted-equivariant-maps.md).
+Submitted from frozen commit `2d60de2`: pair-zero gate `28892576`, remaining
+pairs `28892577` after success, CPU summary `28892578` after all pairs.
+All 30 tests pass. Scheduler submissions were accepted with a low-allocation
+warning; no ongoing monitoring is performed.
 
 ## Structural guarantee audited — 2026-11-04
 
