@@ -1376,8 +1376,8 @@ def diagnose(
             hidden = None
             if kind == "shared":
                 with torch.inference_mode():
-                    reference = restored.shared_features(images)
-                    width = reference.shape[1]
+                    reference_features = restored.shared_features(images)
+                    width = reference_features.shape[1]
                     errors = []
                     for g, (_, transform) in enumerate(study.symmetry_actions(group.name)):
                         if method in ("official_scalar", "ward_scalar"):
@@ -1391,7 +1391,9 @@ def diagnose(
                                 if method.startswith("orbit_fit_")
                                 else quotient_action(maps[max(nodes)].unmerge, g, group.name)
                             ).to(device)
-                        expected = torch.einsum("ij,bjhw->bihw", action, transform(reference))
+                        expected = torch.einsum(
+                            "ij,bjhw->bihw", action, transform(reference_features)
+                        )
                         actual = restored.shared_features(transform(images))
                         errors.append(
                             float(
@@ -1420,7 +1422,9 @@ def diagnose(
             if fitted and method == "orbit_ward_mixed":
                 saved_rows = json.loads((reference / "results.json").read_text())
                 saved = next(
-                    r for r in saved_rows if r["method"] == method and r["prefix_depth"] == depth
+                    r
+                    for r in saved_rows
+                    if r["method"] == method and r["prefix_depth"] == row["prefix_depth"]
                 )
                 if abs(saved["mean_task_accuracy"] - row["mean_task_accuracy"]) > 2e-4:
                     raise AssertionError("Failed to reproduce frozen mixed control")

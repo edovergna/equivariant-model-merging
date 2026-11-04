@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 import numpy as np
 import torch
 from torch import nn
@@ -36,6 +37,108 @@ class OrbitMergingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_fitted_diagnostic_completes_control_and_dense_rows_with_reference_directory(self):
+        from torch.utils.data import TensorDataset, Subset
+        from experiments.mnist.orbit_merging import diagnose
+
+        torch.manual_seed(411)
+        config = json.loads(Path("configs/mnist/stage1_fashion_d4_15pairs.json").read_text())
+        config["training"].update(seeds=[0], num_workers=0, threads=2, batch_size=4)
+        config["merging"].update(
+            prefix_depths=[2], calibration_examples=4, recalibration_examples=4, probe_examples=2
+        )
+        native = [build_task_model("eq", 0.125, "D4")[0].eval() for _ in range(2)]
+        expanded = expand_equivariant_model(native[0], False)
+        data = TensorDataset(torch.randn(20, 1, 29, 29), torch.arange(20) % 10)
+        split = dict(train=list(range(10)), validation=list(range(10, 20)))
+        sources = [
+            dict(task=task, seed=i * 10000, sha256=f"source-{task}")
+            for i, task in enumerate(("a", "b"))
+        ]
+        maps, stats = [], []
+        for fields in expanded.fields[:2]:
+            u = torch.eye(8 * fields).repeat(2, 1)
+            maps.append(dict(merge=u.T / 2, unmerge=u, metadata={}))
+            x = torch.randn(100, len(u), dtype=torch.float64)
+            stats.append(dict(sum=x.sum(0), product=x.T @ x, count=len(x)))
+        metrics = dict(
+            task_a_accuracy=0.7,
+            task_b_accuracy=0.7,
+            mean_task_accuracy=0.7,
+            joint_accuracy=0.4,
+            mean_invariance_error=0.0,
+            tasks={t: dict(max_logit_rotation_error=0.0) for t in ("a", "b")},
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "sources"
+            baseline = root / "baseline"
+            reference = root / "reference"
+            for p in (source, baseline / "pair_0", reference):
+                p.mkdir(parents=True, exist_ok=True)
+
+            def write(path, value):
+                path.write_text(json.dumps(value))
+
+            write(source / "split_indices.json", split)
+            protocol = dict(config=config, calibration_indices=list(range(4)), sources=sources)
+            write(baseline / "protocol.json", protocol)
+            write(reference / "protocol.json", protocol)
+            write(baseline / "pair_0/sources.json", sources)
+            write(
+                reference / "results.json",
+                [dict(method="orbit_ward_mixed", prefix_depth=2, mean_task_accuracy=0.7)],
+            )
+            torch.save({"orbit_ward_mixed": maps}, reference / "maps.pt")
+            torch.save(stats, baseline / "pair_0/activation_statistics.pt")
+            for method in ("official_scalar", "phase_blind_fields", "group_aware"):
+                torch.save(maps, baseline / f"pair_0/{method}_beta1.0_maps.pt")
+
+            def endpoint(_source, _training, _family, task, _pair, _device):
+                i = ("a", "b").index(task)
+                return (
+                    native[i],
+                    dict(config=config["training"], model_seed=i * 10000),
+                    f"source-{task}",
+                )
+
+            with (
+                patch(
+                    "experiments.mnist.task_study.training_data",
+                    return_value=(
+                        Subset(data, split["train"]),
+                        Subset(data, split["validation"]),
+                        split,
+                    ),
+                ),
+                patch("experiments.mnist.task_study._load_endpoint", side_effect=endpoint),
+                patch(
+                    "experiments.mnist.task_study.evaluate",
+                    return_value=(
+                        metrics,
+                        dict(logits=torch.zeros(1, 8, 10), labels=torch.zeros(1, dtype=torch.long)),
+                    ),
+                ),
+            ):
+                diagnose(
+                    config,
+                    source,
+                    baseline,
+                    root / "output",
+                    root,
+                    torch.device("cpu"),
+                    0,
+                    replication=True,
+                    depths=[2],
+                    reference=reference,
+                    ward_methods=["orbit_ward_mixed", "orbit_fit_half", "orbit_fit_full"],
+                )
+            complete = json.loads((root / "output/complete.json").read_text())
+            self.assertEqual(complete["rows"], 3)
+            rows = json.loads((root / "output/results.json").read_text())
+            self.assertTrue(all(r["strict_reload_passed"] for r in rows))
+            self.assertTrue(all(r["hidden_relative_rms"] < 1e-5 for r in rows))
 
     def test_fitted_summary_checks_frozen_reference_and_source_coverage(self):
         from experiments.mnist.run import checkpoint_sha256

@@ -39,6 +39,10 @@ Submitted from frozen commit `2d60de2`: pair-zero gate `28892576`, remaining
 pairs `28892577` after success, CPU summary `28892578` after all pairs.
 All 30 tests pass. Scheduler submissions were accepted with a low-allocation
 warning; no ongoing monitoring is performed.
+Results check: gate failed on reference-path variable reuse before any result
+row was saved; dependent jobs were cancelled. Path/depth bookkeeping is fixed
+and a complete diagnostic regression now passes. No fitted-model accuracy is
+claimed from the failed attempt. Retry details are recorded in the design.
 
 ## Structural guarantee audited — 2026-11-04
 

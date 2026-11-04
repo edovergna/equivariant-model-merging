@@ -117,3 +117,21 @@ Frozen code: `2d60de2`. All 30 focused tests passed.
 The scheduler accepted all submissions and warned that the allocation budget
 is low; jobs can be cancelled if insufficient budget remains when they start.
 This is recorded as a scheduler warning, not a test or execution failure.
+
+## Integration retry — 2026-11-04
+
+Gate 28892576 failed after fitting and checking all maps and evaluating the
+equal-average control, before saving any result row. Hidden-feature diagnostics
+overwrote the reference-directory variable with a tensor. The control lookup
+also needed to use the row's prefix depth rather than a nested function's
+local variable. Both bookkeeping errors are fixed; fitted coefficients,
+normalization policy and experimental settings are unchanged. Downstream
+jobs 28892577 and 28892578 were cancelled automatically, so there are no
+fitted-model accuracy results from that submission.
+
+An integration regression now executes the complete three-candidate diagnostic
+with real model construction, BN reset, hidden-action checks, checkpoint
+reload and saved rows. Dataset/source lookup and evaluation metrics are
+stubbed to keep this a small deterministic execution test; these are not
+scientific accuracy results. All eighteen orbit tests pass.
+The failed output and original submission receipt are preserved before retry.
