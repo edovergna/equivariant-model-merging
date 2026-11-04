@@ -135,3 +135,9 @@ reload and saved rows. Dataset/source lookup and evaluation metrics are
 stubbed to keep this a small deterministic execution test; these are not
 scientific accuracy results. All eighteen orbit tests pass.
 The failed output and original submission receipt are preserved before retry.
+
+Retry accepted from commit `17e00eb`: gate **28893678**, remaining pairs
+**28893681** after the gate, summary **28893683** after the remaining pairs.
+The allocation warning persists. Failed artifacts are under
+`fitted_maps/failed_gate_28892576_pair_0/`; the original receipt is
+`fitted_maps/submission_28892576_failed.json` and the retry is `submission.json`.

@@ -43,6 +43,9 @@ Results check: gate failed on reference-path variable reuse before any result
 row was saved; dependent jobs were cancelled. Path/depth bookkeeping is fixed
 and a complete diagnostic regression now passes. No fitted-model accuracy is
 claimed from the failed attempt. Retry details are recorded in the design.
+Corrected retry accepted from `17e00eb`: gate `28893678`, remaining pairs
+`28893681`, summary `28893683`. Eighteen orbit tests pass, including the full
+diagnostic execution regression. Failed outputs and original receipt preserved.
 
 ## Structural guarantee audited — 2026-11-04
 
