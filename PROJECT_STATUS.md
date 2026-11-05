@@ -25,7 +25,7 @@ and actual compactness are separate checks.
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## Regular representation preserved; dense-map comparison submitted
+## Regular representation preserved; dense-map comparison completed
 
 The user's preferred next construction preserves exactly the representation
 of one original specialist: six regular C4 fields (24 channels), from twelve
@@ -48,8 +48,19 @@ all regular maps have six four-coordinate orbits and fitted M has multiple
 phase coefficients in all 72 field-pair blocks. GPU integration array 28925978 gates full array 28925980, indices 0–1
 for MNIST/Fashion, tag `20261105T155155Z`. Receipt:
 `results/stage2/residual_regular_launch_20261105T155155Z/submission.json`.
-Both accepted with the existing low-budget warning. Full metrics and scalar/
-source reproduction are pending. No untied-map experiment is submitted.
+Both arrays completed successfully. Scalar/source predictions reproduce the
+cached controls; statistics are bitwise identical. Input-matched regular
+full-fit stem means are 96.52% MNIST / 91.36% Fashion, versus mixed
+96.36% / 91.64%. With output matching and the first block shared, regular
+equal/half/full score 63.60/70.14/72.82% MNIST and 64.48/67.68/74.36% Fashion.
+Corresponding scalar scores are 64.24% / 67.74%; mixed full fit scores
+53.32% / 68.76%. This supports keeping regular representations with dense
+coefficients, but is not a uniform improvement: input-matched Fashion half
+fit falls from mixed 75.94% to regular 67.98%, while full fit rises from
+71.22% to 74.56%. All 64 saved prediction rows independently verify (40 new,
+24 cached); regular hidden error <=6.52e-7, output invariance MSE <=2.88e-12.
+One source pair per dataset, validation only; no replicated selection claim.
+Verification receipt is beside the submission receipt. No new jobs submitted.
 [Representation-preserving protocol](docs/residual-first-merge.md#preserve-regular-representations-while-relaxing-the-coefficients-of-m).
 
 ## Residual stream-location comparison completed

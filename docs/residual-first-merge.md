@@ -301,7 +301,7 @@ coefficients in all 72 active field-pair blocks at both interfaces; equal-mean
 M has twelve active single-phase blocks. Thus dense fitting is demonstrably
 broader than the original sparse assignments while retaining regular actions.
 Receipt: `results/stage2/residual_mnist_c4/regular_cpu_preflight_20261105/`.
-Full validation and scalar/source reproduction remain pending at submission.
+Full validation and scalar/source reproduction subsequently completed; see below.
 
 Submitted 2026-11-05: GPU integration array **28925978**, then full comparison
 array **28925980** after both integration tasks succeed. Indices 0/1 are
@@ -310,6 +310,57 @@ MNIST/Fashion; tag `20261105T155155Z`. Results go to
 Receipt: `results/stage2/residual_regular_launch_20261105T155155Z/submission.json`.
 Implementation commit `5bff2d7`. Both arrays were accepted with the existing
 low-budget warning. No new source training, seed sweep or untied-map test.
+
+#### Completed regular-representation comparison
+
+Both GPU checks and full comparisons completed successfully (full jobs 1:58
+MNIST / 1:59 Fashion). Each dataset has twenty newly evaluated rows plus twelve
+cached mixed rows. Both interfaces keep exactly six regular C4 fields; half/full
+M has multiple phase coefficients in all 72 field-pair blocks. Source statistics,
+checkpoints, widths and convolution/matrix-product FLOPs are fixed.
+
+**Task-aware mean validation accuracy, stem plus first block shared:**
+
+| Method | MNIST input matching | MNIST output matching | Fashion input matching | Fashion output matching |
+|---|---:|---:|---:|---:|
+| Scalar matcher + adapter | 47.21% | 64.24% | 61.61% | 67.74% |
+| Mixed equal means | 57.18% | 43.78% | 70.68% | 60.38% |
+| Regular equal means | 60.06% | 63.60% | 66.54% | 64.48% |
+| Mixed half fit | 51.64% | 49.24% | 75.94% | 69.90% |
+| Regular half fit | 56.42% | 70.14% | 67.98% | 67.68% |
+| Mixed full fit | 45.56% | 53.32% | 71.22% | 68.76% |
+| Regular full fit | 47.60% | 72.82% | 74.56% | 74.36% |
+
+Output matching plus regular full fit is the same rule on both datasets:
+MNIST A/B 72.76/72.88%, mean 72.82%, joint 52.90%; Fashion A/B
+71.88/76.84%, mean 74.36%, joint 53.68%. Relative to mixed full fit at
+that location, task means rise 19.50 and 5.60 percentage points. Relative to
+the same-location scalar control they rise 8.58 and 6.62 points. These are
+exploratory comparisons on existing validation sets, not independent evidence
+that choosing this rule generalizes.
+
+With input matching and only the stem shared, regular equal/half/full score
+91.38/96.10/96.52% MNIST and 90.80/91.32/91.36% Fashion. Preserving regular
+fields retains useful stem performance. Output-matched stem means are lower
+(regular full fit 65.00% MNIST / 86.36% Fashion); one tied map still trades
+off stem and block behavior. Regular constraints do not improve every setting:
+input-matched Fashion half fit loses 7.96 points versus mixed.
+
+All 64 saved prediction rows independently verify (40 new, 24 cached) for
+class counts, task/joint/raw-joint accuracy and invariance. Source hashes,
+bitwise cached moments, canonical actions and all 24 structured interface maps
+verify. Scalar/source controls reproduce cached predictions; automatic official
+and regular duplicate recovery, transport and strict reload gates pass. Maximum
+regular hidden relative RMS is 6.51e-7, output invariance MSE 2.87e-12.
+This verification reuses saved predictions, without fresh forward inference.
+Receipt: `results/stage2/residual_regular_launch_20261105T155155Z/verification.json`.
+
+These results support retaining the original representation with dense
+equivariant coefficients. They do not establish that smaller mixed orbits are
+invalid or that representation type alone explains the difference: matching
+partitions and BN orbit tying also change. One pair per dataset, validation only.
+Five later blocks and both task heads remain separate; first-block FLOPs stay
+250.34M per image, 5.85% below the unmerged pair. No new jobs submitted.
 
 ### Possible later extension — untied output map, not submitted
 
