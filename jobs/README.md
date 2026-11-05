@@ -1,6 +1,6 @@
 # Jobs for the staged study
 
-## Residual MNIST/Fashion — first merge submitted
+## Residual MNIST/Fashion — first merge completed
 
 `stage2_residual_mnist.sh` defaults to synthetic/data checks for both datasets
 (array 0–1). `RESIDUAL_STAGE=time` uses the same dataset indices; pilot training
@@ -24,7 +24,7 @@ The same script now accepts `RESIDUAL_STAGE=check-merge` and `merge`, array
 0–1 (MNIST/Fashion). Gate the full `merge` array on successful integration
 checks, with `--kill-on-invalid-dep=yes`; set a fresh `RESIDUAL_RUN_TAG` for
 stable output paths. Submitted 2026-11-05: check array 28921323, comparison
-array 28921324, tag `20261105T130402Z`. Each full job compares both boundaries (stem; stem plus
+array 28921324, tag `20261105T130402Z`; both completed successfully. Each full job compares both boundaries (stem; stem plus
 first block), four match/map methods and two unmerged references. No source
 training is performed. [First residual merge protocol](../docs/residual-first-merge.md).
 

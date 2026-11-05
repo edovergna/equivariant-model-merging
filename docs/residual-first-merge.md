@@ -6,6 +6,120 @@ The objective remains accuracy comparable to scalar ZipIt with equivariance
 retained. No extra source training, head fitting or gradient optimization.
 Only development validation is evaluated. This is one pair per dataset.
 
+## Results — both datasets completed
+
+GPU integration array 28921323 and full comparison array 28921324 completed
+successfully. Both full runs evaluated 5,000 validation examples under four
+C4 actions, using the frozen calibration and BN-reset budgets. These are one
+independent source pair per dataset, not seed-averaged estimates. All twenty
+saved prediction rows were independently checked for example/class counts,
+per-task and joint accuracy, and invariance; source hashes also match. Receipt:
+`results/stage2/residual_merge_launch_20261105T130402Z/verification.json`.
+This verification reuses saved predictions rather than repeating forward inference.
+
+| Method | MNIST stem | MNIST stem + block 1 | Fashion stem | Fashion stem + block 1 |
+|---|---:|---:|---:|---:|
+| Scalar ZipIt matcher + adapter | 93.24% | 47.21% | 84.83% | 61.61% |
+| Equivariant equal means | 92.24% | 57.18% | 89.68% | 70.68% |
+| Equivariant half fit | 96.16% | 51.64% | 91.12% | 75.94% |
+| Equivariant full fit | 96.36% | 45.56% | 91.64% | 71.22% |
+
+Entries are task-aware mean accuracy. The original unmerged pairs score
+97.96% MNIST and 94.80% Fashion; with the same training-only BN reset they
+score 97.48% and 93.82%. No merged condition was selected or tuned from these
+results. Full fit does not uniformly help: on MNIST, the first-block row
+falls below equal means and the scalar baseline. Half fit's first-block
+Fashion result is 75.94%; its A/B accuracies are 77.76/74.12%.
+
+All native exports matched the trained sources exactly on the probes.
+Uncompressed, oracle duplicate, automatic official duplicate and strict
+reload checks all passed. Across structured candidates, maximum shared hidden
+relative RMS is 6.28e-7 and maximum output probability-invariance MSE is
+2.50e-12. Scalar output invariance MSE ranges from 9.24e-4 to 1.39e-1. Its
+canonical-regular hidden diagnostic is not an exhaustive search over actions.
+
+Sharing the stem preserves useful performance. Adding the first shared block
+causes a pronounced accuracy drop in scalar and structured methods. This
+locates the incremental loss at the new shared nonlinear residual computation,
+but does not identify whether matching, normalization or another transported
+operation dominates it. Symmetry checks passing do not establish function
+preservation under this compression.
+
+### Per-task and joint validation accuracy
+
+**Mnist**
+
+| Method | Boundary | A | B | Task mean | Joint |
+|---|---|---:|---:|---:|---:|
+| unmerged | two full sources | 99.60% | 96.32% | 97.96% | 91.90% |
+| unmerged_bn_reset | two full sources | 99.48% | 95.48% | 97.48% | 91.04% |
+| official_scalar | stem | 98.76% | 87.72% | 93.24% | 83.29% |
+| official_scalar | stem + block 1 | 50.60% | 43.82% | 47.21% | 28.09% |
+| equal_mean | stem | 97.60% | 86.88% | 92.24% | 79.04% |
+| equal_mean | stem + block 1 | 45.80% | 68.56% | 57.18% | 35.90% |
+| fit_half | stem | 99.24% | 93.08% | 96.16% | 87.68% |
+| fit_half | stem + block 1 | 52.72% | 50.56% | 51.64% | 32.12% |
+| fit_full | stem | 99.16% | 93.56% | 96.36% | 87.94% |
+| fit_full | stem + block 1 | 47.44% | 43.68% | 45.56% | 26.02% |
+
+**Fashion Mnist**
+
+| Method | Boundary | A | B | Task mean | Joint |
+|---|---|---:|---:|---:|---:|
+| unmerged | two full sources | 92.60% | 97.00% | 94.80% | 70.84% |
+| unmerged_bn_reset | two full sources | 91.84% | 95.80% | 93.82% | 79.62% |
+| official_scalar | stem | 80.14% | 89.52% | 84.83% | 65.94% |
+| official_scalar | stem + block 1 | 55.58% | 67.65% | 61.61% | 38.03% |
+| equal_mean | stem | 86.52% | 92.84% | 89.68% | 74.02% |
+| equal_mean | stem + block 1 | 70.36% | 71.00% | 70.68% | 51.76% |
+| fit_half | stem | 88.88% | 93.36% | 91.12% | 77.36% |
+| fit_half | stem + block 1 | 77.76% | 74.12% | 75.94% | 58.32% |
+| fit_full | stem | 90.20% | 93.08% | 91.64% | 77.88% |
+| fit_full | stem + block 1 | 69.76% | 72.68% | 71.22% | 54.28% |
+
+### FLOPs and interpretation
+
+The computational counts are identical across datasets and map methods at a
+fixed boundary. They include explicit boundary decoders and transported skip.
+
+| Construction, both heads evaluated | MFLOPs / image | Change versus unmerged pair |
+|---|---:|---:|
+| Unmerged pair | 265.88 | reference |
+| Shared stem | 266.81 | +0.35% |
+| Shared stem + block 1 | 250.34 | -5.85% |
+
+Stem-only sharing adds a small cost because its two explicit boundary
+1x1 decoders cost more than the saved lifting convolution. The first shared
+block saves 5.85% arithmetic. These are convolution/matrix-product counts,
+not latency measurements. At the block boundary, structured tensor models
+have 769,912 parameters versus 780,898 in the similarly exported source pair;
+native steerable coefficient counts are not the comparison denominator.
+Full-job times were 1:13 MNIST / 1:09 Fashion, plus GPU integration checks.
+
+### Next diagnostic — proposed, not submitted
+
+The current stream map is fitted on the first preactivation and reused at the
+residual sum, without matching or fitting to sum activations. This tie is an
+algorithmic restriction used for an identity-style skip; equivariance itself
+does not require identical maps when a transported shortcut is retained.
+
+A focused next experiment would retain the current input/branch maps and fit
+or match a separate output map on the residual-sum activations. Then use
+
+\[
+ W_2^*=M_{\mathrm{out}}W_2^\oplus U_h,
+ \qquad K^*=M_{\mathrm{out}}U_{\mathrm{in}},
+ \qquad \text{suffix decoder}=U_{\mathrm{out}}.
+\]
+
+Each path lands in the same assigned output representation. If the input and
+output maps intertwine their assigned actions, K* does too. Thus this relaxes
+a matching restriction while preserving the theorem's symmetry conditions.
+The skip is already an explicit 1x1 map, so it adds no new kind of operation
+at this width. There is no guarantee of an accuracy gain. This experiment
+would test whether forcing one input-derived subspace on the residual sum is
+a principal source of loss. Keep the present results as the fixed reference.
+
 ## Compared constructions
 
 | Method | Matching / coefficients | Normalization |
@@ -127,4 +241,4 @@ replication remain unsubmitted.
 - Receipt: `results/stage2/residual_merge_launch_20261105T130402Z/submission.json`.
   Slurm accepted both arrays with the existing low-budget warning.
 - Implementation commit: `ab788d9`. CPU checks passed before submission; GPU
-  checks and final validation metrics are pending.
+  checks and final validation metrics subsequently completed; see results above.

@@ -21,11 +21,11 @@ and actual compactness are separate checks.
 | 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Completed: depth-two scalar 64.92%, regular reconstruction 67.13%, mixed 69.15%; all 120 duplicate fixtures pass |
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
-| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Pilot 28920274 completed: MNIST task mean 97.96%, Fashion 94.80%; GPU source checks pass; first merge checks 28921323 gate comparisons 28921324 |
+| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Pilot 28920274 completed: MNIST task mean 97.96%, Fashion 94.80%; GPU source checks pass; First merge complete: block-1 scalar/equal/half/full MNIST 47.21/57.18/51.64/45.56%, Fashion 61.61/70.68/75.94/71.22%; structured symmetry retained |
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## First residual merge submitted — 2026-11-05
+## First residual merge completed — 2026-11-05
 
 Implemented the residual-specific tensor adapter for a shared stem and a shared
 stem plus one complete identity block. Both original task heads and five later
@@ -48,8 +48,19 @@ equations, scope and resource-count conventions:
 and five-pair replication are not submitted. GPU integration checks 28921323
 gate full comparison array 28921324, both indices 0–1 for MNIST/Fashion.
 Output tag `20261105T130402Z`; receipt under
-`results/stage2/residual_merge_launch_20261105T130402Z/`. Final results pending.
-Slurm accepted both with the existing low-budget warning.
+`results/stage2/residual_merge_launch_20261105T130402Z/`. Both arrays completed.
+Stem mean accuracy (scalar/equal/half/full): MNIST 93.24/92.24/96.16/96.36%,
+Fashion 84.83/89.68/91.12/91.64%. Adding block 1 gives
+47.21/57.18/51.64/45.56% MNIST and 61.61/70.68/75.94/71.22% Fashion.
+All recovery controls pass. Structured hidden error <=6.28e-7 and output
+invariance MSE <=2.50e-12; scalar breaks output invariance. Arithmetic changes
+are +0.35% for stem-only and -5.85% for the shared block, including explicit
+decoders/skip. One pair per dataset; no seed replication or test evaluation.
+Next proposed diagnostic: separate the residual-output map from the input
+map, using the already explicit transported skip M_out U_in. This relaxes
+an algorithmic tie while preserving equivariance; no new job submitted.
+All twenty prediction rows independently verify against stored metrics and
+source hashes; verification receipt is saved beside the submission receipt.
 
 ## Residual source pilot completed — 2026-11-05
 
