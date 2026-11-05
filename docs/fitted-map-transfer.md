@@ -5,6 +5,54 @@ checkpoints, followed by the separately trained spherical CNN. No source
 training or residual CNN is included. The target remains useful accuracy
 comparable to ZipIt with the appropriate equivariance preserved.
 
+## Completed transfer findings — 2026-11-05
+
+C4 MNIST and both spherical pairs completed. C4 Fashion has four completed
+pairs; its pair 1 imported the pre-fix induced-action code and stopped on
+the same float32 permutation-rounding check. Only that pair is resubmitted
+as 28918919, followed by summary 28918922. No further code or fitting change
+was needed; the other four Fashion comparisons remain intact.
+
+Task-aware validation means after the common BN reset:
+
+| Setting | Shared stages | Equal means | Half fit | Full fit |
+|---|---:|---:|---:|---:|
+| C4 MNIST, five pairs | 2 | 83.79 +/- 4.90% | 91.18 +/- 3.79% | 92.09 +/- 3.14% |
+| Spherical S2CNN, two pairs | 1 | 97.68 +/- 0.11% | 97.10 +/- 1.13% | 96.69 +/- 1.19% |
+| Spherical S2CNN, two pairs | 2 | 94.46 +/- 1.32% | 95.40 +/- 0.31% | 93.81 +/- 1.59% |
+
+On C4 MNIST, full fit improves all five seed pairs and both individual tasks
+on every pair: +8.30 pp over equal means, paired 95% CI [5.83, 10.77].
+Half fit also improves all five pairs, +7.39 [5.45, 9.33]. Original scalar
+ZipIt gives 84.80 +/- 3.26%; the unmerged reset-BN source pair gives
+97.88 +/- 0.18%. Full-fit A/B accuracies are 95.99/88.18%, joint 77.06%,
+versus equal means 91.75/75.82%, joint 65.74%. Full-fit invariance MSE is
+below 1.08e-12; hidden equivariance relative RMS is below 3.64e-7 across all
+fifteen fitted/control models. All twenty-five comparison prediction rows
+and aggregate moments were independently verified; the five reproduced
+equal-average task means match their saved controls exactly.
+
+The spherical fit does not show the large gain found in the planar runs.
+At depth two, half-fit task-mean deltas are -0.21 pp (cross23) and +2.10 pp
+(cross32), whereas full fit gives -0.46 and -0.83 pp. At depth one, full fit
+also lowers both pairs. The two-stage half-fit mean gain is therefore +0.95 pp
+but is not consistent across these two pairs. Useful accuracy remains close
+to the frozen whole-field baseline. Unmerged task mean is 99.44%; two-stage
+joint accuracy is 82.75% equal means, 83.71% half fit, 81.27% full fit.
+These results are limited to whole-field channel mixing and these shallow
+interfaces; they do not test arbitrary SO(3) orientation-space compression.
+
+All spherical native transport/reload controls pass; maximum tested general
+spectral SO(3) field-map commutator is 3.58e-7. Independently verified all
+thirty-six before/after prediction rows (eighteen models, two states) on
+5,000 validation examples with both stored views. This field-map check is
+distinct from whole-network continuous-rotation discretization/aliasing.
+
+Verification receipts are `fitted_maps/summary/verification.json` under the
+C4 MNIST root and `summary/verification.json` under the spherical transfer
+root. Full per-task/joint tables and all candidates are retained. No model
+was retrained and no test-set evaluation was performed.
+
 ## Planar C4 transfer
 
 Reuse the five independent pairs for each dataset, the exact saved mixed-Ward

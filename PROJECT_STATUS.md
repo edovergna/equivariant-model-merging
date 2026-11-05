@@ -59,6 +59,17 @@ Pair-one retry `28918032` and MNIST summary `28918033` accepted from
 not restarted. The retry waits for completion of Fashion's pair array to
 preserve the concurrent-GPU cap.
 
+Completed transfer results: C4 MNIST full/half/equal means are
+92.09/91.18/83.79% over all five pairs; both fits improve each task on every
+pair, with full-minus-equal +8.30 pp [5.83, 10.77]. Original scalar ZipIt
+is 84.80%. Spherical two-stage equal/half/full means are 94.46/95.40/93.81%;
+half's gain is mixed across its two pairs (-0.21/+2.10 pp), and full fit
+lowers both. One-stage equal/half/full is 97.68/97.10/96.69%. No consistent
+spherical gain is established, but useful baseline-like performance remains.
+All 25 C4 MNIST and 36 spherical before/after prediction rows were verified.
+Fashion pair 1 used pre-fix code and failed the same rounding guard; retry
+28918919 and summary 28918922 accepted. Its other four pairs are preserved.
+
 ## Fitted equivariant maps complete — 2026-11-05
 
 All corrected jobs completed: gate 28893678, pairs 1–14 under 28893681,
