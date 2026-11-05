@@ -111,3 +111,20 @@ helper reproduces the original implementation exactly on all sixty D4 maps;
 maximum difference from the saved GPU-job decoder files is 7.92e-15.
 Spherical CPU map commutators are at most 3.58e-7. These are mathematical and
 execution checks, not new validation-performance results.
+
+## Accepted submissions
+
+Frozen code: `888e07b`. All submissions were accepted:
+
+| Setting | Gate | Pair comparisons | CPU summary |
+|---|---|---|---|
+| C4 MNIST, five pairs | 28917661 | 28917662 | 28917663 |
+| C4 Fashion-MNIST, five pairs | 28917665 | 28917667 | 28917668 |
+| Spherical S2CNN, two cross-task pairs | 28917669 | 28917670 | 28917671 |
+
+GPU phases are ordered MNIST -> Fashion -> spherical, with success dependencies
+and at most four GPUs concurrently. Each planar gate executes pair zero before
+its remaining four pairs. The spherical gate checks native GPU field transport
+before its two pair jobs. CPU summaries depend on the corresponding pair array.
+The scheduler warned that allocation budget is low; accepted jobs may be
+cancelled if budget is insufficient when they start. No monitoring is performed.

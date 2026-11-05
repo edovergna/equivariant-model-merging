@@ -33,6 +33,12 @@ ridge 1e-4 and strengths .5/1. Planar runs share two convolutions and freeze
 mixed actions; spherical runs share one/two stages and mix whole fields
 identically across orientations. No source/residual training. Details, controls
 and outputs: [transfer protocol](docs/fitted-map-transfer.md).
+Submitted from `888e07b`: C4 MNIST gate/pairs/summary
+`28917661/28917662/28917663`; Fashion `28917665/28917667/28917668`;
+spherical `28917669/28917670/28917671`. All 34 focused tests pass and forty
+C4 calibration fits pass. GPU phases are success-gated and sequential across
+settings, with at most four GPUs concurrently. Allocation warning persists;
+no monitoring or new source training is performed.
 
 ## Fitted equivariant maps complete — 2026-11-05
 
