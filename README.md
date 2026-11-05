@@ -5,13 +5,14 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-The frozen fitted-map rule is now being transferred to existing C4 MNIST,
-C4 Fashion-MNIST and spherical SO(3) CNN checkpoints, with no source retraining.
+The frozen fitted-map transfer to existing C4 MNIST, C4 Fashion-MNIST and
+spherical SO(3) CNN checkpoints is complete, with no source retraining.
 See [the transfer design and outputs](docs/fitted-map-transfer.md).
 Completed transfer: C4 MNIST improves from 83.79% equal means to 91.18/92.09%
 half/full fit over five pairs. Spherical two-stage equal/half/full gives
 94.46/95.40/93.81% over two pairs, without a consistent fitted advantage.
-C4 Fashion's final pair is being retried using the existing rounding fix.
+C4 Fashion improves from 69.15% equal means to 80.74/82.88% half/full fit;
+both fits improve every seed pair and each task across all planar settings.
 
 ## Latest: fitted equivariant maps, 15 D4 pairs
 

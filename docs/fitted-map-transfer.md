@@ -7,17 +7,17 @@ comparable to ZipIt with the appropriate equivariance preserved.
 
 ## Completed transfer findings — 2026-11-05
 
-C4 MNIST and both spherical pairs completed. C4 Fashion has four completed
-pairs; its pair 1 imported the pre-fix induced-action code and stopped on
-the same float32 permutation-rounding check. Only that pair is resubmitted
-as 28918919, followed by summary 28918922. No further code or fitting change
-was needed; the other four Fashion comparisons remain intact.
+All three transfer settings are complete, including Fashion pair 1 (28918919)
+and its summary (28918922). The compatibility and representation-rounding
+retries are preserved below. No jobs remain queued or running for this study.
 
 Task-aware validation means after the common BN reset:
 
 | Setting | Shared stages | Equal means | Half fit | Full fit |
 |---|---:|---:|---:|---:|
 | C4 MNIST, five pairs | 2 | 83.79 +/- 4.90% | 91.18 +/- 3.79% | 92.09 +/- 3.14% |
+| C4 Fashion-MNIST, five pairs | 2 | 69.15 +/- 6.00% | 80.74 +/- 2.57% | 82.88 +/- 0.75% |
+| D4 Fashion-MNIST, fifteen pairs (prior reference) | 2 | 72.70 +/- 7.01% | 80.97 +/- 3.72% | 83.59 +/- 3.02% |
 | Spherical S2CNN, two pairs | 1 | 97.68 +/- 0.11% | 97.10 +/- 1.13% | 96.69 +/- 1.19% |
 | Spherical S2CNN, two pairs | 2 | 94.46 +/- 1.32% | 95.40 +/- 0.31% | 93.81 +/- 1.59% |
 
@@ -31,6 +31,23 @@ below 1.08e-12; hidden equivariance relative RMS is below 3.64e-7 across all
 fifteen fitted/control models. All twenty-five comparison prediction rows
 and aggregate moments were independently verified; the five reproduced
 equal-average task means match their saved controls exactly.
+
+On C4 Fashion-MNIST, full fit improves all five pairs and both tasks on every
+pair: +13.73 pp [6.43, 21.02] over equal means. Half fit also improves each
+task on every pair, +11.59 pp [5.05, 18.13] task mean. Full-fit A/B accuracy
+is 78.00/87.75%, joint 60.88%, versus equal means 63.49/74.81%, joint 47.27%.
+Original scalar ZipIt gives 64.92 +/- 8.70% task mean, joint 44.05%; unmerged
+sources give 93.76 +/- 0.28%, joint 75.44%. Full-fit invariance MSE is at most
+1.69e-12; hidden relative RMS across all fifteen fitted/control models is at
+most 4.72e-7. All twenty-five comparison prediction rows and their aggregates
+are independently verified, and equal-average controls reproduce exactly.
+Parameter counts match within each source pair; no timing was rerun.
+
+Across the three planar benchmarks, the frozen full-fit rule improves every
+seed-pair case, and each individual task, while preserving equivariance.
+This is evidence across two datasets and two groups in the same small-CNN
+family; it does not establish performance on residual or attention models.
+The D4 reference's original scalar ZipIt mean is 72.53%; full fit is 83.59%.
 
 The spherical fit does not show the large gain found in the planar runs.
 At depth two, half-fit task-mean deltas are -0.21 pp (cross23) and +2.10 pp
@@ -48,8 +65,8 @@ thirty-six before/after prediction rows (eighteen models, two states) on
 5,000 validation examples with both stored views. This field-map check is
 distinct from whole-network continuous-rotation discretization/aliasing.
 
-Verification receipts are `fitted_maps/summary/verification.json` under the
-C4 MNIST root and `summary/verification.json` under the spherical transfer
+Verification receipts are `fitted_maps/summary/verification.json` under both
+C4 result roots and `summary/verification.json` under the spherical transfer
 root. Full per-task/joint tables and all candidates are retained. No model
 was retrained and no test-set evaluation was performed.
 

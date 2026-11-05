@@ -25,50 +25,43 @@ and actual compactness are separate checks.
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## Frozen fitted-map transfer — 2026-11-05
+## Frozen fitted-map transfer complete — 2026-11-05
 
-Authorized: reuse all five pairs each of C4 MNIST and C4 Fashion-MNIST, then
-the two existing cross-task spherical S2CNN pairs. Keep the same anchored fit,
-ridge 1e-4 and strengths .5/1. Planar runs share two convolutions and freeze
-mixed actions; spherical runs share one/two stages and mix whole fields
-identically across orientations. No source/residual training. Details, controls
-and outputs: [transfer protocol](docs/fitted-map-transfer.md).
-Submitted from `888e07b`: C4 MNIST gate/pairs/summary
-`28917661/28917662/28917663`; Fashion `28917665/28917667/28917668`;
-spherical `28917669/28917670/28917671`. All 34 focused tests pass and forty
-C4 calibration fits pass. GPU phases are success-gated and sequential across
-settings, with at most four GPUs concurrently. Allocation warning persists;
-no monitoring or new source training is performed.
-Results check: the first gate failed while reading legacy result records
-without `prefix_depth`; no accuracy rows were saved and the original dependent
-pipeline was cancelled. The control reader now supports both schemas and
-checks all saved controls before execution. Twenty orbit/map tests pass,
-including the full legacy-schema diagnostic. A retry preserves each setting's
-own correctness gate while removing failure propagation between settings.
-Retry accepted from `5399932`: MNIST `28917836/28917837/28917838`, Fashion
-`28917839/28917840/28917841`, spherical `28917842/28917843/28917844`
-(gate/pairs/summary). Failed artifacts preserved; no numerical changes.
-MNIST gate and pairs 2–4 completed; pair 1 failed a strict permutation check
-because float32 cluster averaging produced 1.000000119 instead of one.
-Induced actions now use validated exact permutations; fit coefficients are
-unchanged. Only that pair and its summary are retried. Fashion and spherical
-continue on their existing chain; the queue's Dependency reasons reflect the
-configured sequence, not a deadlock.
-Pair-one retry `28918032` and MNIST summary `28918033` accepted from
-`49d0aeb`; all 21 orbit/map tests pass. Existing Fashion/spherical jobs are
-not restarted. The retry waits for completion of Fashion's pair array to
-preserve the concurrent-GPU cap.
+All C4 MNIST/Fashion and spherical comparisons and summaries completed.
+The final Fashion pair/summary jobs were 28918919/28918922. No jobs remain
+for this study. Sources were reused; ridge 1e-4 and strengths .5/1 stayed
+fixed, with no gradient training, validation tuning or test evaluation.
 
-Completed transfer results: C4 MNIST full/half/equal means are
-92.09/91.18/83.79% over all five pairs; both fits improve each task on every
-pair, with full-minus-equal +8.30 pp [5.83, 10.77]. Original scalar ZipIt
-is 84.80%. Spherical two-stage equal/half/full means are 94.46/95.40/93.81%;
-half's gain is mixed across its two pairs (-0.21/+2.10 pp), and full fit
-lowers both. One-stage equal/half/full is 97.68/97.10/96.69%. No consistent
-spherical gain is established, but useful baseline-like performance remains.
-All 25 C4 MNIST and 36 spherical before/after prediction rows were verified.
-Fashion pair 1 used pre-fix code and failed the same rounding guard; retry
-28918919 and summary 28918922 accepted. Its other four pairs are preserved.
+| Planar benchmark (two shared convolutions) | Pairs | Scalar ZipIt | Equal means | Half fit | Full fit |
+|---|---:|---:|---:|---:|---:|
+| C4 MNIST | 5 | 84.80% | 83.79% | 91.18% | 92.09% |
+| C4 Fashion-MNIST | 5 | 64.92% | 69.15% | 80.74% | 82.88% |
+| D4 Fashion-MNIST (prior reference) | 15 | 72.53% | 72.70% | 80.97% | 83.59% |
+
+Both fits improve every seed pair and each individual task in all three
+planar settings, with the same output representations, widths and parameter
+counts. Full-minus-equal paired gains are +8.30 pp [5.83, 10.77] on C4 MNIST,
++13.73 [6.43, 21.02] on C4 Fashion, +10.89 [7.39, 14.40] on D4 Fashion.
+Intervals concern seed variability conditional on the fixed data splits.
+Equivariance remains at numerical precision. The objective is useful accuracy
+comparable to ZipIt with equivariance retained; superiority is not required.
+
+Spherical SO(3) whole-field mixing is a separate architecture test with two
+cross-task pairs. At depth one equal/half/full means are 97.68/97.10/96.69%;
+at depth two 94.46/95.40/93.81%. Half's depth-two deltas are -0.21/+2.10 pp;
+full lowers both pairs. Useful baseline-like accuracy remains, but a consistent
+fitting advantage is not established there. All native field-map commutation,
+transport and reload controls pass. This narrower whole-field family does
+not compress orientation coordinates.
+
+All 50 C4 comparison prediction rows and 36 spherical before/after rows were
+independently verified, supplementing the 90-row D4 verification. Calibration
+preflight also confirmed the shared helper reproduces the original fit.
+Legacy-reader and float32 action-rounding failures and retries are preserved;
+fixes did not change fitted coefficients. Full protocol, standard deviations,
+per-task/joint tables and artifacts:
+[transfer results](docs/fitted-map-transfer.md). No new jobs launched in this
+check; residual and transformer experiments remain unlaunched.
 
 ## Fitted equivariant maps complete — 2026-11-05
 
