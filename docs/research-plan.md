@@ -157,7 +157,10 @@ six-block C4 source architecture, source configs and check/timing/training job
 stages are prepared. Both default-width CPU preflights pass. The exact choices
 and deviations from the full upstream WRN, as well as the still-unimplemented
 residual compact merger, are documented in [the residual setup](residual-mnist-setup.md).
-No source training or GPU job was run. The CIFAR plan below remains separate.
+The user subsequently authorized training: GPU checks 28920043 gate timing
+28920045, followed by CPU release 28920047, which sizes the wall limit and
+submits only four pilot sources. Replication waits for convergence review.
+The CIFAR plan below remains separate.
 
 The author code and experiment entry script were inspected at fixed revisions;
 see [the non-executable WRN plan](../configs/cifar10/wrn_c4_plan.json).

@@ -1,13 +1,20 @@
 # Jobs for the staged study
 
-## Residual MNIST/Fashion — prepared, not submitted
+## Residual MNIST/Fashion — pilot pipeline submitted
 
 `stage2_residual_mnist.sh` defaults to synthetic/data checks for both datasets
 (array 0–1). `RESIDUAL_STAGE=time` uses the same dataset indices; pilot training
 uses array 0–3 (one task per job), and full training uses array 0–19%4.
-No follow-up jobs are submitted by the script. Check GPU correctness/timing
-and pilot convergence before training replication. Timing and cost are not
-measured yet. [Choices, scope and validation](../docs/residual-mnist-setup.md).
+The GPU script itself does not submit follow-ups. On 2026-11-05, checks
+28920043 and timing 28920045 were submitted with success dependencies. CPU
+release 28920047 reads both timing receipts and queues pilot array 0–3%2 with
+a wall limit of 1.35 times the slowest full-run estimate plus ten minutes
+(minimum twenty minutes; stop above twelve hours). The reproducible release
+script and submission receipts live under
+`results/stage2/residual_launch_20261105T115826Z/`; the actual training job ID
+will be written to `pilot_submission.json`. `RESIDUAL_RUN_TAG` selects stable
+check/timing output names. Inspect pilot convergence before replication;
+the five-pair sweep is not submitted. Slurm warned that the budget is low. [Choices, scope and validation](../docs/residual-mnist-setup.md).
 
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 

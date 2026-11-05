@@ -9,7 +9,7 @@
 #SBATCH --output=jobs/slurm-%x-%A_%a.out
 
 set -euo pipefail
-# PREPARED ONLY. This file never submits follow-up jobs.
+# This file never submits follow-up jobs.
 REPO_DIR="${SLURM_SUBMIT_DIR:?Submit from repository root}"
 STAGE="${RESIDUAL_STAGE:-check}"
 case "${STAGE}" in check|time|train-pilot|train) ;; *) echo "Unknown residual stage: ${STAGE}" >&2; exit 2 ;; esac
@@ -43,7 +43,7 @@ ROOT="${RESIDUAL_ROOT:-results/stage2/residual_${DATASET}_c4}"
 if [[ "${STAGE}" == train* ]]; then
     OUTPUT="${ROOT}/sources"
 else
-    OUTPUT="${ROOT}/${STAGE}_${SLURM_JOB_ID}"
+    OUTPUT="${ROOT}/${STAGE}_${RESIDUAL_RUN_TAG:-${SLURM_JOB_ID}}"
 fi
 python -m unittest discover -s tests -p test_residual.py -v
 python -m experiments.mnist.residual "${STAGE}" \

@@ -1,9 +1,22 @@
 # Prepared residual CNN: MNIST and Fashion-MNIST
 
-Prepared 2026-11-05 at the user's request. **No Slurm jobs are submitted and
-no real source models are trained.** CPU setup checks use synthetic images
-and a single synthetic optimizer step, then inspect the cached training data.
-The job file never submits follow-up jobs automatically.
+Prepared 2026-11-05 without submission, then **pilot launch authorized and
+submitted** that day. GPU checks 28920043 gate real-epoch timing 28920045;
+CPU release 28920047 reads both timing receipts and queues four specialists:
+A seed 0 and B seed 10000 on each dataset, 31 epochs each, at most two GPUs.
+The five-pair sweep remains unsubmitted. At submission, no real source is
+trained yet. CPU setup checks use synthetic images and a single optimizer
+step, then inspect the cached training data. The GPU job file itself never
+submits follow-ups.
+
+Submission commands, frozen-input hashes and the release script are recorded
+in `results/stage2/residual_launch_20261105T115826Z/`. The release writes
+`pilot_submission.json` with the actual training job ID. Wall time is
+1.35 times the slowest measured 31-epoch estimate plus ten minutes, rounded
+up to minutes with a twenty-minute minimum; estimates above twelve hours
+stop release for inspection. Success dependencies and invalid-dependency
+cancellation gate every stage. Slurm accepted the jobs with a low-budget
+warning; insufficient budget can still cancel them.
 
 ## Architecture and provenance
 
@@ -118,7 +131,7 @@ does not define meaningful cross-task accuracy by itself.
 - Prepared job: `jobs/stage2_residual_mnist.sh`; defaults to **check**, not train.
 - Source roots: `results/stage2/residual_<dataset>_c4/sources/`.
 
-Prepared stages (none submitted):
+Available stages (only the pilot pipeline submitted):
 
 | Stage | Array indices | Work |
 |---|---|---|
@@ -127,13 +140,15 @@ Prepared stages (none submitted):
 | train-pilot | 0–3 | One checkpoint per index: two datasets x two tasks, pair zero only |
 | train | 0–19, at most four GPUs recommended | One checkpoint per index: two datasets x five pairs x two tasks |
 
-The script does not invoke `sbatch`, auto-train after a check, or auto-release
-the full sweep. Training configs, architecture and source-code hashes are
-recorded together to prevent mixing checkpoint architectures on resume.
-Timing has not been run, so full wall time and allocation cost are unmeasured.
-The prepared 20-minute per-job limit must be reviewed against timing before
-training submission. A one-epoch estimate excludes initialization/checkpoint
-overhead and needs an explicit margin.
+The GPU script does not invoke `sbatch`. The separately submitted CPU release
+artifact queues only the four pilot sources after checks/timing succeed and
+verifies that launch input hashes are unchanged. It never releases the full
+sweep. Training configs, architecture and source-code hashes are recorded
+together to prevent mixing checkpoint architectures on resume.
+Timing is pending at submission, so full wall time and allocation cost remain
+unmeasured. Checks and timing retain their prepared twenty-minute limits;
+the release calculates the training limit using the margin described above.
+A one-epoch estimate excludes initialization/checkpoint overhead.
 
 CPU full-width checks passed on both dataset configurations. All 13 captured
 interfaces (stem, six branch-hidden and six residual outputs) pass C4 checks;
