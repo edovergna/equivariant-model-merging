@@ -1,10 +1,18 @@
 # Residual CNN: MNIST and Fashion-MNIST
 
+Current follow-up: five-pair replication is submitted after the completed
+pilot and merge controls. Reuse pair 0, train sixteen missing specialists on
+the unchanged recipe (pairs 1–4 on each dataset), then repeat the frozen
+scalar/mixed/regular comparison. Integration/training/merge arrays:
+**28927320 / 28927321 / 28927322**, tag `20261105T165418Z`, at most two GPUs.
+See [the replication protocol](residual-first-merge.md#five-pair-replication).
+The sections below record the original pilot setup and results.
+
 Prepared 2026-11-05 without submission, then **pilot launch authorized and
 submitted** that day. GPU checks 28920043 gate real-epoch timing 28920045;
 CPU release 28920047 reads both timing receipts and queues four specialists:
 A seed 0 and B seed 10000 on each dataset, 31 epochs each, at most two GPUs.
-The five-pair sweep remains unsubmitted. At submission, no real source is
+At the pilot submission, the five-pair sweep was unsubmitted and no real source was
 trained yet. CPU setup checks use synthetic images and a single optimizer
 step, then inspect the cached training data. The GPU job file itself never
 submits follow-ups.
@@ -22,7 +30,8 @@ warning; insufficient budget can still cancel them.
 
 GPU checks, timing and automatic release completed successfully. Pilot array
 **28920274**, tasks 0–3, completed all 31 epochs with exit code zero. No jobs
-remain running or pending. The five-pair replication has not been submitted.
+remained running or pending at the pilot-results check. Replication was later
+submitted as recorded above.
 
 | Dataset | A (classes 0–4), seed 0 | B (classes 5–9), seed 10000 | Task-aware mean | Selected epochs A/B |
 |---|---:|---:|---:|---:|

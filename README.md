@@ -22,8 +22,14 @@ general fix. Structured symmetry remains numerical.
 The preferred follow-up now keeps six canonical regular C4 fields at both
 shared interfaces, while permitting dense fitted group-convolution blocks in M.
 Mixed orbits remain an ablation; source training and widths stay fixed.
-GPU checks **28925978** gate the full comparison **28925980**.
-[First residual merge protocol](docs/residual-first-merge.md). Five-pair replication remains unsubmitted.
+GPU checks **28925978** and full comparison **28925980** completed: regular
+full-fit output-matched block means are 72.82% MNIST / 74.36% Fashion, versus
+scalar 64.24% / 67.74%, with symmetry retained. Five-pair replication on both
+datasets is submitted with the frozen protocol: integration **28927320**,
+sixteen-source training **28927321**, then eight new pair comparisons
+**28927322**, with success dependencies. Reuse pair 0 and train only the
+sixteen missing specialists for pairs 1–4.
+[First residual merge protocol](docs/residual-first-merge.md).
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 
 The frozen fitted-map transfer to existing C4 MNIST, C4 Fashion-MNIST and

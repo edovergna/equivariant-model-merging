@@ -362,6 +362,44 @@ partitions and BN orbit tying also change. One pair per dataset, validation only
 Five later blocks and both task heads remain separate; first-block FLOPs stay
 250.34M per image, 5.85% below the unmerged pair. No new jobs submitted.
 
+### Five-pair replication
+
+Extend the completed pilot to all five configured independent pairs on both
+datasets: task-A initialization r and task-B initialization 10000+r, r=0..4.
+Reuse pair 0 checkpoints and completed comparisons; train only the sixteen
+missing specialists for r=1..4 using the identical 31-epoch source recipe.
+No source code, config, class split, augmentation or checkpoint-selection
+rule changes. No additional merging hyperparameter search is introduced.
+
+Repeat both input/output matching locations and stem/stem-plus-block boundaries
+for scalar, mixed equal/half/full, and regular equal/half/full. Regular outputs
+always have six canonical C4 fields at BOTH interfaces and retain the dense
+right-group-convolution coefficient family. Within each pair the regular/mixed
+comparison uses bitwise identical cached source moments, and scalar/source
+controls must reproduce saved predictions. Automatic duplicate recovery,
+native export, uncompressed transport, equivariance and strict reload gate each
+full pair. Every merge is evaluated on the entire 5,000-example validation union
+and all four C4 rotations; the test split remains unused.
+
+Use regular full fit with output matching and the first block shared as the
+pilot-motivated focal comparison, reporting scalar under that same location.
+Keep all predefined conditions visible and report each task, task mean, joint
+accuracy, symmetry and resources for every pair, then mean and sample standard
+deviation across the five pairs. Pair 0 motivated this choice; the four new
+pairs assess initialization variability, not a new independent dataset.
+Per-pair artifacts live under `merge-pairs_<tag>/seed_<r>/`; the original
+pair-0 artifacts remain under `merge-regular_20261105T155155Z/`.
+
+Submitted 2026-11-05: GPU integration array **28927320**, then sixteen-source
+training **28927321**, then eight-pair comparison **28927322**, each gated by
+success of the entire preceding array. Tag `20261105T165418Z`, at most two
+A100s per active stage, twenty-minute limits and invalid-dependency cancellation.
+Fifteen CPU tests pass, including correct nonzero-pair loading and rejection of
+mislabelled seeds; both original source protocols remain compatible. Receipt:
+`results/stage2/residual_pairs_launch_20261105T165418Z/submission.json`.
+Implementation commit `909779b`. Slurm accepted all arrays with its existing
+low-budget warning. Metrics are pending; no idle monitoring is scheduled.
+
 ### Possible later extension — untied output map, not submitted
 
 Both tested conditions reuse one stream map at the stem and residual sum,

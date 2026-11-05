@@ -25,6 +25,30 @@ and actual compactness are separate checks.
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## Five-pair residual replication submitted
+
+On the user's request, extend the frozen residual comparison to five prescribed
+pairs on BOTH MNIST and Fashion-MNIST: A initialization r and B initialization
+10000+r, r=0..4. Reuse completed pair 0 sources/results; train only the sixteen
+missing specialists for pairs 1–4, with the original 31-epoch configs. Compare
+scalar, mixed equal/half/full and regular equal/half/full at both input/output
+matching sites and both stem/stem-plus-first-block sharing boundaries. Regular
+outputs keep six canonical C4 fields at both interfaces; dense coefficients,
+calibration, BN reset and all correctness gates remain unchanged.
+
+Fifteen CPU tests pass, including nonzero-pair selection and rejection of an
+incorrect initialization seed. Both source protocols pass compatibility checks
+without retraining pair 0. Submitted arrays: GPU integration **28927320**,
+sixteen-source training **28927321** after integration success, then eight-pair
+comparison **28927322** after all new training succeeds. At most two A100s
+per active stage, twenty-minute limits, invalid-dependency cancellation.
+Run tag `20261105T165418Z`; receipt and all ten result paths:
+`results/stage2/residual_pairs_launch_20261105T165418Z/submission.json`.
+New pair outputs: `residual_<dataset>_c4/merge-pairs_<tag>/seed_<r>/`.
+All submissions accepted with the existing low-budget warning. Metrics pending;
+report per-pair results and mean/sample standard deviation, keeping pair 0's
+pilot role explicit. No untied maps or deeper sharing submitted.
+
 ## Regular representation preserved; dense-map comparison completed
 
 The user's preferred next construction preserves exactly the representation

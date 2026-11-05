@@ -4,10 +4,10 @@
 
 `stage2_residual_mnist.sh` defaults to synthetic/data checks for both datasets
 (array 0–1). `RESIDUAL_STAGE=time` uses the same dataset indices; pilot training
-uses array 0–3 (one task per job), and full training uses array 0–19%4.
+uses array 0–3 (one task per job), and full training supports array 0–19.
 Pilot array 28920274 completed all four 31-epoch sources: task-aware means
-97.96% MNIST / 94.80% Fashion. Each task took 4:36–4:46. No residual
-merging or five-pair replication is submitted.
+97.96% MNIST / 94.80% Fashion. Each task took 4:36–4:46. Pilot merging
+completed; five-pair replication is now submitted, as recorded below.
 
 The GPU script itself does not submit follow-ups. On 2026-11-05, checks
 28920043 and timing 28920045 were submitted with success dependencies. CPU
@@ -17,8 +17,8 @@ a wall limit of 1.35 times the slowest full-run estimate plus ten minutes
 script and submission receipts live under
 `results/stage2/residual_launch_20261105T115826Z/`; the actual training job ID
 is recorded in `pilot_submission.json`. `RESIDUAL_RUN_TAG` selects stable
-check/timing output names. Inspect pilot convergence before replication;
-the five-pair sweep is not submitted. Slurm warned that the budget is low. [Choices, scope and validation](../docs/residual-mnist-setup.md).
+check/timing output names. Pilot convergence was inspected before releasing
+replication. Slurm warned that the budget is low. [Choices, scope and validation](../docs/residual-mnist-setup.md).
 
 The same script now accepts `RESIDUAL_STAGE=check-merge` and `merge`, array
 0–1 (MNIST/Fashion). Gate the full `merge` array on successful integration
@@ -49,7 +49,29 @@ fits are compared; regular outputs are enforced at both interfaces. GPU
 integration must succeed before full comparison submission can start.
 Cached mixed results are joined, and scalar/source prediction controls are
 reproduced. Submitted check/full arrays **28925978/28925980**, tag
-`20261105T155155Z`. No source training is performed.
+`20261105T155155Z`; both completed. No source training is performed.
+
+For five-pair replication, `RESIDUAL_STAGE=train` uses indices 0–19:
+dataset=index/10, replicate=(index%10)/2, task A/B by even/odd index.
+Only missing sources are submitted: indices 2–9 and 12–19, since pair 0
+already exists. Training remains 31 epochs with the unchanged source configs.
+`RESIDUAL_STAGE=merge-pairs` uses indices 0–9: dataset=index/5 and
+replicate=index%5. Submit only 1–4 and 6–9, after successful new training.
+Each task repeats the full pilot sequence: initial mixed input match,
+controlled input/output location comparison, then regular/mixed comparison
+with identical cached moments. Both boundaries, scalar controls, equal/half/full
+and full correctness gates remain fixed. Results are under
+`merge-pairs_<tag>/seed_<replicate>/`; the top-level `results.json` has 32 rows
+with artifact paths and replicate identity. Pair 0 is reused from
+`merge-regular_20261105T155155Z/`. These are five prescribed seed pairs per
+dataset (A=r, B=10000+r), rather than all cross-products of sources.
+Submitted 2026-11-05, tag `20261105T165418Z`: integration **28927320** gates
+training **28927321** (sixteen new sources), which gates comparisons
+**28927322** (eight new pairs). All stages allow at most two A100s, with
+success dependencies and invalid-dependency cancellation. Fifteen CPU tests,
+shell syntax and source-protocol compatibility pass. Slurm accepted all three
+arrays with the existing low-budget warning. Receipt:
+`results/stage2/residual_pairs_launch_20261105T165418Z/submission.json`.
 
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 
