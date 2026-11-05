@@ -116,3 +116,15 @@ protocol, source hashes, calibration indices, statistics, maps, full output
 actions, checks, checkpoints, prediction tensors, results and report. A separate
 `check-merge_<run_tag>/` holds integration gates. Deeper compression and seed
 replication remain unsubmitted.
+
+## Submission — 2026-11-05
+
+- GPU integration check array: **28921323**, indices 0/1 = MNIST/Fashion.
+- Full comparison array: **28921324**, same indices, after successful completion
+  of both checks, with invalid-dependency cancellation.
+- Run tag: `20261105T130402Z`; at most two A100s per active stage, twenty-minute
+  limits. No seed replication, retraining or deeper block sharing submitted.
+- Receipt: `results/stage2/residual_merge_launch_20261105T130402Z/submission.json`.
+  Slurm accepted both arrays with the existing low-budget warning.
+- Implementation commit: `ab788d9`. CPU checks passed before submission; GPU
+  checks and final validation metrics are pending.

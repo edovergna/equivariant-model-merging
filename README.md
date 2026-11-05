@@ -10,6 +10,7 @@ each. Unmerged task-aware validation means are **97.96% on MNIST** and
 **94.80% on Fashion-MNIST**. Each run took about 4½ minutes. The first
 residual merge adapter is implemented: stem-only and stem plus one identity
 block, scalar ZipIt versus equivariant equal/half/full maps.
+GPU check array **28921323** gates comparison array **28921324**.
 [First residual merge protocol](docs/residual-first-merge.md). Five-pair replication remains unsubmitted.
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 

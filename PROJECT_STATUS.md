@@ -21,11 +21,11 @@ and actual compactness are separate checks.
 | 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Completed: depth-two scalar 64.92%, regular reconstruction 67.13%, mixed 69.15%; all 120 duplicate fixtures pass |
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
-| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Pilot 28920274 completed: MNIST task mean 97.96%, Fashion 94.80%; GPU source checks pass; first stem/block1 merge adapter implemented |
+| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Pilot 28920274 completed: MNIST task mean 97.96%, Fashion 94.80%; GPU source checks pass; first merge checks 28921323 gate comparisons 28921324 |
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## First residual merge prepared — 2026-11-05
+## First residual merge submitted — 2026-11-05
 
 Implemented the residual-specific tensor adapter for a shared stem and a shared
 stem plus one complete identity block. Both original task heads and five later
@@ -45,7 +45,11 @@ are execution checks only. Full comparisons use 1,024 calibration images,
 4,096 BN-reset images and the full 5,000-example validation union. Protocol,
 equations, scope and resource-count conventions:
 [first residual merge](docs/residual-first-merge.md). Deeper residual compression
-and five-pair replication are not submitted.
+and five-pair replication are not submitted. GPU integration checks 28921323
+gate full comparison array 28921324, both indices 0–1 for MNIST/Fashion.
+Output tag `20261105T130402Z`; receipt under
+`results/stage2/residual_merge_launch_20261105T130402Z/`. Final results pending.
+Slurm accepted both with the existing low-budget warning.
 
 ## Residual source pilot completed — 2026-11-05
 
