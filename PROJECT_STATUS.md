@@ -45,6 +45,9 @@ pipeline was cancelled. The control reader now supports both schemas and
 checks all saved controls before execution. Twenty orbit/map tests pass,
 including the full legacy-schema diagnostic. A retry preserves each setting's
 own correctness gate while removing failure propagation between settings.
+Retry accepted from `5399932`: MNIST `28917836/28917837/28917838`, Fashion
+`28917839/28917840/28917841`, spherical `28917842/28917843/28917844`
+(gate/pairs/summary). Failed artifacts preserved; no numerical changes.
 
 ## Fitted equivariant maps complete — 2026-11-05
 

@@ -148,3 +148,16 @@ The retry retains sequential GPU phases and the four-GPU cap, but uses
 after-completion dependencies between datasets/architectures. Within each
 setting, fitting remains gated on its own checks and summaries require all
 pairs to succeed. Thus a failed setting no longer cancels unrelated settings.
+
+Retry accepted from `5399932`:
+
+| Setting | Gate | Pair comparisons | CPU summary |
+|---|---|---|---|
+| C4 MNIST | 28917836 | 28917837 | 28917838 |
+| C4 Fashion-MNIST | 28917839 | 28917840 | 28917841 |
+| Spherical S2CNN | 28917842 | 28917843 | 28917844 |
+
+Original receipt: `submission_28917661_failed.json`; retry: `submission.json`
+under `results/stage1/fitted_transfer_20261105/`. Failed partial outputs:
+`results/stage1/disjoint_c4/fitted_maps/failed_gate_28917661_pair_0/`.
+The scheduler accepted every retry with the same low-allocation warning.
