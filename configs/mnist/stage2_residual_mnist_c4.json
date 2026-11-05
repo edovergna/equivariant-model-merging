@@ -38,7 +38,7 @@
     ]
   },
   "merging": {
-    "status": "protocol only; residual compact merge adapter not implemented yet",
+    "status": "first stem/block1 compact adapter implemented; deeper residual boundaries pending",
     "calibration_examples": 1024,
     "recalibration_examples": 4096,
     "relative_ridge": 0.0001,
@@ -74,6 +74,8 @@
       "equivariant equal means",
       "equivariant half fit",
       "equivariant full fit"
-    ]
+    ],
+    "samples_per_batch": 512,
+    "probe_examples": 16
   }
 }

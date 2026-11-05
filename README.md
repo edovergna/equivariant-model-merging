@@ -7,8 +7,10 @@ open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
 each. Unmerged task-aware validation means are **97.96% on MNIST** and
-**94.80% on Fashion-MNIST**. Each run took about 4½ minutes. The residual
-merge adapter is next; five-pair replication remains unsubmitted.
+**94.80% on Fashion-MNIST**. Each run took about 4½ minutes. The first
+residual merge adapter is implemented: stem-only and stem plus one identity
+block, scalar ZipIt versus equivariant equal/half/full maps.
+[First residual merge protocol](docs/residual-first-merge.md). Five-pair replication remains unsubmitted.
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 
 The frozen fitted-map transfer to existing C4 MNIST, C4 Fashion-MNIST and

@@ -51,9 +51,9 @@ The curves show useful sources and flattening accuracy. Cross entropy still
 improves near epoch 31 for several specialists, so this does not establish
 full optimizer convergence. Keep the frozen pilot recipe for the first merge
 diagnostic; no automatic training extension or replication is released.
-The next step is the residual-graph adapter below, validated first with an
-uncompressed/duplicate control and then sharing the stem plus one complete
-identity block. Compare official scalar ZipIt, equal-mean equivariant maps
+The next experiment uses the now-implemented residual-graph adapter below,
+validated with uncompressed/duplicate controls before sharing the stem plus
+one complete identity block. See the [first merge design](residual-first-merge.md). Compare official scalar ZipIt, equal-mean equivariant maps
 and half/full fits with both task heads retained.
 
 All four best checkpoints strictly reload into fresh native residual models;
@@ -130,12 +130,13 @@ that residual specialists have converged. Poor source convergence must be
 addressed before interpreting merging losses; any recipe revision is frozen
 before the remaining pairs are trained.
 
-## Residual merge protocol (specified, adapter not yet implemented)
+## Residual merge protocol (first stem/block1 adapter implemented)
 
 The existing sequential-CNN merger assumes six serial convolution blocks and
-cannot be applied to these checkpoints. Source training and its checks are
-executable; the compact residual merger is the next implementation step.
-Config `merging.status` states this explicitly.
+cannot be applied to these checkpoints. The separate adapter in
+`experiments/mnist/residual_merging.py` now supports a shared stem and a
+shared stem plus the first identity block. Deeper stage and projection
+compression remain specified future work. See the [first merge protocol](residual-first-merge.md).
 
 Compare the official scalar ZipIt matcher with a residual-graph adapter,
 equivariant equal-mean maps, and the same half/full anchored fits. Keep

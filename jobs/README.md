@@ -1,6 +1,6 @@
 # Jobs for the staged study
 
-## Residual MNIST/Fashion — pilot completed
+## Residual MNIST/Fashion — trained sources, first merge prepared
 
 `stage2_residual_mnist.sh` defaults to synthetic/data checks for both datasets
 (array 0–1). `RESIDUAL_STAGE=time` uses the same dataset indices; pilot training
@@ -19,6 +19,13 @@ script and submission receipts live under
 is recorded in `pilot_submission.json`. `RESIDUAL_RUN_TAG` selects stable
 check/timing output names. Inspect pilot convergence before replication;
 the five-pair sweep is not submitted. Slurm warned that the budget is low. [Choices, scope and validation](../docs/residual-mnist-setup.md).
+
+The same script now accepts `RESIDUAL_STAGE=check-merge` and `merge`, array
+0–1 (MNIST/Fashion). Gate the full `merge` array on successful integration
+checks, with `--kill-on-invalid-dep=yes`; set a fresh `RESIDUAL_RUN_TAG` for
+stable output paths. Each full job compares both boundaries (stem; stem plus
+first block), four match/map methods and two unmerged references. No source
+training is performed. [First residual merge protocol](../docs/residual-first-merge.md).
 
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 

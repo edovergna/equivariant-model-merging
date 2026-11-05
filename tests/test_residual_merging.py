@@ -1,0 +1,169 @@
+"""Residual transport gates: native equivalence, addition, normalization and reload."""
+
+import copy
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
+
+from common.runtime import inference_flops, save_checkpoint
+from common.zipit_reference import official
+from experiments.mnist.orbit_merging import quotient_actions
+from experiments.mnist.residual import build_residual_model
+from experiments.mnist.residual_merging import (
+    ResidualPrefixMerge,
+    TensorResidual,
+    collect_statistics,
+    control_maps,
+    hidden_equivariance,
+    make_maps,
+    scalar_norm,
+    structural_checks,
+    transport_conv,
+    transport_norm,
+)
+from experiments.mnist.zipit import recalibrate_batch_norm
+from experiments.mnist.study import canonical_state
+from experiments.mnist.task_study import SourcePair
+
+
+class ResidualMergingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        torch.set_num_threads(2)
+        torch.manual_seed(2026)
+        cls.native = [
+            build_residual_model(dict(fields=[1, 2, 4], blocks_per_stage=[2] * 3))[0].eval()
+            for _ in range(2)
+        ]
+        cls.sources = [TensorResidual(m).eval() for m in cls.native]
+        cls.images = torch.randn(8, 1, 29, 29)
+
+    def test_full_native_export_and_all_uncompressed_duplicate_paths(self):
+        checks = structural_checks(self.native, self.sources, self.images[:2])
+        self.assertTrue(all(v for k, v in checks.items() if k.endswith("passed")))
+
+    def test_export_preserves_training_normalization_axes_and_projection_order(self):
+        native, _ = build_residual_model(dict(fields=[1, 2, 4], blocks_per_stage=[2] * 3))
+        native.load_state_dict(canonical_state(self.native[0]), strict=True)
+        exported = copy.deepcopy(self.sources[0])
+        native.train()
+        exported.train()
+        with torch.no_grad():
+            torch.testing.assert_close(
+                native(self.images), exported(self.images), atol=5e-5, rtol=5e-4
+            )
+            native.eval()
+            exported.eval()
+            torch.testing.assert_close(
+                native(self.images), exported(self.images), atol=5e-5, rtol=5e-4
+            )
+
+    def test_transported_skip_respects_literal_scalar_coefficients(self):
+        maps = control_maps(4)
+        maps[0].merge.mul_(0.9)
+        model = ResidualPrefixMerge(self.sources, maps).eval()
+        with torch.no_grad():
+            model.block.conv2.weight.zero_()
+            value = torch.randn(2, 4, 29, 29)
+            torch.testing.assert_close(model.block(value), 0.9 * value)
+        torch.testing.assert_close(model.block.shortcut.matrix, 0.9 * torch.eye(4))
+
+    def test_handlers_match_pinned_official_weight_and_bn_arithmetic(self):
+        functions, _ = official()
+        maps = control_maps(4)
+        m, u = maps[0].merge, maps[0].unmerge
+        convs = [s.blocks[0].conv1 for s in self.sources]
+        combined = nn.Conv2d(8, 8, 3, padding=1, bias=False)
+        with torch.no_grad():
+            combined.weight.zero_()
+            for index, conv in enumerate(convs):
+                combined.weight[index * 4 : (index + 1) * 4, index * 4 : (index + 1) * 4] = (
+                    conv.weight
+                )
+        handler = SimpleNamespace(merge=m, unmerge=u)
+        functions["handle_conv2d"](handler, True, None, combined)
+        functions["handle_conv2d"](handler, False, None, combined)
+        actual = transport_conv(convs, m, u)
+        torch.testing.assert_close(actual.weight, combined.weight)
+        banks = [scalar_norm(s.blocks[0].bn1) for s in self.sources]
+        joined = nn.BatchNorm2d(8)
+        with torch.no_grad():
+            for name in ("weight", "bias", "running_mean", "running_var"):
+                getattr(joined, name).copy_(torch.cat([getattr(b, name) for b in banks]))
+        handler.graph = SimpleNamespace(succs=lambda _node: [])
+        functions["handle_batchnorm2d"](handler, True, None, joined)
+        actual = transport_norm(banks, m, None)
+        for name in ("weight", "bias", "running_mean", "running_var"):
+            torch.testing.assert_close(getattr(actual, name), getattr(joined, name))
+
+    def test_flops_include_decoders_and_skip_but_remove_source_prefixes(self):
+        maps = control_maps(4)
+        actions = [quotient_actions(m.unmerge, "C4") for m in maps]
+        shared = ResidualPrefixMerge(self.sources, maps, actions=actions).eval()
+        pair = SourcePair(copy.deepcopy(self.sources)).eval()
+        shared_flops = inference_flops(shared, self.images[:1])["total"]
+        pair_flops = inference_flops(pair, self.images[:1])["total"]
+        # Two source prefixes become one, plus three fixed 4x4 pointwise maps.
+        source_prefix = (4 * 25 + 2 * 4 * 4 * 9) * 29 * 29 * 2
+        maps_flops = 3 * 4 * 4 * 29 * 29 * 2
+        self.assertEqual(pair_flops - shared_flops, source_prefix - maps_flops)
+
+    def test_fitted_graph_equivariance_decoder_before_bn_and_persistent_reload(self):
+        loader = DataLoader(TensorDataset(self.images, torch.arange(8) % 5), batch_size=4)
+        statistics = collect_statistics(self.sources, loader, torch.device("cpu"), 8, 64)
+        variants, actions = make_maps(statistics, dict(alpha=0.3, beta=1.0, relative_ridge=1e-4))
+        for method in ("equal_mean", "fit_half", "fit_full"):
+            model = ResidualPrefixMerge(
+                self.sources,
+                variants[method],
+                actions=actions,
+                normalization_maps=variants["equal_mean"],
+            )
+            # Source prefixes are physically absent; the five-block task tails remain.
+            for tail in model.suffixes:
+                self.assertFalse(hasattr(tail, "stem"))
+                self.assertFalse(hasattr(tail, "mask"))
+                self.assertEqual(len(tail.blocks), 5)
+            recalibrate_batch_norm(model, loader, torch.device("cpu"), 8)
+            model.eval()
+            observed = []
+            handle = (
+                model.suffixes[0]
+                .blocks[0]
+                .bn1.register_forward_pre_hook(
+                    lambda _module, args: observed.append(args[0].detach().clone())
+                )
+            )
+            with torch.inference_mode():
+                result = model(self.images[:2])
+                expected_input = model.suffixes[0].decoder(model.shared_features(self.images[:2]))
+                torch.testing.assert_close(observed[0], expected_input)
+                self.assertLess(hidden_equivariance(model, self.images[:2])["relative_rms"], 2e-5)
+                torch.testing.assert_close(
+                    model(torch.rot90(self.images[:2], 1, (-2, -1))), result, atol=3e-5, rtol=3e-4
+                )
+            handle.remove()
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "model.pt"
+                save_checkpoint(path, model, {})
+                restored = ResidualPrefixMerge(
+                    self.sources,
+                    variants[method],
+                    actions=actions,
+                    normalization_maps=variants["equal_mean"],
+                )
+                restored.load_state_dict(
+                    torch.load(path, weights_only=True)["state_dict"], strict=True
+                )
+                restored.eval()
+                with torch.inference_mode():
+                    torch.testing.assert_close(restored(self.images[:2]), result)
+
+
+if __name__ == "__main__":
+    unittest.main()

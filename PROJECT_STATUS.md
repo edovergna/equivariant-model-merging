@@ -21,9 +21,31 @@ and actual compactness are separate checks.
 | 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Completed: depth-two scalar 64.92%, regular reconstruction 67.13%, mixed 69.15%; all 120 duplicate fixtures pass |
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
-| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Pilot 28920274 completed: MNIST task mean 97.96%, Fashion 94.80%; GPU checks pass; residual merge adapter pending |
+| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Pilot 28920274 completed: MNIST task mean 97.96%, Fashion 94.80%; GPU source checks pass; first stem/block1 merge adapter implemented |
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
+
+## First residual merge prepared — 2026-11-05
+
+Implemented the residual-specific tensor adapter for a shared stem and a shared
+stem plus one complete identity block. Both original task heads and five later
+blocks remain; source prefix parameters are physically removed. The same
+stream map is tied through the residual sum, the actual shortcut M U is kept,
+and boundary decoding happens before the retained suffix's first BN/ReLU.
+Compare the pinned official scalar matcher, mixed Ward equal means, and the
+existing half/full anchored fits. Add raw and BN-reset unmerged references.
+The source recipe and checkpoint selection remain unchanged.
+
+Ten CPU source/merge tests pass, including pinned-handler parity and exact
+FLOP accounting for explicit skip/decoder maps. The trained MNIST CPU
+integration gate passes native export, uncompressed, oracle duplicates,
+all four automatic official duplicate activation fixtures, symmetry and strict
+reload across all eight compressed constructions. Its 32-example accuracies
+are execution checks only. Full comparisons use 1,024 calibration images,
+4,096 BN-reset images and the full 5,000-example validation union. Protocol,
+equations, scope and resource-count conventions:
+[first residual merge](docs/residual-first-merge.md). Deeper residual compression
+and five-pair replication are not submitted.
 
 ## Residual source pilot completed — 2026-11-05
 
@@ -36,10 +58,9 @@ Runs took 4:36–4:46 each. Output probability-invariance MSE is at most
 1.04e-12. Accuracy flattens but some losses still improve; this is a useful
 pilot, not proof of complete convergence. No jobs remain queued or running.
 
-The next step is implementing/validating the residual-graph merger, beginning
-with uncompressed and duplicate controls, then the stem plus one identity
-block. Compare scalar ZipIt and equivariant equal/half/full maps. No merging
-or five-pair replication is submitted. Full numbers and source receipts:
+The pilot established sources for the first residual-graph merge described
+above. Scalar ZipIt and equivariant equal/half/full maps are compared at the
+stem and first identity block. Five-pair replication remains unsubmitted. Full numbers and source receipts:
 [residual results](docs/residual-mnist-setup.md#pilot-results--completed).
 
 Submission history:
@@ -65,7 +86,7 @@ Both full-width CPU checks pass all captured interfaces, synthetic backward,
 strict native reload and train/eval cache transitions; maximum hidden relative
 RMS 1.28e-6, logits 8.95e-8. Four dedicated residual tests also pass. At submission, GPU timing and source
 training are pending; no residual merging has been run.
-The residual compact merger is a specified next implementation step: stage-tied
+The deeper residual compact merger remains future work: stage-tied
 stream maps, independent branch-hidden maps, correctly transported projection
 shortcuts and a true identity only where M_out U_in=I. The serial-CNN merger is
 not reused as if the residual graph were serial. Choices, adaptations and

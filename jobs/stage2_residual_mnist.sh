@@ -12,7 +12,7 @@ set -euo pipefail
 # This file never submits follow-up jobs.
 REPO_DIR="${SLURM_SUBMIT_DIR:?Submit from repository root}"
 STAGE="${RESIDUAL_STAGE:-check}"
-case "${STAGE}" in check|time|train-pilot|train) ;; *) echo "Unknown residual stage: ${STAGE}" >&2; exit 2 ;; esac
+case "${STAGE}" in check|time|train-pilot|train|check-merge|merge) ;; *) echo "Unknown residual stage: ${STAGE}" >&2; exit 2 ;; esac
 INDEX="${SLURM_ARRAY_TASK_ID:?}"
 TASK_ARGS=()
 if [[ "${STAGE}" == train-pilot ]]; then
@@ -44,6 +44,15 @@ if [[ "${STAGE}" == train* ]]; then
     OUTPUT="${ROOT}/sources"
 else
     OUTPUT="${ROOT}/${STAGE}_${RESIDUAL_RUN_TAG:-${SLURM_JOB_ID}}"
+fi
+if [[ "${STAGE}" == check-merge || "${STAGE}" == merge ]]; then
+    python -m unittest discover -s tests -p 'test_residual*.py' -v
+    COMMAND=merge
+    if [[ "${STAGE}" == check-merge ]]; then COMMAND=check; fi
+    python -m experiments.mnist.residual_merging "${COMMAND}" \
+        --config "configs/mnist/stage2_residual_${DATASET}_c4.json" \
+        --source-dir "${ROOT}/sources" --output-dir "${OUTPUT}" --device cuda
+    exit
 fi
 python -m unittest discover -s tests -p test_residual.py -v
 python -m experiments.mnist.residual "${STAGE}" \
