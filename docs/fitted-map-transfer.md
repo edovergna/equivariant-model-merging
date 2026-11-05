@@ -176,3 +176,8 @@ Only MNIST pair 1 and its cancelled summary need retrying. The four completed
 MNIST comparisons are preserved. Fashion was already released by the completion
 dependency; spherical remains queued after Fashion. No other comparison is
 restarted or cancelled for this fix.
+
+Accepted from `49d0aeb`: pair-one retry **28918032**, after completion of
+Fashion's existing pair array to preserve the GPU cap; MNIST summary
+**28918033**, after that retry succeeds. All 21 orbit/map tests pass.
+Receipt: `results/stage1/fitted_transfer_20261105/mnist_pair1_retry.json`.

@@ -54,6 +54,10 @@ Induced actions now use validated exact permutations; fit coefficients are
 unchanged. Only that pair and its summary are retried. Fashion and spherical
 continue on their existing chain; the queue's Dependency reasons reflect the
 configured sequence, not a deadlock.
+Pair-one retry `28918032` and MNIST summary `28918033` accepted from
+`49d0aeb`; all 21 orbit/map tests pass. Existing Fashion/spherical jobs are
+not restarted. The retry waits for completion of Fashion's pair array to
+preserve the concurrent-GPU cap.
 
 ## Fitted equivariant maps complete — 2026-11-05
 
