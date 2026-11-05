@@ -28,6 +28,7 @@ from experiments.mnist.orbit_merging import (
     dense_map_checks,
     fit_equivariant_decoder,
     summarize_fitted_maps,
+    fitted_pair_inputs,
 )
 from experiments.mnist.task_study import identity_maps
 from experiments.mnist.zipit_eq import expand_equivariant_model
@@ -37,6 +38,25 @@ class OrbitMergingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_fitted_inputs_support_older_c4_layout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for pair in range(5):
+                base = (
+                    root / "merging"
+                    if pair == 0
+                    else root / "merging_5pairs/pair_runs" / f"pair_{pair}"
+                )
+                ref = (
+                    root / "weak_pair_orbits"
+                    if pair == 1
+                    else root / "orbit_replication" / f"pair_{pair}"
+                )
+                for p in (base, ref):
+                    p.mkdir(parents=True, exist_ok=True)
+                    (p / "protocol.json").write_text("{}")
+                self.assertEqual(fitted_pair_inputs(root, pair), (base, ref))
 
     def test_fitted_diagnostic_completes_control_and_dense_rows_with_reference_directory(self):
         from torch.utils.data import TensorDataset, Subset
@@ -88,7 +108,20 @@ class OrbitMergingTests(unittest.TestCase):
             write(baseline / "pair_0/sources.json", sources)
             write(
                 reference / "results.json",
-                [dict(method="orbit_ward_mixed", prefix_depth=2, mean_task_accuracy=0.7)],
+                [
+                    dict(
+                        method="orbit_ward_mixed",
+                        kind="projection",
+                        prefix_depth=2,
+                        mean_task_accuracy=0.1,
+                    ),
+                    dict(
+                        method="orbit_ward_mixed",
+                        kind="shared",
+                        prefix_depth=2,
+                        mean_task_accuracy=0.7,
+                    ),
+                ],
             )
             torch.save({"orbit_ward_mixed": maps}, reference / "maps.pt")
             torch.save(stats, baseline / "pair_0/activation_statistics.pt")

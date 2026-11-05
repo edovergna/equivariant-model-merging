@@ -169,6 +169,13 @@ class FieldMap(nn.Module):
         self.register_buffer("gain", gain)
         self.register_buffer("encoder", averaging / gain[None])
         self.register_buffer("decoder", F.one_hot(assignment, merged).float() * gain[:, None])
+        if "decoder_matrix" in spec:
+            if mode != "raw":
+                raise ValueError("Dense reconstruction maps require native raw ReLU")
+            decoder = torch.as_tensor(spec["decoder_matrix"], dtype=torch.float32)
+            if decoder.shape != (total, merged) or not torch.isfinite(decoder).all():
+                raise ValueError("Invalid dense field decoder")
+            self.decoder.copy_(decoder)
 
     def encode(self, value):
         shape = (1, -1) + (1,) * (value.ndim - 2)
@@ -392,7 +399,7 @@ def observations(value, seed, maximum=1024):
 
 
 @torch.inference_mode()
-def collect(sources, images, batch_size):
+def collect(sources, images, batch_size, max_depth=None):
     stats = [
         dict(
             count=0,
@@ -405,13 +412,13 @@ def collect(sources, images, batch_size):
                 2 * weight(s.linear).shape[0], 2 * weight(s.linear).shape[0], dtype=torch.float64
             ),
         )
-        for s in sources[0][:-1]
+        for s in list(sources[0][:-1])[:max_depth]
     ]
     for batch_number, x in enumerate(images.split(batch_size)):
         sampled = []
         for source in sources:
             values, value = [], x
-            for index, stage in enumerate(source[:-1]):
+            for index, stage in enumerate(list(source[:-1])[: len(stats)]):
                 pre = stage.pre(value)
                 values.append(observations(pre, 20261027 + batch_number * 100 + index))
                 value = pre.relu()
@@ -461,6 +468,90 @@ def collect(sources, images, batch_size):
             }
         )
     return result
+
+
+def fitted_field_specs(reference, statistics, strength):
+    """Fit channel matrices shared at every orientation; SO(3) axes are intact."""
+    from common.reconstruction import fit_decoder
+
+    result = copy.deepcopy(reference)
+    for i, record in enumerate(statistics):
+        original = FieldMap(reference[i])
+        mean = torch.as_tensor(record["post_mean"], dtype=torch.float64)
+        moment = record["post_covariance"].double() + torch.outer(mean, mean)
+        m, u, details = fit_decoder(moment, original.decoder, strength, ridge=1e-4)
+        result[i]["merge_matrix"] = m.tolist()
+        result[i]["decoder_matrix"] = u.tolist()
+        result[i]["reconstruction_fit"] = details
+        torch.testing.assert_close(m @ u, torch.eye(len(m), dtype=m.dtype), atol=1e-8, rtol=1e-8)
+    return result
+
+
+@torch.no_grad()
+def fitted_field_checks(device):
+    """Dense native transport, partial execution, reload and spectral SO(3) checks."""
+    from s2cnn import SO3Convolution, so3_near_identity_grid
+    from s2cnn.soft.so3_rotation import so3_rotation
+
+    torch.manual_seed(511)
+    grid = so3_near_identity_grid(n_alpha=4, n_beta=1, n_gamma=4)
+    sources = [
+        nn.Sequential(
+            Stage(SO3Convolution(2, 4, 3, 3, grid), (2, 6, 6, 6)),
+            Stage(SO3Convolution(4, 4, 3, 3, grid), (4, 6, 6, 6)),
+            Stage(nn.Linear(4, 5), (4, 6, 6, 6), transform="integrate", activation=False),
+        )
+        .to(device)
+        .eval()
+        for _ in range(2)
+    ]
+    references = [input_spec(4), input_spec(4)]
+    statistics = []
+    for _ in range(2):
+        x = torch.randn(100, 8, dtype=torch.float64)
+        mean = x.mean(0)
+        statistics.append(
+            dict(
+                post_mean=mean.tolist(), post_covariance=x.T @ x / len(x) - torch.outer(mean, mean)
+            )
+        )
+    rows = []
+    for strength in (0.0, 0.5, 1.0):
+        specs = fitted_field_specs(references, statistics, strength)
+        for spec in specs:
+            mapping = FieldMap(spec).to(device)
+            for decoder, width in ((True, 4), (False, 8)):
+                value = torch.randn(2, width, 6, 6, 6, device=device)
+                operation = mapping.decode if decoder else mapping.encode
+                actual = operation(so3_rotation(value, 0.2, 0.4, 0.3))
+                expected = so3_rotation(operation(value), 0.2, 0.4, 0.3)
+                torch.testing.assert_close(actual, expected, atol=5e-4, rtol=5e-4)
+                rows.append(
+                    dict(
+                        strength=strength,
+                        decoder=decoder,
+                        max_so3_commutator=float((actual - expected).abs().max()),
+                    )
+                )
+        images = torch.randn(2, 2, 6, 6, 6, device=device)
+        for depth in (1, 2):
+            model = (
+                MergedClassifier(sources, specs, depth, "raw", separate_heads=True)
+                .to(device)
+                .eval()
+            )
+            literal = reference_forward(sources, specs, depth, "raw", images, separate_heads=True)
+            torch.testing.assert_close(model(images), literal, atol=6e-4, rtol=5e-4)
+            clone = (
+                MergedClassifier(
+                    sources, specs, depth, "raw", initialize=False, separate_heads=True
+                )
+                .to(device)
+                .eval()
+            )
+            clone.load_state_dict(model.state_dict(), strict=True)
+            torch.testing.assert_close(model(images), clone(images), atol=1e-6, rtol=1e-5)
+    return dict(passed=True, fields_only=True, checks=rows)
 
 
 def load_experiment(family, device, calibration_examples, fold_bn=True):

@@ -1,5 +1,16 @@
 # Jobs for the staged study
 
+## Fitted-map transfer to existing C4 and spherical checkpoints
+
+See [the frozen protocol](../docs/fitted-map-transfer.md). For C4, reuse stages
+`fit-reconstruction` and `summarize-fitted` with the respective five-pair
+config/root. Input resolution handles both generations of saved directories;
+summary discovers the configured seed IDs automatically.
+
+For the spherical runner, `SPHERICAL_MERGE_PHASE=fit-check` gates `task-fit`
+array 0–1 (cross23/cross32). `task-fit-report` is a CPU stage after both.
+`SPHERICAL_FIT_ROOT` selects the fresh output root. No sources are retrained.
+
 ## Fixed-action dense reconstruction maps
 
 Use the existing D4 fifteen-pair config/root and stage `fit-reconstruction`.

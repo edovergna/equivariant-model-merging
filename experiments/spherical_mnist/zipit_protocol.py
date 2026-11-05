@@ -41,6 +41,8 @@ from merging import (
     load_bundle,
     adapter_checks,
     weight,
+    fitted_field_specs,
+    fitted_field_checks,
 )
 from data import prepare, project, rotations, digest
 from common.runtime import write_json
@@ -1259,6 +1261,163 @@ def task_sweep(args):
     )
 
 
+@torch.inference_mode()
+def task_fit(args):
+    """Frozen whole-field matches with the same anchored fit as the planar study."""
+    args.output_dir.mkdir(parents=True, exist_ok=False)
+    native, sources, config, classes, images, loader, train, bn_train, val, protocol = task_sources(
+        args
+    )
+    reference = args.parent_run / args.pair
+    old = json.loads((reference / "summary.json").read_text())
+    if not json.loads((reference / "controls.json").read_text())["passed"]:
+        raise ValueError("Original spherical source/matcher controls did not pass")
+    if old["protocol"]["source_sha256"] != protocol["source_sha256"]:
+        raise ValueError("Frozen spherical source checkpoints changed")
+    with np.load(reference / "indices.npz") as ids:
+        for key, value in (("calibration", train), ("bn_training", bn_train), ("validation", val)):
+            np.testing.assert_array_equal(ids[key], value)
+    reference_specs = json.loads((reference / "matching.json").read_text())["1.0"]
+    statistics = collect(sources, images, config["batch_size"], max_depth=2)
+    variants = {
+        "official_fields": reference_specs,
+        "equal_mean": fitted_field_specs(reference_specs, statistics, 0.0),
+        "fit_half": fitted_field_specs(reference_specs, statistics, 0.5),
+        "fit_full": fitted_field_specs(reference_specs, statistics, 1.0),
+    }
+    full = [concatenation_spec(weight(s.linear).shape[0]) for s in sources[0][:-1]]
+    probe = images[:4]
+    for model, staged in zip(native, sources):
+        torch.testing.assert_close(model(probe), staged(probe), atol=3e-4, rtol=3e-4)
+    checks = fitted_field_checks(args.device)
+    write_json(args.output_dir / "controls.json", checks)
+    torch.save(statistics, args.output_dir / "training_moments.pt")
+    write_json(args.output_dir / "maps.json", variants)
+    np.savez(
+        args.output_dir / "indices.npz", calibration=train, bn_training=bn_train, validation=val
+    )
+    protocol.update(
+        reference=str(reference),
+        reference_matching_sha256=digest(reference / "matching.json"),
+        depths=[1, 2],
+        primary_depth=2,
+        relative_ridge=1e-4,
+        strengths=[0.0, 0.5, 1.0],
+        fit="shared common.reconstruction.fit_decoder; raw post-ReLU moments; frozen beta=1 field clusters",
+        fit_code_sha256=digest(ROOT / "common/reconstruction.py"),
+        representation="channel mixing tensor identity on SO(3); complete orientation grids retained",
+        evaluation="Task-aware and official-softmax joint validation accuracy before/after unchanged full-training BN reset; no test data or parameter training",
+    )
+    report, arrays = dict(protocol=protocol, variants={}), {}
+    cases = [("unmerged", 0, full)] + [
+        (f"{name}__depth{depth}", depth, specs)
+        for name, specs in variants.items()
+        for depth in (1, 2)
+    ]
+    directory = args.output_dir / "checkpoints"
+    directory.mkdir()
+    for name, depth, specs in cases:
+        model = (
+            MergedClassifier(sources, specs, depth, "raw", separate_heads=True)
+            .to(args.device)
+            .eval()
+        )
+        model.class_ids = classes
+        numerical = reference_agreement(
+            model(probe),
+            reference_forward(sources, specs, depth, "raw", probe, separate_heads=True),
+        )
+        before, logits, truth = task_evaluate(model, loader, classes, args.device)
+        arrays[f"{name}__before"] = logits
+        arrays["original_digit_labels"] = truth
+        reset = reset_norms(model, training_views(config, args.device, bn_train))
+        assert reset["images"] == len(bn_train)
+        after, logits, _ = task_evaluate(model, loader, classes, args.device)
+        arrays[f"{name}__after"] = logits
+        checkpoint = directory / f"{name}.pt"
+        save_bundle(checkpoint, model, "s2cnn", config["bandwidth"])
+        restored = load_bundle(checkpoint, args.device)
+        torch.testing.assert_close(restored(probe), model(probe), atol=1e-4, rtol=1e-5)
+        if name.startswith("official_fields") or name == "unmerged":
+            key = "unmerged" if depth == 0 else f"beta1__depth{depth}"
+            saved = old["variants"][key]
+            if abs(saved["after"]["mean_task_accuracy"] - after["mean_task_accuracy"]) > 2e-4:
+                raise AssertionError("Failed to reproduce saved spherical baseline")
+        record = dict(
+            depth=depth,
+            before=before,
+            after=after,
+            normalization_reset=reset,
+            compact_vs_reference=numerical,
+            reload_passed=True,
+            parameters=sum(p.numel() for p in model.parameters()),
+            state_bytes=sum(t.numel() * t.element_size() for t in model.state_dict().values()),
+            retained_source_prefixes=False,
+            checkpoint=str(checkpoint),
+        )
+        report["variants"][name] = record
+        write_json(args.output_dir / "summary.json", report)
+        np.savez_compressed(args.output_dir / "predictions.npz", **arrays)
+        print(name, json.dumps(record), flush=True)
+        del model, restored
+    write_json(
+        args.output_dir / "complete.json",
+        dict(variants=len(cases), controls_passed=True, test_evaluated=False),
+    )
+
+
+def task_fit_report(args):
+    """Read the two frozen cross-task fit runs without launching model inference."""
+    import statistics
+
+    output = args.output_dir or args.parent_run / "summary"
+    output.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for pair in ("cross23", "cross32"):
+        directory = args.parent_run / pair
+        if not json.loads((directory / "complete.json").read_text())["controls_passed"]:
+            raise ValueError("Incomplete spherical fitted-map run")
+        summary = json.loads((directory / "summary.json").read_text())
+        for name, row in summary["variants"].items():
+            rows.append(dict(pair=pair, method=name, **row))
+    means = []
+    lines = [
+        "# Whole-field spherical reconstruction fits",
+        "",
+        "Two cross-task seed pairs; complete SO(3) fields; frozen beta=1 matches, relative ridge 1e-4, strengths 0/.5/1. Validation only, no source training. Metrics below follow full-training BN reset.",
+        "",
+        "| Method | Task A | Task B | Task mean +/- SD | Joint |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for method in sorted({r["method"] for r in rows}):
+        values = [r for r in rows if r["method"] == method]
+        if len(values) != 2 or not all(r["reload_passed"] for r in values):
+            raise ValueError("Unequal spherical fit coverage or failed reload")
+        scores = [r["after"]["mean_task_accuracy"] for r in values]
+        entry = dict(
+            method=method,
+            mean_task_accuracy=statistics.mean(scores),
+            sd=statistics.stdev(scores),
+            task_a_accuracy=statistics.mean(
+                r["after"]["per_task"][0]["rotated_accuracy"] for r in values
+            ),
+            task_b_accuracy=statistics.mean(
+                r["after"]["per_task"][1]["rotated_accuracy"] for r in values
+            ),
+            joint_accuracy=statistics.mean(
+                r["after"]["zipit_joint_rotated_accuracy"] for r in values
+            ),
+        )
+        means.append(entry)
+        lines.append(
+            f"| {method} | {100*entry['task_a_accuracy']:.2f}% | {100*entry['task_b_accuracy']:.2f}% | {100*entry['mean_task_accuracy']:.2f} +/- {100*entry['sd']:.2f}% | {100*entry['joint_accuracy']:.2f}% |"
+        )
+    write_json(output / "results.json", rows)
+    write_json(output / "summary.json", dict(summary=means, seed_pairs=2, test_evaluated=False))
+    (output / "report.md").write_text("\n".join(lines) + "\n")
+    write_json(output / "complete.json", dict(rows=len(rows), pairs=2, test_evaluated=False))
+
+
 def task_report(args):
     """Recompute ZipIt metrics from saved logits; no inference or fitting."""
     import csv
@@ -1409,7 +1568,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("setup", "check", "controls", "sweep", "trace", "task-sweep", "task-report"),
+        choices=(
+            "setup",
+            "check",
+            "controls",
+            "sweep",
+            "trace",
+            "task-sweep",
+            "task-report",
+            "fit-check",
+            "task-fit",
+            "task-fit-report",
+        ),
     )
     parser.add_argument(
         "--parent-run",
@@ -1446,6 +1616,14 @@ def main():
         print(json.dumps(official()[1], indent=2))
     elif args.command == "task-report":
         task_report(args)
+    elif args.command == "task-fit-report":
+        task_fit_report(args)
+    elif args.command == "fit-check":
+        result = fitted_field_checks(args.device)
+        if args.output_dir is not None:
+            args.output_dir.mkdir(parents=True, exist_ok=False)
+            write_json(args.output_dir / "checks.json", result)
+        print(json.dumps(result), flush=True)
     elif args.command == "check":
         print(json.dumps(conformance_checks(args.device), indent=2))
     else:
@@ -1454,9 +1632,13 @@ def main():
         args.calibration_examples = args.calibration_examples or (
             256 if args.command in ("controls", "trace") else 1024
         )
-        {"controls": controls, "sweep": sweep, "trace": duplicate_trace, "task-sweep": task_sweep}[
-            args.command
-        ](args)
+        {
+            "controls": controls,
+            "sweep": sweep,
+            "trace": duplicate_trace,
+            "task-sweep": task_sweep,
+            "task-fit": task_fit,
+        }[args.command](args)
 
 
 if __name__ == "__main__":

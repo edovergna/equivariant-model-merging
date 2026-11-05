@@ -1,0 +1,113 @@
+# Frozen fitted-map transfer — 2026-11-05
+
+The user authorized the first two transfer steps: existing C4 MNIST/Fashion
+checkpoints, followed by the separately trained spherical CNN. No source
+training or residual CNN is included. The target remains useful accuracy
+comparable to ZipIt with the appropriate equivariance preserved.
+
+## Planar C4 transfer
+
+Reuse the five independent pairs for each dataset, the exact saved mixed-Ward
+partitions and natural-source training moments, and two shared convolutions.
+Compare reproduced equal averaging, half fit and full fit. Relative ridge
+remains 1e-4; strengths remain .5 and 1. Output actions, widths, source/task
+heads, BN affine initialization and the 4,096-image reset policy are fixed.
+Original scalar ZipIt and unmerged source scores appear in each final table.
+The scalar-Ward control is included only if it already exists; none is
+invented for the older C4 runs.
+
+The original MNIST run has an older directory layout and pair 1 includes
+projection-only diagnostics. Input resolution handles those paths explicitly;
+the reproduced-control check selects actual shared-prefix rows. Source
+checkpoints and all earlier results remain unchanged.
+
+Outputs: `results/stage1/{disjoint_c4,fashion_c4}/fitted_maps/` with per-pair
+maps, predictions, strict-reload checks and protocols. Each dataset's summary
+is `fitted_maps/summary/report.md`. One gate pair precedes the other four,
+with a CPU summary after successful completion.
+
+## Spherical architecture transfer
+
+Reuse the four S2CNN separate-task specialists and the two existing cross-task
+pairs: digits0_4 seed 2 + digits5_9 seed 3 (`cross23`), and the reverse seeds
+(`cross32`). These pairs use disjoint checkpoints, but two pairs support only
+an exploratory architecture-transfer result.
+
+Freeze the beta=1 whole-field matches from
+`results/spherical_mnist/merging/task_sweeps/job_28651430/`. The source hashes,
+1,024 training calibration image IDs, all BN-reset IDs and validation IDs
+must reproduce the old protocol. Existing pinned-matcher conformance and
+duplicate-recovery controls are reused only after those identities pass.
+
+Fit coefficients between complete SO(3) fields, shared over every orientation:
+
+    y_k(h) = sum_s M[k,s] x_s(h),
+    reconstructed_x_s(h) = sum_k U[s,k] y_k(h).
+
+The matrices act on channels, while rotations act on the separate group
+coordinate h, so these maps commute with every SO(3) action. No orientation
+coordinates are removed, aligned by interpolation or treated as a finite
+permutation group. This preserves the existing group-grid/bandwidth and
+native spherical kernel families. It is a narrower map family than the
+general finite-group kernels used for D4, but extends equal field averaging.
+
+The same `common.reconstruction.fit_decoder` implements the anchored residual
+regression for both planar and spherical runs. It uses raw post-activation
+second moments, relative ridge 1e-4 and the same two strengths. For spherical
+whole-field mixing every channel matrix is admissible, so no group averaging
+of the channel moment is required. Haar-weighted observations retain the
+upstream spherical sampling convention.
+
+Per seed pair, evaluate two shared convolutional stages as the primary depth,
+plus one shared stage as a diagnostic. At each depth compare the frozen
+official whole-field coefficients (including their epsilon), exact equal
+means, half fit and full fit. Add the unmerged pair once: nine models per
+pair, eighteen total. This spherical baseline is the pinned official matcher
+on complete fields, not unconstrained scalar matching over orientation bins.
+
+The first two convolution stages have no BatchNorm; retained suffix BN affine
+parameters stay at their source values. As in the existing spherical study,
+reset BN using the entire 55,000-image training union, with identical fixed
+Haar rotations/order per model. Report both original-stat and reset-stat
+scores. There is no gradient training, fitted output-head calibration, held-out
+test evaluation, or validation-based choice of strengths.
+
+Dense field transport is applied to native S2/SO3 kernel channel axes with the
+existing scaling-aware adapter. The prefix executes once; source tails and
+heads remain separate. The spherical adapter retains explicit field decoding
+at the partial boundary, unlike the planar adapter's absorbed boundary U.
+Report parameter and state-byte counts separately. No runtime gain is assumed.
+
+Controls cover general spectral SO(3) commutation for M and U, compact native
+execution versus literal source operations, fixed output widths and strict
+bundle reload. Numerical rotation/truncation and nonlinear aliasing errors
+belong to the native spherical model; planar 1e-12 invariance tolerances do
+not transfer. Paired-view consistency is reported without calling it an exact
+SO(3) equivariance certificate.
+
+A GPU field-map check gates the two cross-task jobs. A CPU report follows
+both. Output root:
+`results/spherical_mnist/merging/fitted_fields/transfer_20261105/`.
+Per-pair `summary.json`, `predictions.npz`, `maps.json`, training moments,
+indices and checkpoints are preserved; final report is `summary/report.md`.
+
+## Preflight and submission record
+
+The original and shared fit implementations produce identical coefficients on
+the same platform for the previous sixty D4 fits. Comparisons to saved jobs
+also allow floating-point platform/thread variation. Forty C4 fits are checked
+on saved training moments without inspecting new validation predictions.
+Calibration receipt and submission metadata:
+`results/stage1/fitted_transfer_20261105/`.
+
+The spherical CPU controls and a full tiny task-fit/report integration fixture
+pass, including real native kernels, BN reset and bundle reload. Metrics/data
+lookup are stubbed in the integration fixture, so its scores are not results.
+No idle job monitoring is performed after submission.
+
+Preflight completed: 19 orbit/map tests, 13 task tests and 2 spherical tests
+passed. All forty C4 maps fit successfully. On the same platform the shared
+helper reproduces the original implementation exactly on all sixty D4 maps;
+maximum difference from the saved GPU-job decoder files is 7.92e-15.
+Spherical CPU map commutators are at most 3.58e-7. These are mathematical and
+execution checks, not new validation-performance results.

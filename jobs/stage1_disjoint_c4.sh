@@ -37,18 +37,13 @@ elif [[ "${STUDY_STAGE}" == benchmark ]]; then
 elif [[ "${STUDY_STAGE}" == fit-reconstruction ]]; then
     python -m unittest discover -s tests -p 'test_orbit_merging.py' -v
     REPLICATE="${SLURM_ARRAY_TASK_ID:?}"
-    python -m experiments.mnist.task_study diagnose \
+    python -m experiments.mnist.task_study fit-pair \
         --config "${STUDY_CONFIG}" --replicates "${REPLICATE}" \
-        --orbit-replication --orbit-depths 2 \
-        --ward-methods orbit_ward_mixed orbit_fit_half orbit_fit_full \
-        --orbit-reference "${STUDY_ROOT}/reconstruction/pair_${REPLICATE}" \
-        --baseline-dir "${STUDY_ROOT}/merging/pair_${REPLICATE}" \
-        --source-dir "${STUDY_ROOT}/sources" \
+        --study-root "${STUDY_ROOT}" \
         --output-dir "${STUDY_ROOT}/fitted_maps/pair_${REPLICATE}" --device cuda
 elif [[ "${STUDY_STAGE}" == summarize-fitted ]]; then
     python -m experiments.mnist.task_study summarize-fitted \
         --config "${STUDY_CONFIG}" --study-root "${STUDY_ROOT}" \
-        --input-dirs "${STUDY_ROOT}"/fitted_maps/pair_{0..14} \
         --output-dir "${STUDY_ROOT}/fitted_maps/summary"
 elif [[ "${STUDY_STAGE}" == scalar-ward ]]; then
     python -m unittest discover -s tests -p 'test_orbit_merging.py' -v

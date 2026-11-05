@@ -25,6 +25,15 @@ and actual compactness are separate checks.
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## Frozen fitted-map transfer — 2026-11-05
+
+Authorized: reuse all five pairs each of C4 MNIST and C4 Fashion-MNIST, then
+the two existing cross-task spherical S2CNN pairs. Keep the same anchored fit,
+ridge 1e-4 and strengths .5/1. Planar runs share two convolutions and freeze
+mixed actions; spherical runs share one/two stages and mix whole fields
+identically across orientations. No source/residual training. Details, controls
+and outputs: [transfer protocol](docs/fitted-map-transfer.md).
+
 ## Fitted equivariant maps complete — 2026-11-05
 
 All corrected jobs completed: gate 28893678, pairs 1–14 under 28893681,

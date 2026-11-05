@@ -875,8 +875,8 @@ def fit_equivariant_decoder(record, reference, group_name, strength=1.0, ridge=1
     Thus M0 D=I, D intertwines the SAME output action, and M=D^dagger.
     This fits residual reconstruction, not task labels or network parameters.
     """
-    if not 0 <= strength <= 1 or ridge <= 0:
-        raise ValueError("Require strength in [0,1] and positive relative ridge")
+    from common.reconstruction import fit_decoder, reconstruction_error
+
     group = planar_group(group_name)
     u0 = reference.unmerge.double().cpu()
     actions = quotient_actions(u0, group_name)
@@ -888,38 +888,21 @@ def fit_equivariant_decoder(record, reference, group_name, strength=1.0, ridge=1
     offsets = group.order * torch.arange(n // group.order)[:, None]
     pulls = [(offsets + group.left_action_indices(g)).flatten() for g in range(group.order)]
     q = sum(q_raw[p][:, p] for p in pulls) / group.order
-    gram = m0 @ q @ m0.T
-    penalty = ridge * float(gram.trace() / k)
-    penalty = max(penalty, 1e-12)
-    cross = (torch.eye(n) - u0 @ m0) @ q @ m0.T
-    correction = torch.linalg.solve(gram + penalty * torch.eye(k), cross.T).T
-    u = u0 + strength * correction
-    m = torch.linalg.pinv(u, rtol=1e-12)
-    torch.testing.assert_close(m0 @ u, torch.eye(k, dtype=torch.float64), atol=1e-8, rtol=1e-8)
-
-    def error(moment, encoder, decoder):
-        residual = torch.eye(n) - decoder @ encoder
-        return float(
-            (residual @ moment @ residual.T).trace().clamp_min(0) / moment.trace().clamp_min(1e-30)
-        )
-
-    before, after = error(q, m0, u0), error(q, m, u)
-    if after > before + 1e-8:
-        raise AssertionError("Fitted subspace worsened group-averaged reconstruction")
+    m, u, fitted = fit_decoder(q, u0, strength, ridge)
     checks = dense_map_checks(m.float(), u.float(), actions, group_name)
     metadata = dict(
         matcher="anchored equivariant residual regression",
         strength=strength,
         relative_ridge=ridge,
-        absolute_ridge=penalty,
+        absolute_ridge=fitted["absolute_ridge"],
         output_action="frozen mixed Ward",
         objective="uncentered raw-activation reconstruction; group-averaged second moments",
-        baseline_group_reconstruction_mse_ratio=before,
-        fitted_group_reconstruction_mse_ratio=after,
-        baseline_raw_reconstruction_mse_ratio=error(q_raw, m0, u0),
-        fitted_raw_reconstruction_mse_ratio=error(q_raw, m, u),
-        anchored_decoder_mse_ratio=error(q, m0, u),
-        decoder_condition_number=float(torch.linalg.cond(u)),
+        baseline_group_reconstruction_mse_ratio=fitted["baseline_reconstruction_mse_ratio"],
+        fitted_group_reconstruction_mse_ratio=fitted["fitted_reconstruction_mse_ratio"],
+        baseline_raw_reconstruction_mse_ratio=reconstruction_error(q_raw, m0, u0),
+        fitted_raw_reconstruction_mse_ratio=reconstruction_error(q_raw, m, u),
+        anchored_decoder_mse_ratio=fitted["anchored_decoder_mse_ratio"],
+        decoder_condition_number=fitted["decoder_condition_number"],
         moment_symmetrization_relative_norm=float(
             (q - q_raw).norm() / q_raw.norm().clamp_min(1e-30)
         ),
@@ -1282,6 +1265,9 @@ def diagnose(
         ),
         test_evaluated=False,
         code_sha256=study.checkpoint_sha256(Path(__file__).resolve()),
+        reconstruction_code_sha256=(
+            study.checkpoint_sha256(study.ROOT / "common/reconstruction.py") if fitted else None
+        ),
     )
     write_json(output / "protocol.json", protocol)
     torch.save(
@@ -1424,7 +1410,9 @@ def diagnose(
                 saved = next(
                     r
                     for r in saved_rows
-                    if r["method"] == method and r["prefix_depth"] == row["prefix_depth"]
+                    if r["method"] == method
+                    and r["prefix_depth"] == row["prefix_depth"]
+                    and r["kind"] == "shared"
                 )
                 if abs(saved["mean_task_accuracy"] - row["mean_task_accuracy"]) > 2e-4:
                     raise AssertionError("Failed to reproduce frozen mixed control")
@@ -1467,6 +1455,29 @@ def diagnose(
     write_json(output / "complete.json", dict(rows=len(results), test_evaluated=False))
 
 
+def fitted_pair_inputs(study_root, pair):
+    """Resolve saved inputs across the original MNIST and newer study layouts."""
+    baselines = [
+        study_root / "merging" / f"pair_{pair}",
+        (
+            study_root / "merging"
+            if pair == 0
+            else study_root / "merging_5pairs/pair_runs" / f"pair_{pair}"
+        ),
+    ]
+    references = [
+        study_root / "reconstruction" / f"pair_{pair}",
+        (
+            study_root / "weak_pair_orbits"
+            if pair == 1
+            else study_root / "orbit_replication" / f"pair_{pair}"
+        ),
+    ]
+    baseline = next((p for p in baselines if (p / "protocol.json").exists()), baselines[0])
+    reference = next((p for p in references if (p / "protocol.json").exists()), references[0])
+    return baseline, reference
+
+
 def summarize_fitted_maps(config, study_root, directories, output, replicates):
     """Aggregate the prespecified dense-map experiment and saved scalar controls."""
     import json
@@ -1491,10 +1502,9 @@ def summarize_fitted_maps(config, study_root, directories, output, replicates):
             raise ValueError("Fitted merge protocol differs")
         from experiments.mnist.run import checkpoint_sha256
 
-        reference_path = study_root / "reconstruction" / f"pair_{pair}"
+        baseline, reference_path = fitted_pair_inputs(study_root, pair)
         if checkpoint_sha256(reference_path / "maps.pt") != protocol["reference_maps_sha256"]:
             raise ValueError("Frozen reference maps changed after fitting")
-        baseline = study_root / "merging" / f"pair_{pair}"
         base_protocol = json.loads((baseline / "protocol.json").read_text())
         sources = json.loads((baseline / f"pair_{pair}" / "sources.json").read_text())
         if protocol["calibration_indices"] != base_protocol["calibration_indices"] or [
@@ -1509,26 +1519,23 @@ def summarize_fitted_maps(config, study_root, directories, output, replicates):
         if any(not r["strict_reload_passed"] or r["retained_source_prefixes"] for r in values):
             raise ValueError("Expected strict-reloaded actual shared models")
         rows.extend(dict(r, replicate=pair) for r in values)
-        baseline = study_root / "merging" / f"pair_{pair}"
         original = json.loads((baseline / "results.json").read_text())
         for candidate in ("unmerged_pair", "official_scalar_beta1.0_depth2"):
             rows.append(next(r for r in original if r["candidate"] == candidate))
-        scalar = (
-            study_root
-            / ("scalar_ward" if pair < 5 else "reconstruction")
-            / f"pair_{pair}"
-            / "results.json"
-        )
-        rows.append(
-            dict(
-                next(
-                    r
-                    for r in json.loads(scalar.read_text())
-                    if r["method"] == "ward_scalar" and r["prefix_depth"] == 2
-                ),
-                replicate=pair,
-            )
-        )
+        for scalar in (
+            study_root / "scalar_ward" / f"pair_{pair}" / "results.json",
+            reference_path / "results.json",
+        ):
+            if not scalar.exists():
+                continue
+            values = [
+                r
+                for r in json.loads(scalar.read_text())
+                if r["method"] == "ward_scalar" and r["prefix_depth"] == 2
+            ]
+            if values:
+                rows.append(dict(values[0], replicate=pair))
+                break
         seen.add(pair)
     if seen != set(replicates):
         raise ValueError("Missing fitted source pair")
@@ -1588,7 +1595,7 @@ def summarize_fitted_maps(config, study_root, directories, output, replicates):
     lines = [
         "# Fixed-action dense reconstruction maps",
         "",
-        "D4 Fashion-MNIST; two shared convolutions; validation only. Sources, widths, output actions and BN affine initialization are fixed. No gradient training or validation tuning.",
+        f"{config['training'].get('group', 'C4')} {config['training'].get('dataset', 'mnist')}; two shared convolutions; validation only. Sources, widths, output actions and BN affine initialization are fixed. No gradient training or validation tuning.",
         "",
         "| Method | Task A | Task B | Task mean +/- SD | Joint +/- SD | Max invariance MSE |",
         "|---|---:|---:|---:|---:|---:|",

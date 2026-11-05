@@ -5,6 +5,10 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
+The frozen fitted-map rule is now being transferred to existing C4 MNIST,
+C4 Fashion-MNIST and spherical SO(3) CNN checkpoints, with no source retraining.
+See [the transfer design and outputs](docs/fitted-map-transfer.md).
+
 ## Latest: fitted equivariant maps, 15 D4 pairs
 
 At two shared convolutions, fitting dense equivariant decoder maps improves

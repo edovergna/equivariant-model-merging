@@ -10,7 +10,8 @@
 set -euo pipefail
 REPO_DIR="${SLURM_SUBMIT_DIR:?Submit from repository root}"
 PHASE="${SPHERICAL_MERGE_PHASE:-official-controls}"
-if [[ "${PHASE}" == task-sweep ]]; then
+FIT_ROOT="${SPHERICAL_FIT_ROOT:-results/spherical_mnist/merging/fitted_fields/transfer_20261105}"
+if [[ "${PHASE}" == task-sweep || "${PHASE}" == task-fit ]]; then
     FAMILY=s2cnn
     case "${SLURM_ARRAY_TASK_ID}" in
         0) PAIR=cross23 ;;
@@ -39,6 +40,19 @@ SPHERICAL_CUDA_LIBS="$(python -c "import glob,site; print(':'.join(glob.glob(sit
 export LD_LIBRARY_PATH="${SPHERICAL_CUDA_LIBS}:${LD_LIBRARY_PATH:-}"
 python scripts/setup_spherical_mnist.py --check
 case "${PHASE}" in
+    fit-check)
+        python experiments/spherical_mnist/zipit_protocol.py fit-check --device cuda \
+            --output-dir "${FIT_ROOT}/gpu_check_${SLURM_JOB_ID}" "$@"
+        ;;
+    task-fit)
+        python experiments/spherical_mnist/zipit_protocol.py task-fit --family s2cnn \
+            --matching-policy constant-fallback --pair "${PAIR}" --depths 1 2 --betas 1 \
+            --output-dir "${FIT_ROOT}/${PAIR}" "$@"
+        ;;
+    task-fit-report)
+        python experiments/spherical_mnist/zipit_protocol.py task-fit-report --device cpu \
+            --parent-run "${FIT_ROOT}" --output-dir "${FIT_ROOT}/summary" "$@"
+        ;;
     task-sweep)
         python experiments/spherical_mnist/zipit_protocol.py task-sweep --family s2cnn \
             --matching-policy constant-fallback --pair "${PAIR}" \

@@ -1358,6 +1358,7 @@ def main():
             "diagnose",
             "benchmark",
             "audit-maps",
+            "fit-pair",
             "summarize-fitted",
             "smoke",
         ),
@@ -1432,11 +1433,34 @@ def main():
     config = load_config(args.config)
     replicates = selected_replicates(config, args.replicates)
     if args.command == "summarize-fitted":
-        if args.study_root is None or not args.input_dirs:
-            parser.error("summarize-fitted requires --study-root and --input-dirs")
+        if args.study_root is None:
+            parser.error("summarize-fitted requires --study-root")
         from experiments.mnist.orbit_merging import summarize_fitted_maps
 
-        summarize_fitted_maps(config, args.study_root, args.input_dirs, args.output_dir, replicates)
+        directories = args.input_dirs or [
+            args.study_root / "fitted_maps" / f"pair_{r}" for r in replicates
+        ]
+        summarize_fitted_maps(config, args.study_root, directories, args.output_dir, replicates)
+        return
+    if args.command == "fit-pair":
+        if args.study_root is None or len(replicates) != 1:
+            parser.error("fit-pair requires --study-root and one --replicates ID")
+        from experiments.mnist.orbit_merging import diagnose, fitted_pair_inputs
+
+        baseline, reference = fitted_pair_inputs(args.study_root, replicates[0])
+        diagnose(
+            config,
+            args.study_root / "sources",
+            baseline,
+            args.output_dir,
+            args.data_root,
+            select_device(args.device),
+            replicates[0],
+            replication=True,
+            depths=[2],
+            reference=reference,
+            ward_methods=["orbit_ward_mixed", "orbit_fit_half", "orbit_fit_full"],
+        )
         return
     if args.command == "audit-maps":
         if args.study_root is None:
