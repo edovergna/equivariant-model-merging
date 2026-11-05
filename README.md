@@ -19,6 +19,9 @@ GPU arrays **28924135/28924137 completed**, reproducing all original input
 controls. Output-based matching improves scalar block merges but gives mixed
 or worse equivariant results and worsens every stem-only row; it is not a
 general fix. Structured symmetry remains numerical.
+The preferred follow-up now keeps six canonical regular C4 fields at both
+shared interfaces, while permitting dense fitted group-convolution blocks in M.
+Mixed orbits remain an ablation; source training and widths stay fixed.
 [First residual merge protocol](docs/residual-first-merge.md). Five-pair replication remains unsubmitted.
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 

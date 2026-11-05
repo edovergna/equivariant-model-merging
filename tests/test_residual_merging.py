@@ -13,6 +13,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from common.runtime import inference_flops, save_checkpoint
 from common.zipit_reference import official, audit_resnet_transport
 from experiments.mnist.orbit_merging import quotient_actions
+from experiments.mnist.zipit import ZipMap
 from experiments.mnist.residual import build_residual_model
 from experiments.mnist.residual_merging import (
     ResidualPrefixMerge,
@@ -21,6 +22,9 @@ from experiments.mnist.residual_merging import (
     control_maps,
     hidden_equivariance,
     make_maps,
+    canonical_regular_map,
+    regular_actions,
+    regular_map_audit,
     scalar_norm,
     structural_checks,
     transport_conv,
@@ -128,6 +132,39 @@ class ResidualMergingTests(unittest.TestCase):
             expected = self.sources[0].blocks[1].relu1(self.sources[0].blocks[1].bn1(first))
             torch.testing.assert_close(observed[0], expected, atol=0, rtol=0)
         handle.remove()
+
+    def test_regular_output_coordinates_are_canonical_not_just_isomorphic(self):
+        mapping = control_maps(4)[0]
+        shuffled = torch.tensor([2, 0, 3, 1])
+        moved = ZipMap(mapping.merge[shuffled], mapping.unmerge[:, shuffled], {})
+        canonical = canonical_regular_map(moved)
+        torch.testing.assert_close(quotient_actions(canonical.unmerge, "C4"), regular_actions(4), atol=0, rtol=0)
+        torch.testing.assert_close(canonical.unmerge @ canonical.merge,
+                                   mapping.unmerge @ mapping.merge, atol=0, rtol=0)
+        u = torch.tensor([[1.,0.],[0.,1.],[1.,0.],[0.,1.]]).repeat(2,1)
+        with self.assertRaisesRegex(ValueError, "four-coordinate"):
+            canonical_regular_map(ZipMap((u/u.sum(0)).T, u, {}))
+
+    def test_regular_fits_keep_group_action_and_allow_multiple_phase_coefficients(self):
+        torch.manual_seed(274)
+        observations = torch.randn(200, 8, dtype=torch.float64)
+        record = dict(sum=observations.sum(0), product=observations.T @ observations, count=200)
+        variants, actions = make_maps([record, record], dict(alpha=.3, beta=1., relative_ridge=1e-4), regular_only=True)
+        for action in actions:
+            torch.testing.assert_close(action, regular_actions(4), atol=0, rtol=0)
+        for method in ("equal_mean", "fit_half", "fit_full"):
+            for mapping in variants[method]:
+                audit = regular_map_audit(mapping)
+                self.assertEqual(audit["output_orbit_sizes"], [4])
+                self.assertLess(audit["merge_identity_row_max_error"], 2e-6)
+                if method != "equal_mean":
+                    self.assertGreater(audit["merge_multiphase_blocks"], 0)
+            model = ResidualPrefixMerge(self.sources, variants[method], actions=actions,
+                                        normalization_maps=variants["equal_mean"]).eval()
+            self.assertEqual(model.block.bn1.banks['4'].num_features, 1)
+            self.assertEqual(model.block.bn2.banks['4'].num_features, 1)
+            with torch.inference_mode():
+                self.assertLess(hidden_equivariance(model, self.images[:2])["relative_rms"], 2e-5)
 
     def test_flops_include_decoders_and_skip_but_remove_source_prefixes(self):
         maps = control_maps(4)

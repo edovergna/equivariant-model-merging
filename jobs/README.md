@@ -40,6 +40,16 @@ Both input-control reproductions and frozen-hidden-map/statistics checks pass.
 No source training is performed. Nested `input/` and `output/` results and a
 combined report are written under the stage's dataset-specific output root.
 
+`RESIDUAL_STAGE=check-regular` and `merge-regular` compare mixed output
+actions with the original canonical regular representation. Set
+`RESIDUAL_REFERENCE_TAG=20261105T145341Z` to reuse the completed location
+comparison's cached statistics and a fresh `RESIDUAL_RUN_TAG`. Array 0–1
+is MNIST/Fashion. Both locations, both sharing boundaries and equal/half/full
+fits are compared; regular outputs are enforced at both interfaces. GPU
+integration must succeed before full comparison submission can start.
+Cached mixed results are joined, and scalar/source prediction controls are
+reproduced. No source training is performed.
+
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 
 See [the frozen protocol](../docs/fitted-map-transfer.md). For C4, reuse stages

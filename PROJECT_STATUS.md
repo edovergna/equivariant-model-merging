@@ -25,6 +25,30 @@ and actual compactness are separate checks.
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## Preserve regular representations with dense equivariant maps — prepared
+
+The user's preferred next construction preserves exactly the representation
+of one original specialist: six regular C4 fields (24 channels), from twelve
+concatenated regular fields. Enforce this at BOTH stream and branch-hidden
+interfaces, explicitly canonicalizing group coordinates and checking every
+group action. Smaller mixed output orbits are retained only as an ablation.
+The half/full fits keep the relaxed coefficient family from the meeting notes:
+M and U have general real right-group-convolution blocks, not just one
+selected phase or a scalar identity. Check identity-row weight sharing as
+well as full intertwiners and rank. Source normalization sets remain regular.
+
+Compare both previously tested matching locations against their cached mixed
+results, with bitwise identical cached source statistics, widths, source
+checkpoints and calibration budgets. Rematch both interfaces under regular
+output constraints, then apply the same half/full fitting. No new source
+training, seeds or hyperparameter changes. Scalar/source controls must
+reproduce their saved predictions; convolution/matrix-product FLOPs stay fixed.
+Fourteen tests and the trained-MNIST CPU integration gate pass at both sites;
+all regular maps have six four-coordinate orbits and fitted M has multiple
+phase coefficients in all 72 field-pair blocks. The full comparison is
+prepared; no untied-map experiment is submitted.
+[Representation-preserving protocol](docs/residual-first-merge.md#preserve-regular-representations-while-relaxing-the-coefficients-of-m).
+
 ## Residual stream-location comparison completed
 
 The full pinned official ResNet-20 graph engine agrees with our convolution/BN

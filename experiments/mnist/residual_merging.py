@@ -294,9 +294,50 @@ def collect_statistics(sources, loader, device, examples, samples_per_batch=512,
     return records
 
 
-def make_maps(records, settings):
+def canonical_regular_map(mapping):
+    """Order every free output orbit as G, giving exactly I_fields x rho_reg."""
+    actions = quotient_actions(mapping.unmerge, "C4")
+    orbits = action_orbits(actions)
+    if any(len(orbit) != 4 for orbit in orbits):
+        raise ValueError("Canonical regular output requires only four-coordinate orbits")
+    order = torch.tensor([int(actions[g, :, min(orbit)].argmax())
+                          for orbit in orbits for g in range(4)], dtype=torch.long)
+    if len(set(order.tolist())) != len(order):
+        raise AssertionError("Regular orbit enumeration is not a coordinate permutation")
+    result = ZipMap(mapping.merge.index_select(0, order), mapping.unmerge.index_select(1, order),
+                    dict(mapping.metadata, output_action="canonical regular C4",
+                         canonical_output_order=order.tolist()))
+    torch.testing.assert_close(quotient_actions(result.unmerge, "C4"), regular_actions(len(order)),
+                               atol=0, rtol=0)
+    return result
+
+
+def regular_map_audit(mapping):
+    """Check full intertwiners and identity-row weight sharing for every 4x4 block."""
+    m, u = mapping.merge, mapping.unmerge
+    checks = dense_map_checks(m, u, regular_actions(len(m)), "C4")
+    group = planar_group("C4")
+    for name, matrix in (("merge", m), ("unmerge", u)):
+        blocks = matrix.reshape(matrix.shape[0] // 4, 4, matrix.shape[1] // 4, 4)
+        first_rows = blocks[:, 0]
+        error = max(float((blocks[:, g] - first_rows.index_select(-1, group.left_action_indices(g))).abs().max())
+                    for g in range(4))
+        if error > 2e-6:
+            raise AssertionError(f"{name} violates regular identity-row weight sharing")
+        checks[f"{name}_identity_row_max_error"] = error
+        checks[f"{name}_multiphase_blocks"] = int(((first_rows.abs() > 1e-7).sum(-1) > 1).sum())
+        checks[f"{name}_active_blocks"] = int((first_rows.abs().amax(-1) > 1e-7).sum())
+    return dict(checks, output_fields=len(m) // 4, output_orbit_sizes=[4] * (len(m) // 4),
+                output_representation="exact canonical I_fields tensor rho_regular",
+                coefficient_family="arbitrary real right-group-convolution blocks; identity row determines remaining rows")
+
+
+def make_maps(records, settings, regular_only=False):
     scalar = study.make_maps(records, "official_scalar", settings["alpha"], settings["beta"])
-    equal = [orbit_ward(study.similarities(r)[0], len(r["sum"]) // 2) for r in records]
+    equal = [orbit_ward(study.similarities(r)[0], len(r["sum"]) // 2, regular_only=regular_only)
+             for r in records]
+    if regular_only:
+        equal = [canonical_regular_map(mapping) for mapping in equal]
     actions = [quotient_actions(mapping.unmerge, "C4") for mapping in equal]
     variants = dict(official_scalar=scalar, equal_mean=equal)
     for name, strength in (("fit_half", 0.5), ("fit_full", 1.0)):
@@ -308,6 +349,9 @@ def make_maps(records, settings):
         if method != "official_scalar":
             for mapping, action in zip(maps, actions):
                 dense_map_checks(mapping.merge, mapping.unmerge, action, "C4")
+                if regular_only:
+                    mapping.metadata["output_action"] = "canonical regular C4"
+                    mapping.metadata["regular_audit"] = regular_map_audit(mapping)
     return variants, actions
 
 
@@ -422,7 +466,9 @@ def inputs(config, source, root, device):
 
 
 def run(config, source, output, root, device, check_only=False,
-        stream_location="input", reference=None):
+        stream_location="input", reference=None, regular_only=False):
+    if regular_only and reference is None:
+        raise ValueError("Regular representation comparison requires frozen reference statistics")
     if output.exists():
         raise FileExistsError(f"Choose a fresh residual merge directory: {output}")
     output.mkdir(parents=True)
@@ -447,10 +493,12 @@ def run(config, source, output, root, device, check_only=False,
                 hidden="blocks.0.relu2",
             ),
             stream_matching_location=stream_location,
+            output_representation="canonical regular" if regular_only else "mixed permutation orbits",
             reference=str(reference.resolve()) if reference is not None else None,
+            cached_statistics_sha256=(checkpoint_sha256(reference / "activation_statistics.pt") if regular_only else None),
             statistics="same natural-source post-BN/ReLU samples, all C4 actions, FP64 moments; 512 spatial samples per batch/action",
             adapter="one shared stem and optional identity block; actual skip M U; explicit decoder BEFORE suffix BN/ReLU",
-            fitting="frozen mixed Ward actions and BN affine initialization; raw-moment anchored regression; no labels or gradients",
+            fitting="frozen Ward output actions and equal-mean BN affine initialization; raw-moment anchored regression; no labels or gradients",
             test_evaluated=False,
             check_only=check_only,
             implementation_sha256={
@@ -458,7 +506,7 @@ def run(config, source, output, root, device, check_only=False,
                 for p in (
                     Path(__file__).resolve(),
                     ROOT / "common/reconstruction.py",
-                ROOT / "common/zipit_reference.py",
+                    ROOT / "common/zipit_reference.py",
                     ROOT / "experiments/mnist/orbit_merging.py",
                     ROOT / "experiments/mnist/task_study.py",
                 )
@@ -470,11 +518,11 @@ def run(config, source, output, root, device, check_only=False,
         if check_only
         else config["merging"]["calibration_examples"]
     )
-    statistics = collect_statistics(
-        sources, cal, device, count, config["merging"]["samples_per_batch"], stream_location,
-    )
+    statistics = (torch.load(reference / "activation_statistics.pt", weights_only=True)
+                  if regular_only else collect_statistics(
+                      sources, cal, device, count, config["merging"]["samples_per_batch"], stream_location))
     torch.save(statistics, output / "activation_statistics.pt")
-    variants, actions = make_maps(statistics, config["merging"])
+    variants, actions = make_maps(statistics, config["merging"], regular_only)
     reference_rows = None
     if reference is not None:
         old = json.loads((reference / "protocol.json").read_text())
@@ -496,7 +544,17 @@ def run(config, source, output, root, device, check_only=False,
                 for key in ("sum", "product"):
                     torch.testing.assert_close(statistics[index][key], old_stats[index][key],
                                                atol=1e-6, rtol=1e-6)
-        if stream_location == "input":
+        if regular_only:
+            if old.get("stream_matching_location", "input") != stream_location:
+                raise ValueError("Cached statistics come from a different matching location")
+            variants["official_scalar"] = frozen["official_scalar"]
+            reference_rows = {r["label"]: r for r in json.loads((reference / "results.json").read_text())}
+            checks["cached_statistics_identical"] = True
+            checks["canonical_regular_maps"] = {
+                method: [regular_map_audit(m) for m in maps]
+                for method, maps in variants.items() if method != "official_scalar"
+            }
+        elif stream_location == "input":
             variants = frozen
             actions = [quotient_actions(m.unmerge, "C4") for m in frozen["equal_mean"]]
             reference_rows = {r["label"]: r for r in json.loads((reference / "results.json").read_text())}
@@ -504,7 +562,7 @@ def run(config, source, output, root, device, check_only=False,
             for method in METHODS:
                 variants[method][1] = frozen[method][1]
             actions[1] = quotient_actions(frozen["equal_mean"][1].unmerge, "C4")
-        checks["reference_hidden_maps_frozen"] = True
+        checks["reference_hidden_maps_frozen"] = not regular_only
         checks["reference_sources_and_calibration_verified"] = True
     elif stream_location != "input":
         raise ValueError("Output matching requires frozen hidden maps from a reference run")
@@ -519,6 +577,16 @@ def run(config, source, output, root, device, check_only=False,
     write_json(output / "checks.json", checks)
     if not checks["automatic_official_duplicates_all_passed"]:
         raise AssertionError("Automatic ZipIt duplicate recovery failed; inspect checks.json")
+    if regular_only:
+        regular_duplicates = study.automatic_duplicate_audit(
+            statistics, config["merging"]["alpha"], [config["merging"]["beta"]],
+            matching=lambda correlation, width: canonical_regular_map(
+                orbit_ward(correlation, width, regular_only=True)))
+        checks["automatic_regular_duplicates"] = regular_duplicates
+        checks["automatic_regular_duplicates_all_passed"] = all(r["recovery_passed"] for r in regular_duplicates)
+        write_json(output / "checks.json", checks)
+        if not checks["automatic_regular_duplicates_all_passed"]:
+            raise AssertionError("Automatic regular Ward duplicate recovery failed; inspect checks.json")
     torch.save(
         {
             name: [dict(merge=m.merge, unmerge=m.unmerge, metadata=m.metadata) for m in maps]
@@ -587,7 +655,8 @@ def run(config, source, output, root, device, check_only=False,
         else:
             loader = val
         metrics, predictions = study.evaluate(restored, loader, device)
-        if reference_rows is not None and not check_only:
+        if (reference_rows is not None and not check_only
+                and (not regular_only or method in ("official_scalar", "unmerged", "unmerged_bn_reset"))):
             old = reference_rows[label]
             for key in ("task_a_accuracy", "task_b_accuracy", "mean_task_accuracy", "joint_accuracy"):
                 if abs(metrics[key] - old[key]) > 1e-8:
@@ -610,6 +679,8 @@ def run(config, source, output, root, device, check_only=False,
         row = dict(
             label=label,
             stream_matching_location=stream_location,
+            representation_family=("source" if blocks is None else "scalar" if method == "official_scalar"
+                                   else "regular" if regular_only else "mixed"),
             method=method,
             shared_blocks=blocks,
             shared_convolutions=0 if blocks is None else 1 + 2 * blocks,
@@ -730,9 +801,85 @@ def compare_locations(config, source, output, root, device, reference, check_onl
     (output / "report.md").write_text("\n".join(lines))
 
 
+def compare_representations(config, source, output, root, device, reference, check_only=False):
+    """Hold source statistics fixed; compare mixed orbits with exact regular outputs."""
+    if output.exists():
+        raise FileExistsError(f"Choose a fresh representation comparison directory: {output}")
+    previous_complete = json.loads((reference / "complete.json").read_text())
+    if previous_complete["check_only"] or not previous_complete["all_passed"]:
+        raise ValueError("Representation comparison requires a completed full location reference")
+    output.mkdir(parents=True)
+    torch.set_num_threads(config["training"]["threads"])
+    write_json(output / "protocol.json", dict(
+        config=config, reference=str(reference.resolve()),
+        output_representation="exact canonical I_6 tensor rho_regular at stream and branch hidden",
+        comparison="mixed versus regular output action, with identical cached source activation statistics and widths",
+        locations=["input", "output"], strengths=[.5, 1.], relative_ridge=1e-4,
+        coefficients="dense fitted intertwiners; identity-row group weight sharing checked for M and U",
+        source_training=False, test_evaluated=False, check_only=check_only,
+    ))
+    write_json(output / "official_graph_audit.json", audit_resnet_transport(transport_conv, transport_norm))
+    rows, comparisons = [], []
+    for location in ("input", "output"):
+        old_dir = reference / location
+        destination = output / location
+        run(config, source, destination, root, device, check_only,
+            location, old_dir, regular_only=True)
+        current = json.loads((destination / "results.json").read_text())
+        mixed = json.loads((old_dir / "results.json").read_text())
+        rows.extend(dict(row, artifact_directory=str(destination.resolve())) for row in current)
+        # Cached full-validation rows are used only in full comparisons, not tiny gates.
+        if not check_only:
+            rows.extend(dict(row, representation_family="mixed", artifact_directory=str(old_dir.resolve())) for row in mixed
+                        if row["method"] in METHODS[1:])
+            for method in METHODS[1:]:
+                for blocks in (0, 1):
+                    a = next(r for r in mixed if r["method"] == method and r["shared_blocks"] == blocks)
+                    b = next(r for r in current if r["method"] == method and r["shared_blocks"] == blocks)
+                    if a["inference_flops"] != b["inference_flops"]:
+                        raise AssertionError("Representation comparison changed convolution shapes/FLOPs")
+                    comparisons.append(dict(location=location, shared_blocks=blocks, method=method,
+                                            mixed=a, regular=b,
+                                            task_mean_delta_pp=100*(b["mean_task_accuracy"]-a["mean_task_accuracy"])))
+        statistics = torch.load(destination / "activation_statistics.pt", weights_only=True)
+        old_statistics = torch.load(old_dir / "activation_statistics.pt", weights_only=True)
+        for a, b in zip(statistics, old_statistics):
+            if a["count"] != b["count"]:
+                raise AssertionError("Cached observation count changed")
+            for key in ("sum", "product"):
+                torch.testing.assert_close(a[key], b[key], atol=0, rtol=0)
+        maps = load_orbit_maps(destination / "maps.pt")
+        for method in METHODS[1:]:
+            for mapping in maps[method]:
+                audit = regular_map_audit(ZipMap(mapping["merge"], mapping["unmerge"], mapping["metadata"]))
+                if audit["output_fields"] != config["architecture"]["fields"][0]:
+                    raise AssertionError("Regular output field count differs from original source")
+    write_json(output / "results.json", rows)
+    write_json(output / "comparison.json", comparisons)
+    write_json(output / "complete.json", dict(
+        rows=len(rows), check_only=check_only, all_passed=True, test_evaluated=False,
+        output_representation="same canonical regular action as each source",
+        cached_statistics_bitwise_identical=True,
+        scalar_and_source_controls_reproduced=not check_only,
+    ))
+    lines = ["# Preserve regular representations with fitted equivariant maps", "",
+             "Six C4 regular output fields (24 coordinates) at both shared interfaces; both sources have the same representation.",
+             "Matching locations, activation moments, source checkpoints, widths and ridge/strengths are frozen.",
+             "Dense fits retain arbitrary real regular-intertwiner coefficients, audited by identity-row weight sharing.",
+             "", "| Location | Shared blocks | Method | Mixed mean | Regular mean | Delta pp | Mixed joint | Regular joint |",
+             "|---|---:|---|---:|---:|---:|---:|---:|"]
+    for row in comparisons:
+        a,b=row["mixed"],row["regular"]
+        lines.append(f"| {row['location']} | {row['shared_blocks']} | {row['method']} | {a['mean_task_accuracy']:.2%} | {b['mean_task_accuracy']:.2%} | {row['task_mean_delta_pp']:+.2f} | {a['joint_accuracy']:.2%} | {b['joint_accuracy']:.2%} |")
+    lines += ["", "Equal means initialize whole-field assignments; half/full fits can mix fields and multiple group phases while retaining exactly the regular action.",
+              "No source training or nonlinear coordinate reparameterization is claimed. Boundary decoders and skip matrices remain explicit.",
+              "Tiny integration accuracies are not estimates." if check_only else "One source pair per dataset, development validation only. Scalar/source controls reproduce cached predictions.", ""]
+    (output / "report.md").write_text("\n".join(lines))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "merge", "compare-locations"))
+    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -741,10 +888,11 @@ def main():
     parser.add_argument("--reference-dir", type=Path)
     parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
-    if args.command == "compare-locations":
+    if args.command in ("compare-locations", "compare-representations"):
         if args.reference_dir is None:
-            parser.error("Location comparison requires --reference-dir")
-        compare_locations(load_config(args.config), args.source_dir, args.output_dir,
+            parser.error("Controlled comparison requires --reference-dir")
+        comparison = compare_locations if args.command == "compare-locations" else compare_representations
+        comparison(load_config(args.config), args.source_dir, args.output_dir,
                           args.data_root, torch.device(args.device), args.reference_dir, args.check_only)
         return
     run(

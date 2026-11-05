@@ -224,6 +224,85 @@ predictions; receipt:
 `results/stage2/residual_location_launch_20261105T145341Z/verification.json`.
 No new jobs submitted in this check.
 
+### Preserve regular representations while relaxing the coefficients of M
+
+The user prefers retaining the original feature representation, while using
+the broader map family motivated by the meeting notes. The next comparison
+therefore makes **canonical regular outputs** the preferred construction;
+mixed smaller orbits remain a recorded ablation. Each original specialist has
+six C4 regular fields at the tested interfaces. Concatenation has twelve;
+the merged interface has six, exactly the 24-dimensional action of either
+specialist, rather than a mixture of smaller orbit types. This does not claim
+that the 48-dimensional direct sum is equivalent to 24 dimensions.
+
+Write the canonical left-regular action as L_g. Require
+
+\[
+ \rho_\oplus(g)=I_{12}\otimes L_g,\qquad
+ \rho_*(g)=I_6\otimes L_g,\qquad
+ M\rho_\oplus(g)=\rho_*(g)M,\qquad
+ U\rho_*(g)=\rho_\oplus(g)U.
+\]
+
+The implementation first uses the same group-closed Ward objective, constrained
+to regular output orbits. It explicitly reorders every output orbit into the
+canonical group order and checks the action against I_6 tensor L_g for every
+group element. Both stream AND branch-hidden interfaces use six regular
+fields. No mixed hidden map is silently retained.
+
+This representation restriction does **not** restrict fitted coefficients to
+one selected right shift or a scalar identity block. For each output/source
+field pair a,b, a general admissible block has the weight-sharing law
+
+\[
+ M_{ab}[h,k]=c_{ab}(h^{-1}k).
+\]
+
+For C4 these are arbitrary real circulant 4x4 blocks: the four coefficients
+in the identity row determine the other rows. There are 6x12 such blocks.
+Equal means use a sparse whole-field assignment initializer. Half/full fitting
+uses the existing raw-moment anchored decoder regression, followed by
+M=U^dagger, with strengths .5/1 and relative ridge 1e-4. It can mix multiple
+source fields and group phases while keeping the same canonical action.
+Both M and U are audited for their full intertwiner equations, inverse/rank
+conditions and identity-row weight sharing. Learned negative/dense coefficients
+are allowed. This implements the freedom in the notes within fixed regular
+representations; the regression objective itself is our algorithmic choice.
+
+**Controlled comparison.** Reuse the exact cached natural-source activation
+statistics from both locations in the completed matching-location experiment.
+For each location, compare regular equal/half/full with the corresponding
+cached mixed results at both sharing boundaries, with identical source hashes,
+widths, statistics, BN-reset data and evaluation. Both interfaces must be
+rematched under the regular restriction; the input and hidden activation
+statistics themselves remain bitwise unchanged. Keep stream tying and decoder
+placement unchanged. No new matching site, source training, optimizer, seed,
+width or hyperparameter is introduced. Canonical BN uses the same regular
+normalization sets as the source. Full scalar and unmerged controls must
+reproduce their cached logits/accuracies. FLOP counts must agree at each
+boundary. The implementation still uses tensor-export checkpoints; retaining
+the action does not claim a new native escnn coefficient checkpoint.
+
+Each dataset's new full work has twenty rows: twelve regular candidates and
+eight scalar/source controls across the two locations. Twelve cached mixed
+rows are joined into the comparison report (32 rows total), without being
+counted as new runs or independent seed observations. Cached statistics,
+canonical actions, coefficients/phase counts, per-task/joint accuracy,
+equivariance, reload and resources are recorded. Integration gates use the
+full cached statistics/maps but only 128 BN-reset images and 32 validation
+examples, so their accuracies are execution checks only.
+
+Fourteen CPU tests pass. The trained-MNIST integration comparison also passes
+at both locations, including automatic duplicate recovery for both the official
+scalar matcher and regular Ward matcher, full-group equivariance, strict reload
+and exact cached-statistics identity. All structured maps have orbit sizes
+[4,4,4,4,4,4]. On this integration fixture, half/full M use multiple phase
+coefficients in all 72 active field-pair blocks at both interfaces; equal-mean
+M has twelve active single-phase blocks. Thus dense fitting is demonstrably
+broader than the original sparse assignments while retaining regular actions.
+Receipt: `results/stage2/residual_mnist_c4/regular_cpu_preflight_20261105/`.
+Full validation and scalar/source reproduction remain pending at this point.
+
 ### Possible later extension — untied output map, not submitted
 
 Both tested conditions reuse one stream map at the stem and residual sum,
