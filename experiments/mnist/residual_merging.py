@@ -420,8 +420,10 @@ def hidden_equivariance(model, images):
     )
 
 
-def inputs(config, source, root, device):
+def inputs(config, source, root, device, replicate=0):
     training = config["training"]
+    if replicate not in training["seeds"]:
+        raise ValueError("Replicate must be in the frozen source config")
     train, validation, split = training_data(root, training)
     if json.loads((source / "split_indices.json").read_text()) != split:
         raise ValueError("Residual source split differs")
@@ -439,13 +441,16 @@ def inputs(config, source, root, device):
     val = make_loader(validation, training, device, training["split_seed"])
     native, sources, records = [], [], []
     for task in ("a", "b"):
-        directory = source / f"endpoints/eq/task_{task}/seed_0"
+        directory = source / f"endpoints/eq/task_{task}/seed_{replicate}"
         if not (directory / "complete.json").exists():
             raise FileNotFoundError(directory)
         checkpoint = directory / "best.pt"
         payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
-        if payload["config"] != training or payload["task"] != task:
-            raise ValueError("Residual source recipe or task differs")
+        expected_seed = replicate + (10000 if task == "b" else 0)
+        if (payload["config"] != training or payload["task"] != task
+                or payload["replicate"] != replicate or payload["family"] != "eq"
+                or payload["model_seed"] != expected_seed):
+            raise ValueError("Residual source recipe, task or replicate differs")
         model, architecture = build_residual_model(config["architecture"])
         if payload["architecture"] != architecture:
             raise ValueError("Residual architecture differs")
@@ -466,7 +471,7 @@ def inputs(config, source, root, device):
 
 
 def run(config, source, output, root, device, check_only=False,
-        stream_location="input", reference=None, regular_only=False):
+        stream_location="input", reference=None, regular_only=False, replicate=0):
     if regular_only and reference is None:
         raise ValueError("Regular representation comparison requires frozen reference statistics")
     if output.exists():
@@ -476,7 +481,7 @@ def run(config, source, output, root, device, check_only=False,
     torch.set_num_threads(config["training"]["threads"])
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
-    native, sources, cal, val, indices, source_records = inputs(config, source, root, device)
+    native, sources, cal, val, indices, source_records = inputs(config, source, root, device, replicate)
     images = next(iter(cal))[0][: config["merging"]["probe_examples"]].to(device)
     checks = structural_checks(native, sources, images)
     write_json(output / "checks.json", checks)
@@ -486,6 +491,7 @@ def run(config, source, output, root, device, check_only=False,
         dict(
             config=config,
             sources=source_records,
+            replicate=replicate,
             calibration_indices=indices,
             official=provenance,
             interfaces=dict(
@@ -672,7 +678,7 @@ def run(config, source, output, root, device, check_only=False,
         if blocks is None and method == "unmerged":
             for task in ("a", "b"):
                 selected = json.loads(
-                    (source / f"endpoints/eq/task_{task}/seed_0/best_validation.json").read_text()
+                    (source / f"endpoints/eq/task_{task}/seed_{replicate}/best_validation.json").read_text()
                 )
                 if abs(selected["accuracy"] - metrics["tasks"][task]["accuracy"]) > 1e-8:
                     raise AssertionError("Unmerged export changed selected-checkpoint accuracy")
@@ -742,7 +748,7 @@ def run(config, source, output, root, device, check_only=False,
     )
 
 
-def compare_locations(config, source, output, root, device, reference, check_only=False):
+def compare_locations(config, source, output, root, device, reference, check_only=False, replicate=0):
     """Reproduce frozen input control, change stream statistics only, verify hidden maps."""
     if output.exists():
         raise FileExistsError(f"Choose a fresh location comparison directory: {output}")
@@ -755,7 +761,7 @@ def compare_locations(config, source, output, root, device, reference, check_onl
     rows = []
     for location in ("input", "output"):
         destination = output / location
-        run(config, source, destination, root, device, check_only, location, reference)
+        run(config, source, destination, root, device, check_only, location, reference, replicate=replicate)
         rows.extend(json.loads((destination / "results.json").read_text()))
     statistics = [torch.load(output / loc / "activation_statistics.pt", weights_only=True)
                   for loc in ("input", "output")]
@@ -801,7 +807,7 @@ def compare_locations(config, source, output, root, device, reference, check_onl
     (output / "report.md").write_text("\n".join(lines))
 
 
-def compare_representations(config, source, output, root, device, reference, check_only=False):
+def compare_representations(config, source, output, root, device, reference, check_only=False, replicate=0):
     """Hold source statistics fixed; compare mixed orbits with exact regular outputs."""
     if output.exists():
         raise FileExistsError(f"Choose a fresh representation comparison directory: {output}")
@@ -824,7 +830,7 @@ def compare_representations(config, source, output, root, device, reference, che
         old_dir = reference / location
         destination = output / location
         run(config, source, destination, root, device, check_only,
-            location, old_dir, regular_only=True)
+            location, old_dir, regular_only=True, replicate=replicate)
         current = json.loads((destination / "results.json").read_text())
         mixed = json.loads((old_dir / "results.json").read_text())
         rows.extend(dict(row, artifact_directory=str(destination.resolve())) for row in current)
@@ -877,9 +883,40 @@ def compare_representations(config, source, output, root, device, reference, che
     (output / "report.md").write_text("\n".join(lines))
 
 
+def pair_study(config, source, output, root, device, replicate):
+    """Repeat the frozen pilot comparison for one independently trained pair."""
+    if output.exists():
+        raise FileExistsError(output)
+    if replicate not in config["training"]["seeds"]:
+        raise ValueError("Replicate must be in the frozen source config")
+    output.mkdir(parents=True)
+    write_json(output / "protocol.json", dict(
+        config=config, replicate=replicate,
+        model_seeds=dict(a=replicate, b=10000 + replicate),
+        locations=["input", "output"], shared_blocks=[0, 1],
+        primary_representation="six canonical regular C4 fields at both interfaces",
+        mixed_representation="paired ablation with identical source statistics",
+        source_training=False, test_evaluated=False,
+    ))
+    # Preserve the pilot's sequence: freeze input/hidden maps, compare sites,
+    # then compare regular and mixed representations on the exact same moments.
+    run(config, source, output / "mixed-input", root, device, replicate=replicate)
+    compare_locations(config, source, output / "locations", root, device,
+                      output / "mixed-input", replicate=replicate)
+    compare_representations(config, source, output / "regular", root, device,
+                            output / "locations", replicate=replicate)
+    complete = json.loads((output / "regular/complete.json").read_text())
+    if not complete["all_passed"] or complete["check_only"]:
+        raise AssertionError("Pair comparison failed its full-run gates")
+    rows = json.loads((output / "regular/results.json").read_text())
+    write_json(output / "results.json", [dict(row, replicate=replicate) for row in rows])
+    (output / "report.md").write_text((output / "regular/report.md").read_text())
+    write_json(output / "complete.json", dict(complete, replicate=replicate))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations"))
+    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -887,13 +924,21 @@ def main():
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--reference-dir", type=Path)
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--replicate", type=int, default=0)
     args = parser.parse_args()
+    if args.command == "pair-study":
+        if args.check_only:
+            parser.error("pair-study repeats the full pilot; use check for integration gates")
+        pair_study(load_config(args.config), args.source_dir, args.output_dir,
+                   args.data_root, torch.device(args.device), args.replicate)
+        return
     if args.command in ("compare-locations", "compare-representations"):
         if args.reference_dir is None:
             parser.error("Controlled comparison requires --reference-dir")
         comparison = compare_locations if args.command == "compare-locations" else compare_representations
         comparison(load_config(args.config), args.source_dir, args.output_dir,
-                          args.data_root, torch.device(args.device), args.reference_dir, args.check_only)
+                          args.data_root, torch.device(args.device), args.reference_dir, args.check_only,
+                          replicate=args.replicate)
         return
     run(
         load_config(args.config),
@@ -902,6 +947,7 @@ def main():
         args.data_root,
         torch.device(args.device),
         args.command == "check",
+        replicate=args.replicate,
     )
 
 

@@ -1,10 +1,12 @@
 """Residual transport gates: native equivalence, addition, normalization and reload."""
 
 import copy
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import torch
 from torch import nn
@@ -21,6 +23,7 @@ from experiments.mnist.residual_merging import (
     collect_statistics,
     control_maps,
     hidden_equivariance,
+    inputs,
     make_maps,
     canonical_regular_map,
     regular_actions,
@@ -46,6 +49,43 @@ class ResidualMergingTests(unittest.TestCase):
         ]
         cls.sources = [TensorResidual(m).eval() for m in cls.native]
         cls.images = torch.randn(8, 1, 29, 29)
+
+    def test_nonzero_pair_loads_correct_endpoints_and_rejects_mislabeled_seed(self):
+        training = dict(seeds=[0, 3], split_seed=47, batch_size=2, num_workers=0)
+        architecture = dict(fields=[1, 2, 4], blocks_per_stage=[2] * 3)
+        config = dict(training=training, architecture=architecture,
+                      merging=dict(recalibration_examples=8))
+        dataset = TensorDataset(self.images, torch.arange(8) % 2 * 5)
+        dataset.targets = dataset.tensors[1]
+        split = dict(train=list(range(8)), validation=[])
+        train = SimpleNamespace(dataset=dataset)
+        _, metadata = build_residual_model(architecture)
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            (source / "split_indices.json").write_text(json.dumps(split))
+            for index, task in enumerate(("a", "b")):
+                directory = source / f"endpoints/eq/task_{task}/seed_3"
+                directory.mkdir(parents=True)
+                (directory / "complete.json").write_text('{}')
+                torch.save(dict(config=training, task=task, family="eq", replicate=3,
+                                model_seed=3 + 10000 * index, architecture=metadata,
+                                state_dict=canonical_state(self.native[index]), epoch=1),
+                           directory / "best.pt")
+            with patch("experiments.mnist.residual_merging.training_data",
+                       return_value=(train, dataset, split)):
+                native, _, _, _, indices, records = inputs(
+                    config, source, source, torch.device("cpu"), replicate=3)
+                self.assertEqual([r["seed"] for r in records], [3, 10003])
+                self.assertEqual(set(indices), set(range(8)))
+                with torch.no_grad():
+                    for expected, loaded in zip(self.native, native):
+                        torch.testing.assert_close(loaded(self.images), expected(self.images))
+                checkpoint = source / "endpoints/eq/task_b/seed_3/best.pt"
+                payload = torch.load(checkpoint, weights_only=True)
+                payload["model_seed"] = 10000
+                torch.save(payload, checkpoint)
+                with self.assertRaisesRegex(ValueError, "replicate differs"):
+                    inputs(config, source, source, torch.device("cpu"), replicate=3)
 
     def test_full_native_export_and_all_uncompressed_duplicate_paths(self):
         checks = structural_checks(self.native, self.sources, self.images[:2])
