@@ -1,0 +1,148 @@
+# Prepared residual CNN: MNIST and Fashion-MNIST
+
+Prepared 2026-11-05 at the user's request. **No Slurm jobs are submitted and
+no real source models are trained.** CPU setup checks use synthetic images
+and a single synthetic optimizer step, then inspect the cached training data.
+The job file never submits follow-up jobs automatically.
+
+## Architecture and provenance
+
+Use the preactivation `WideBasic` block from the pinned escnn
+`examples/e2wrn.py`, commit `9ad44cc37d694d9c805c4fef4d16722a254b3bf2`.
+The upstream file was fetched and its SHA-256 verified against the previously
+recorded `9cbab6b8dda13c4d150f8bda6dee1ee3a0fc2c0beeea6928ae6550f36874bd88`.
+The extracted/adapted block and changes are under `third_party/escnn/`.
+This is an author-block adaptation, not an exact published WRN reproduction.
+The previous RGB/CIFAR WRN plan remains separate and unexecuted.
+
+| Location | Choice | Reason |
+|---|---|---|
+| Symmetry | C4 throughout the backbone | Extend a validated group while adding residual connections; keep one action throughout |
+| Input | One channel, existing 28-to-29 padding and circular mask | Preserve the previous grayscale preprocessing and rotation center |
+| Stem | 5x5 lifting convolution, six regular fields | Author WRN stem kernel; 24 scalar channels match the small-CNN starting width |
+| Backbone | Three stages, two preactivation blocks per stage | Six residual blocks provide four identity skips and two projection skips |
+| Widths | 6/12/24 regular fields = 24/48/96 scalar channels | Modest growing width without a large WRN benchmark or a width search |
+| Residual branch | BN-ReLU-3x3 Conv-BN-ReLU-3x3 Conv | Preserve the author's preactivation ordering |
+| Downsampling | First block of stages 2 and 3, stride two in branch's second Conv and shortcut | Author transition structure; tested 29 -> 15 -> 8 lattice alignment |
+| Identity shortcut | Raw input x | Preserve the author's identity path |
+| Projection shortcut | 1x1 Conv on BN-ReLU(x), shared with branch preactivation | Preserve the author's projection path; it is not a projection of raw x |
+| Field types | All regular until readout | Avoid adding the author's final regular-to-trivial transition at the same time |
+| Normalization | InnerBatchNorm, momentum .1, affine/stats tied across each regular field | Same normalization family and momentum as the validated small CNN; no LayerNorm adapter |
+| Dropout | Zero (module omitted) | Existing baseline uses no dropout; avoid another stochastic component |
+| Readout | Final BN/ReLU, mean over group and spatial sites, linear five-class head | Simple invariant linear pooling; avoid a nonlinear pooling-boundary approximation |
+| Parameters | **87,287 per specialist** | Measured from the prepared default architecture, not a width-matching claim |
+
+The six blocks have spatial sizes 29,29,15,15,8,8. All convolutions are
+bias-free, with the author's basis cutoff `3*r`; the task head has a bias.
+ReLU and residual addition are out-of-place to keep activation hooks safe.
+`recompute=True` gives separate basis buffers to independently built models.
+The final BN uses .1 rather than the full upstream WRN's .9. The invariant
+mean readout replaces its final trivial-field stage and global-average head.
+These are explicit adaptations, not claims that residuals are the only change
+from our earlier sequential CNN.
+
+## Data, seeds and optimizer
+
+The two configs differ only in dataset identity. The architecture, merging
+plan and all other training settings are identical.
+
+| Choice | Setting | Reason |
+|---|---|---|
+| Tasks | Class IDs 0–4 / 5–9; labels local to each five-class head | Same separate-task setting as the completed merges |
+| Split | Existing stratified 55k training / 5k validation, seed 20261001 | Same split protocol and no test-set selection |
+| Augmentation | Uniform exact quarter-turn after padding | Preserve C4 benchmark semantics and avoid interpolation |
+| Pilot | A seed 0, B seed 10000 on each dataset | Check convergence/runtime before committing to replication |
+| Replication | A seeds 0–4, B seeds 10000–10004, five independent pairs per dataset | Same five-pair protocol; reuse pilot checkpoints |
+| Optimizer | Adam, learning rate 5e-5, weight decay 1e-5 | Start from the validated MNIST recipe; do not import a CIFAR SGD schedule |
+| Budget | 31 epochs, batch size 64 | Hold the first source recipe fixed and assess learning curves |
+| Selection | Lowest own-task validation cross entropy over four rotations | Same specialist checkpoint policy as before |
+| Precision | FP32; TF32 disabled in the residual runner | Predictable symmetry diagnostics |
+
+Cached data counts are MNIST A/B 28,096/26,904 training examples and
+2,500/2,500 validation; Fashion A/B 27,500/27,500 training and 2,500/2,500
+validation. Dataset split/indices are saved separately per source root.
+
+The five-pair sweep is prepared, not automatically released. First run GPU
+correctness checks and timing, then inspect the one-pair-per-dataset learning
+curves. The copied optimizer/epoch count is a starting recipe, not evidence
+that residual specialists have converged. Poor source convergence must be
+addressed before interpreting merging losses; any recipe revision is frozen
+before the remaining pairs are trained.
+
+## Residual merge protocol (specified, adapter not yet implemented)
+
+The existing sequential-CNN merger assumes six serial convolution blocks and
+cannot be applied to these checkpoints. Source training and its checks are
+executable; the compact residual merger is the next implementation step.
+Config `merging.status` states this explicitly.
+
+Compare the official scalar ZipIt matcher with a residual-graph adapter,
+equivariant equal-mean maps, and the same half/full anchored fits. Keep
+alpha=.3/beta=1 for the scalar baseline; group-closed mixed Ward provides
+the structured partition; fitting keeps relative ridge 1e-4, strengths .5/1,
+1,024 balanced training calibration images and the 4,096-image BN reset.
+The half-width target is relative to concatenated source scalar width.
+No task-head fitting or gradient retraining is planned.
+
+Use one residual-stream map per identity-connected stage:
+
+- Stage 1: stem output, block 1 output and block 2 output share a map.
+- Stage 2: block 3 output and block 4 output share a map.
+- Stage 3: block 5 output and block 6 output share a map.
+- The hidden interface after each branch's second ReLU can have its own map.
+
+Both paths must land in the same coordinates before addition. An identity
+source skip is transported as M_out U_in; keeping an identity implementation
+requires this to equal I. Tied exact mean/pseudoinverse maps ensure that.
+The scalar baseline's epsilon coefficients must be respected: use its actual
+transported skip, rather than asserting its M U is exactly I.
+Projection-shortcut convolution weights use M_out W_skip U_in **at the
+preactivated input to that convolution**. The shared BN/ReLU before the main
+and projection branches must also be handled; the whole shortcut is not
+merely a linear map on the raw residual stream.
+
+First share the stem plus one complete identity residual block. Then test the
+first stage and later stage boundaries separately. This tests an actual shared
+residual computation. Keep both original task heads. Evaluate each specialist
+on its supported task, the unmerged pair and all merged candidates through
+per-task A/B, task-aware mean, official-normalized joint accuracy, reconstruction,
+hidden/output symmetry and resource counts. An absent specialist task head
+does not define meaningful cross-task accuracy by itself.
+
+## Executable preparation and validation
+
+- Model/runner: `experiments/mnist/residual.py`.
+- Author block/provenance: `third_party/escnn/residual_block.py` and
+  `residual_provenance.json`.
+- Configs: `configs/mnist/stage2_residual_{mnist,fashion_mnist}_c4.json`.
+- Prepared job: `jobs/stage2_residual_mnist.sh`; defaults to **check**, not train.
+- Source roots: `results/stage2/residual_<dataset>_c4/sources/`.
+
+Prepared stages (none submitted):
+
+| Stage | Array indices | Work |
+|---|---|---|
+| check | 0–1 | One dataset per index; synthetic forward/backward, all C4 interfaces and reload checks |
+| time | 0–1 | One real epoch per task on each dataset; estimate runtime including four-action validation |
+| train-pilot | 0–3 | One checkpoint per index: two datasets x two tasks, pair zero only |
+| train | 0–19, at most four GPUs recommended | One checkpoint per index: two datasets x five pairs x two tasks |
+
+The script does not invoke `sbatch`, auto-train after a check, or auto-release
+the full sweep. Training configs, architecture and source-code hashes are
+recorded together to prevent mixing checkpoint architectures on resume.
+Timing has not been run, so full wall time and allocation cost are unmeasured.
+The prepared 20-minute per-job limit must be reviewed against timing before
+training submission. A one-epoch estimate excludes initialization/checkpoint
+overhead and needs an explicit margin.
+
+CPU full-width checks passed on both dataset configurations. All 13 captured
+interfaces (stem, six branch-hidden and six residual outputs) pass C4 checks;
+maximum hidden relative RMS is 1.28e-6 and max logit difference 8.95e-8 on the
+synthetic probe. Zero-branch tests distinguish identity from preactivated
+projection correctly. Synthetic backward/optimizer update, train/eval cache
+transitions and strict native checkpoint reload passed. The shared endpoint
+trainer was exercised on a tiny synthetic fixture and saves residual-model
+weights/metadata correctly. These are execution checks, not source accuracies.
+Actual GPU validation and real-source convergence remain untested.
+
+Receipts: `results/stage2/residual_setup_20261105/{mnist,fashion_mnist}/checks.json`.

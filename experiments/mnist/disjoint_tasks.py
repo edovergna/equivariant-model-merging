@@ -137,8 +137,9 @@ def _protocol(config):
 
 
 def train_endpoints(config, root, output, device, family, task, seeds,
-                    download=False):
+                    download=False, model_factory=None):
     validate_config(config)
+    model_factory = build_task_model if model_factory is None else model_factory
     if family not in ("cnn", "eq") or task not in TASKS:
         raise ValueError("family must be cnn/eq and task must be a/b")
     if not seeds or len(seeds) != len(set(seeds)):
@@ -168,7 +169,7 @@ def train_endpoints(config, root, output, device, family, task, seeds,
         destination.mkdir(parents=True)
         model_seed = replicate + (10000 if task == "b" else 0)
         seed_everything(model_seed)
-        model, architecture = build_task_model(
+        model, architecture = model_factory(
             family, config["width_scale"], config.get("group", "C4"))
         model.to(device=device, dtype=torch.float32)
         loader = make_loader(train_sets[task], config, device, model_seed + 1, train=True)

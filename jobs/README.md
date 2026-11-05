@@ -1,5 +1,14 @@
 # Jobs for the staged study
 
+## Residual MNIST/Fashion — prepared, not submitted
+
+`stage2_residual_mnist.sh` defaults to synthetic/data checks for both datasets
+(array 0–1). `RESIDUAL_STAGE=time` uses the same dataset indices; pilot training
+uses array 0–3 (one task per job), and full training uses array 0–19%4.
+No follow-up jobs are submitted by the script. Check GPU correctness/timing
+and pilot convergence before training replication. Timing and cost are not
+measured yet. [Choices, scope and validation](../docs/residual-mnist-setup.md).
+
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 
 See [the frozen protocol](../docs/fitted-map-transfer.md). For C4, reuse stages

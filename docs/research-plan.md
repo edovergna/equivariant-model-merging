@@ -151,6 +151,14 @@ compressions remain a research option, subject to nonlinear compatibility.
 
 ## Stage 2: residual architecture
 
+On 2026-11-05 the user requested a grayscale residual setup on MNIST and
+Fashion-MNIST, explicitly without job submission. The new author-block-based
+six-block C4 source architecture, source configs and check/timing/training job
+stages are prepared. Both default-width CPU preflights pass. The exact choices
+and deviations from the full upstream WRN, as well as the still-unimplemented
+residual compact merger, are documented in [the residual setup](residual-mnist-setup.md).
+No source training or GPU job was run. The CIFAR plan below remains separate.
+
 The author code and experiment entry script were inspected at fixed revisions;
 see [the non-executable WRN plan](../configs/cifar10/wrn_c4_plan.json).
 `Wide_ResNet(depth=10, widen_factor=1, dropout_rate=0, num_classes=10,

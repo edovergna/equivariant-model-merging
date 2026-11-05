@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/QUVA-Lab/escnn",
+  "commit": "9ad44cc37d694d9c805c4fef4d16722a254b3bf2",
+  "source": "examples/e2wrn.py",
+  "source_sha256": "9cbab6b8dda13c4d150f8bda6dee1ee3a0fc2c0beeea6928ae6550f36874bd88",
+  "extracted_class": "WideBasic",
+  "runtime_package": "escnn==1.0.11",
+  "adaptation": [
+    "Only C4 and its 3x3 branch/1x1 shortcut case are supported",
+    "R2Conv uses recompute=True for independent basis buffers",
+    "ReLU is not in-place so saved interface activations are not mutated",
+    "PointwiseDropout at probability zero is omitted",
+    "Residual addition is out-of-place",
+    "Block BN retains default momentum 0.1"
+  ],
+  "model_status": "Author-block adaptation for grayscale 29x29 MNIST/Fashion-MNIST; not an exact published WRN reproduction"
+}

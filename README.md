@@ -5,6 +5,10 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
+The C4 residual-CNN source setup for MNIST and Fashion-MNIST is prepared,
+including configs, native checks and a job script. **No jobs submitted.**
+See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
+
 The frozen fitted-map transfer to existing C4 MNIST, C4 Fashion-MNIST and
 spherical SO(3) CNN checkpoints is complete, with no source retraining.
 See [the transfer design and outputs](docs/fitted-map-transfer.md).

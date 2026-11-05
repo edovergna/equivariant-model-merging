@@ -21,9 +21,30 @@ and actual compactness are separate checks.
 | 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Completed: depth-two scalar 64.92%, regular reconstruction 67.13%, mixed 69.15%; all 120 duplicate fixtures pass |
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
-| 2: C4 Wide ResNet | Author CIFAR recipe adaptation; residual maps and mixed field types | Upstream sources inspected; execution gated |
-| 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
+| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Source model/configs/checks/jobs prepared; CPU checks pass; no jobs submitted; residual merge adapter specified but pending |
+| 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
+
+## Residual source setup prepared — no submissions
+
+At the user's explicit request, prepared C4 residual specialists for MNIST and
+Fashion-MNIST without submitting any job. Six author-style preactivation blocks
+have widths 6/12/24 regular fields (24/48/96 scalars), four identity skips and
+two preactivated 1x1 projection skips. One-channel 29x29 inputs reuse existing
+padding/mask and the same disjoint tasks, split and seed offset. Source Adam
+recipe is unchanged: 31 epochs, lr 5e-5, wd 1e-5, batch 64. A one-pair pilot
+and timing precede five-pair replication. Group/spatial mean pooling and a
+five-class head make the readout invariant. Source size: 87,287 parameters.
+
+Both full-width CPU checks pass all captured interfaces, synthetic backward,
+strict native reload and train/eval cache transitions; maximum hidden relative
+RMS 1.28e-6, logits 8.95e-8. Four dedicated residual tests also pass. No actual
+source training, GPU timing, merge run or Slurm submission has been performed.
+The residual compact merger is a specified next implementation step: stage-tied
+stream maps, independent branch-hidden maps, correctly transported projection
+shortcuts and a true identity only where M_out U_in=I. The serial-CNN merger is
+not reused as if the residual graph were serial. Choices, adaptations and
+prepared job stages: [residual setup](docs/residual-mnist-setup.md).
 
 ## Frozen fitted-map transfer complete — 2026-11-05
 

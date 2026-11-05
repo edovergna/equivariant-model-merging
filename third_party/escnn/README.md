@@ -1,5 +1,11 @@
 # Upstream MNIST model
 
+The preactivation residual-block adaptation is recorded separately in
+[`residual_provenance.json`](residual_provenance.json) and
+[`residual_block.py`](residual_block.py). Its grayscale residual experiment
+and departures from the full upstream WRN are documented in
+[the prepared residual setup](../../docs/residual-mnist-setup.md).
+
 Source: [QUVA-Lab/escnn `examples/model.ipynb`](https://github.com/QUVA-Lab/escnn/blob/9ad44cc37d694d9c805c4fef4d16722a254b3bf2/examples/model.ipynb)
 at commit `9ad44cc37d694d9c805c4fef4d16722a254b3bf2`.
 
