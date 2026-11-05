@@ -11,7 +11,7 @@ from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from common.runtime import inference_flops, save_checkpoint
-from common.zipit_reference import official
+from common.zipit_reference import official, audit_resnet_transport
 from experiments.mnist.orbit_merging import quotient_actions
 from experiments.mnist.residual import build_residual_model
 from experiments.mnist.residual_merging import (
@@ -100,6 +100,34 @@ class ResidualMergingTests(unittest.TestCase):
         actual = transport_norm(banks, m, None)
         for name in ("weight", "bias", "running_mean", "running_var"):
             torch.testing.assert_close(getattr(actual, name), getattr(joined, name))
+
+    def test_complete_official_resnet_graph_matches_our_transport(self):
+        result = audit_resnet_transport(transport_conv, transport_norm)
+        self.assertTrue(result["all_passed"])
+        self.assertEqual(len(result["fixtures"]), 3)
+        for fixture in result["fixtures"]:
+            self.assertEqual(fixture["map_sites"], 12)
+            self.assertEqual(fixture["counter_differences"], [])
+            self.assertLess(fixture["logits_max_error"], 3e-6)
+
+    def test_output_matching_changes_only_stream_observations(self):
+        loader = DataLoader(TensorDataset(self.images, torch.arange(8) % 5), batch_size=4)
+        before = collect_statistics(self.sources, loader, torch.device("cpu"), 8, 64, "input")
+        after = collect_statistics(self.sources, loader, torch.device("cpu"), 8, 64, "output")
+        self.assertFalse(torch.equal(before[0]["product"], after[0]["product"]))
+        self.assertEqual(before[1]["count"], after[1]["count"])
+        for key in ("sum", "product"):
+            torch.testing.assert_close(before[1][key], after[1][key], atol=0, rtol=0)
+        # Check the output site against the real full model, not a substitute branch.
+        observed = []
+        handle = self.sources[0].blocks[1].relu1.register_forward_hook(
+            lambda _m, _i, output: observed.append(output.detach().clone()))
+        with torch.inference_mode():
+            self.sources[0](self.images[:4])
+            first = self.sources[0].blocks[0](self.sources[0].stem(self.images[:4] * self.sources[0].mask))
+            expected = self.sources[0].blocks[1].relu1(self.sources[0].blocks[1].bn1(first))
+            torch.testing.assert_close(observed[0], expected, atol=0, rtol=0)
+        handle.remove()
 
     def test_flops_include_decoders_and_skip_but_remove_source_prefixes(self):
         maps = control_maps(4)

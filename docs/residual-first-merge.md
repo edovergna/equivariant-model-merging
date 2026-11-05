@@ -96,14 +96,68 @@ have 769,912 parameters versus 780,898 in the similarly exported source pair;
 native steerable coefficient counts are not the comparison denominator.
 Full-job times were 1:13 MNIST / 1:09 Fashion, plus GPU integration checks.
 
-### Next diagnostic — proposed, not submitted
+### Official graph audit and controlled matching-location test
+
+On the user's request, implement these two checks before changing the
+residual stream's tying rule. The tied-stream construction remains intact.
+
+**Full official graph audit.** `common.zipit_reference.official_graph()` loads
+the pinned author's ResNet graph, ResNet-20, metric classes, `ModelMerge` and
+recursive `MergeHandler` unchanged. Optional plotting/profiling entry points
+are unused. Compare the complete engine's transformed model against an
+independent algebraic assembly using our `transport_conv`/`transport_norm`.
+The fixture has all three stages, nine basic blocks, identity and projection
+shortcuts, and twelve map sites. Width .25 and synthetic RGB inputs keep this
+an execution audit, not a reproduction of paper accuracy. Use nontrivial BN
+affine/stats and three map cases: corresponding means, unequal clusters with
+within-source merges, and maps selected by the official greedy matcher.
+Compare floating state and logits; also check integer batch counters.
+
+The initial audit found float/logit agreement at numerical precision but a
+batch-counter difference: our BN helper copied the first source's counter,
+while the official engine averages counters. Align this bookkeeping. Counters
+are reset by our evaluation's BN recalibration, so this correction is not a
+predicted explanation of the accuracy loss. Full input-control reproduction
+below tests that explicitly. The audit covers the author's postactivation
+architecture and our operator arithmetic; it does not assert that the
+preactivation experiment is architecturally identical to their ResNet.
+
+**Controlled location comparison.** On each existing source pair, compare:
+
+| Condition | Stream statistics | Branch-hidden maps |
+|---|---|---|
+| Input control | `blocks.0.relu1`, as before | Frozen first-experiment maps for all four methods |
+| Output matching | `blocks.1.relu1`: next BN/ReLU after the first sum | Exactly the same frozen maps |
+
+The hidden observations must be bitwise identical across both new runs, and
+both hidden merge/unmerge matrices must match the frozen references exactly.
+The stream map remains tied at the stem and residual sum. Keep the decoder
+before suffix BN, the literal shortcut M U, all calibration budgets, map
+algorithms, ridge/strengths, two sharing boundaries, BN reset, source
+checkpoints and validation split fixed. Output stream fits use their new
+stream moments/partition; hidden fits and their equal-mean BN affine
+initialization remain frozen. Running statistics are recalibrated per model,
+as before. Reproduce all ten old input-control rows and saved logits/labels
+before interpreting output-location comparisons. The full comparison verifies
+unchanged convolution/matrix-product FLOPs across locations.
+
+The two source references, four methods and two boundaries give twenty full
+rows per dataset. GPU integration gates use small subsets (sixteen merged
+rows), whose accuracies are not estimates. Twelve CPU source/merge tests and
+the trained-MNIST CPU integration comparison pass. Receipts are under
+`results/stage2/residual_mnist_c4/location_cpu_preflight_20261105/`, including
+`official_graph_audit.json` and hidden-statistics/map identity checks.
+No sources or additional seeds are trained.
+
+### Possible later extension — untied output map, not submitted
 
 The current stream map is fitted on the first preactivation and reused at the
 residual sum, without matching or fitting to sum activations. This tie is an
 algorithmic restriction used for an identity-style skip; equivariance itself
 does not require identical maps when a transported shortcut is retained.
 
-A focused next experiment would retain the current input/branch maps and fit
+After the tied output-location test, a possible further experiment would retain
+the current input/branch maps and fit
 or match a separate output map on the residual-sum activations. Then use
 
 \[

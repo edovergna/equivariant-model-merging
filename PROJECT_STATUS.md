@@ -25,6 +25,26 @@ and actual compactness are separate checks.
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## Residual graph audit and stream-location comparison — prepared
+
+The full pinned official ResNet-20 graph engine agrees with our convolution/BN
+transport assembly across three stages and twelve map sites, including
+projection and identity shortcuts, with corresponding, unequal/within-source
+and actual greedy maps. The only initial discrepancy was integer BN batch
+counters; align their averaging. BN reset removes their predictive effect.
+This audits the author's postactivation ResNet, not a claim of architectural
+identity with our preactivation model or reproduction of paper accuracy.
+
+The controlled follow-up reproduces the original input-matching controls and
+compares stream matching at the next BN/ReLU after the first residual sum.
+All branch-hidden maps/coefficients remain frozen from the first experiment;
+their natural-source statistics must be bitwise identical. Stream maps remain
+tied; all other settings and source checkpoints are fixed. Input controls
+must reproduce saved full predictions/accuracies. Twelve tests and the
+trained-MNIST CPU integration gate pass. Both datasets will use the same rule;
+no untied stream maps, retraining or extra seeds are introduced. Full design:
+[first residual merge](docs/residual-first-merge.md#official-graph-audit-and-controlled-matching-location-test).
+
 ## First residual merge completed — 2026-11-05
 
 Implemented the residual-specific tensor adapter for a shared stem and a shared

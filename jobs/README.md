@@ -28,6 +28,16 @@ array 28921324, tag `20261105T130402Z`; both completed successfully. Each full j
 first block), four match/map methods and two unmerged references. No source
 training is performed. [First residual merge protocol](../docs/residual-first-merge.md).
 
+`RESIDUAL_STAGE=check-location` and `merge-location` run the controlled
+input/output stream-matching comparison, with the complete official graph
+audit as a gate. Set `RESIDUAL_REFERENCE_TAG=20261105T130402Z` and a fresh
+`RESIDUAL_RUN_TAG`; array 0–1 is MNIST/Fashion. Full jobs reproduce the saved
+input controls and evaluate output matching with every branch-hidden map
+frozen from that reference. Keep an after-success dependency from both
+integration tasks to both full tasks, with invalid-dependency cancellation.
+No source training is performed. Nested `input/` and `output/` results and a
+combined report are written under the stage's dataset-specific output root.
+
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 
 See [the frozen protocol](../docs/fitted-map-transfer.md). For C4, reuse stages
