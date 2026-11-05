@@ -1021,6 +1021,29 @@ class ProjectedSources(nn.Module):
         return torch.cat(outputs, 1)
 
 
+def shared_reference_row(directory, method, nodes):
+    """Read either generation of saved diagnostics without selecting projections."""
+    import json
+
+    rows = json.loads((directory / "results.json").read_text())
+    matches = [
+        r
+        for r in rows
+        if r.get("method") == method
+        and r.get("kind") == "shared"
+        and (
+            r.get("nodes") == list(nodes)
+            if "nodes" in r
+            else r.get("prefix_depth") == max(nodes) + 1
+        )
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"Expected one saved shared control for {method}, nodes={nodes}: {directory}"
+        )
+    return matches[0]
+
+
 def diagnose(
     config,
     source,
@@ -1069,6 +1092,14 @@ def diagnose(
         raise ValueError(
             "Dense reconstruction fitting requires frozen reference maps and depth <=5"
         )
+    saved_controls = (
+        {
+            depth: shared_reference_row(reference, "orbit_ward_mixed", range(depth))
+            for depth in depths
+        }
+        if fitted
+        else {}
+    )
     torch.set_num_threads(training["threads"])
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
@@ -1406,14 +1437,7 @@ def diagnose(
                 strict_reload_passed=True,
             )
             if fitted and method == "orbit_ward_mixed":
-                saved_rows = json.loads((reference / "results.json").read_text())
-                saved = next(
-                    r
-                    for r in saved_rows
-                    if r["method"] == method
-                    and r["prefix_depth"] == row["prefix_depth"]
-                    and r["kind"] == "shared"
-                )
+                saved = saved_controls[row["prefix_depth"]]
                 if abs(saved["mean_task_accuracy"] - row["mean_task_accuracy"]) > 2e-4:
                     raise AssertionError("Failed to reproduce frozen mixed control")
             results.append(row)

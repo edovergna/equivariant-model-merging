@@ -128,3 +128,23 @@ its remaining four pairs. The spherical gate checks native GPU field transport
 before its two pair jobs. CPU summaries depend on the corresponding pair array.
 The scheduler warned that allocation budget is low; accepted jobs may be
 cancelled if budget is insufficient when they start. No monitoring is performed.
+
+## Compatibility retry
+
+The original C4 MNIST gate 28917661 failed before saving any result rows:
+its saved control records use zero-based `nodes` rather than `prefix_depth`.
+Every downstream job was cancelled by the original cross-setting success
+dependencies. This is an artifact-reader error, not a failed merge or failed
+equivariance test; there are no fitted transfer accuracy results from that run.
+
+The reader now selects one actual shared control using either schema, validates
+the selection before map fitting/evaluation, and rejects ambiguous or missing
+controls. The complete diagnostic regression exercises legacy records; all
+twenty orbit/map tests pass. All 25 saved C4/D4 controls and both spherical
+baseline tables were also checked directly. Numerical maps and fit settings
+are unchanged. Failed artifacts and the original receipt are preserved.
+
+The retry retains sequential GPU phases and the four-GPU cap, but uses
+after-completion dependencies between datasets/architectures. Within each
+setting, fitting remains gated on its own checks and summaries require all
+pairs to succeed. Thus a failed setting no longer cancels unrelated settings.

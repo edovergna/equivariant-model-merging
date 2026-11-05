@@ -29,6 +29,7 @@ from experiments.mnist.orbit_merging import (
     fit_equivariant_decoder,
     summarize_fitted_maps,
     fitted_pair_inputs,
+    shared_reference_row,
 )
 from experiments.mnist.task_study import identity_maps
 from experiments.mnist.zipit_eq import expand_equivariant_model
@@ -38,6 +39,32 @@ class OrbitMergingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_shared_reference_accepts_both_schemas_and_rejects_projection_rows(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for coordinate in ({"nodes": [0, 1]}, {"prefix_depth": 2}):
+                rows = [
+                    dict(
+                        method="orbit_ward_mixed",
+                        kind="projection",
+                        mean_task_accuracy=0.95,
+                        **coordinate,
+                    ),
+                    dict(
+                        method="orbit_ward_mixed",
+                        kind="shared",
+                        mean_task_accuracy=0.75,
+                        **coordinate,
+                    ),
+                ]
+                (root / "results.json").write_text(json.dumps(rows))
+                self.assertEqual(
+                    shared_reference_row(root, "orbit_ward_mixed", range(2))["mean_task_accuracy"],
+                    0.75,
+                )
+                with self.assertRaisesRegex(ValueError, "Expected one saved shared control"):
+                    shared_reference_row(root, "orbit_ward_mixed", range(4))
 
     def test_fitted_inputs_support_older_c4_layout(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -112,13 +139,13 @@ class OrbitMergingTests(unittest.TestCase):
                     dict(
                         method="orbit_ward_mixed",
                         kind="projection",
-                        prefix_depth=2,
+                        nodes=[0, 1],
                         mean_task_accuracy=0.1,
                     ),
                     dict(
                         method="orbit_ward_mixed",
                         kind="shared",
-                        prefix_depth=2,
+                        nodes=[0, 1],
                         mean_task_accuracy=0.7,
                     ),
                 ],

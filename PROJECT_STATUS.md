@@ -39,6 +39,12 @@ spherical `28917669/28917670/28917671`. All 34 focused tests pass and forty
 C4 calibration fits pass. GPU phases are success-gated and sequential across
 settings, with at most four GPUs concurrently. Allocation warning persists;
 no monitoring or new source training is performed.
+Results check: the first gate failed while reading legacy result records
+without `prefix_depth`; no accuracy rows were saved and the original dependent
+pipeline was cancelled. The control reader now supports both schemas and
+checks all saved controls before execution. Twenty orbit/map tests pass,
+including the full legacy-schema diagnostic. A retry preserves each setting's
+own correctness gate while removing failure propagation between settings.
 
 ## Fitted equivariant maps complete — 2026-11-05
 
