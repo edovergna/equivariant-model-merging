@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-11-03. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
+Updated 2026-11-05. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
 Detailed stage gates and qualifications: [research plan](docs/research-plan.md).
 
 ## Current objective
@@ -20,32 +20,39 @@ and actual compactness are separate checks.
 | 1B: reconstruction variants | Same Ward-style rule, regular or mixed output orbits; 2/4/6 shared convolutions | Completed five pairs: regular 83.19/62.25/45.91%, mixed 83.79/59.24/44.53%; equivariance preserved |
 | 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Completed: depth-two scalar 64.92%, regular reconstruction 67.13%, mixed 69.15%; all 120 duplicate fixtures pass |
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
+| 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
 | 2: C4 Wide ResNet | Author CIFAR recipe adaptation; residual maps and mixed field types | Upstream sources inspected; execution gated |
 | 3: residual separate tasks | Extend beyond the current disjoint-MNIST study | Later |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## Fixed-action dense reconstruction experiment — 2026-11-04
+## Fitted equivariant maps complete — 2026-11-05
 
-Authorized next test: replace hard equal averaging by a closed-form
-equivariant residual-regression decoder and its pseudoinverse, keeping the
-mixed output representations and widths fixed. Three depth-two candidates
-per pair: frozen equal means, half fit, full fit. All fifteen existing D4
-pairs are reused; no source training. BN affine initialization and tying
-are controlled, and only the usual running-stat reset is performed.
-Calibration-only preflight passes all 60 fitted maps, reducing the selected
-reconstruction loss by 35–86% with symmetry retained. Task accuracy remains
-to be evaluated. [Design, mathematics and outputs](docs/fitted-equivariant-maps.md).
-Submitted from frozen commit `2d60de2`: pair-zero gate `28892576`, remaining
-pairs `28892577` after success, CPU summary `28892578` after all pairs.
-All 30 tests pass. Scheduler submissions were accepted with a low-allocation
-warning; no ongoing monitoring is performed.
-Results check: gate failed on reference-path variable reuse before any result
-row was saved; dependent jobs were cancelled. Path/depth bookkeeping is fixed
-and a complete diagnostic regression now passes. No fitted-model accuracy is
-claimed from the failed attempt. Retry details are recorded in the design.
-Corrected retry accepted from `17e00eb`: gate `28893678`, remaining pairs
-`28893681`, summary `28893683`. Eighteen orbit tests pass, including the full
-diagnostic execution regression. Failed outputs and original receipt preserved.
+All corrected jobs completed: gate 28893678, pairs 1–14 under 28893681,
+summary 28893683. At two shared convolutions across all fifteen D4 pairs,
+equal-average mixed maps give 72.70 +/- 7.01% task mean, half-fit
+80.97 +/- 3.72%, full-fit 83.59 +/- 3.02%. Full improves all fifteen pairs
+by a mean +10.89 pp (paired 95% CI [7.39, 14.40]); half improves all fifteen
+by +8.28 [5.85, 10.71]. Both individual tasks improve on every pair.
+Original scalar ZipIt gives 72.53%, scalar Ward 75.16%, and unmerged sources
+93.06%. The target remains comparable ZipIt accuracy with equivariance
+preserved; superiority is not required for success.
+
+Output actions, scalar widths, checkpoints, calibration and BN affine
+initialization are fixed. Dense fits use raw training moments; no gradient
+training. Output invariance MSE stays below 3.51e-12 and hidden relative
+RMS below 4.38e-7. All 45 shared/control models pass strict reload. All 90
+comparison rows were verified independently from saved predictions; the
+fifteen equal-average controls reproduce previous task/joint accuracies
+exactly. Parameter counts match within each pair; no new timing was run.
+The original failed gate and cancelled dependent submissions are preserved;
+only bookkeeping changed for the successful retry, not numerical fitting.
+
+This is positive evidence that fitting more general equivariant maps recovers
+useful information beyond the hard averaging/copying family while retaining
+the same mixed representations. It is currently established at this depth
+on this dataset/group. [Full findings and protocol](docs/fitted-equivariant-maps.md).
+Outputs: `results/stage1/fashion_d4/fitted_maps/summary/`.
+No new jobs were launched during this results check.
 
 ## Structural guarantee audited — 2026-11-04
 

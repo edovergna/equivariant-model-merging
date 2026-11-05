@@ -6,6 +6,54 @@ averaging discard avoidable information, keeping the current mixed output
 representations and widths fixed. It uses all fifteen existing D4
 Fashion-MNIST source pairs; no source training is performed.
 
+## Completed results — 2026-11-05
+
+Corrected gate 28893678, all fourteen tasks of 28893681 and summary 28893683
+completed successfully. Fifteen independent source pairs, two physically
+shared convolutions, validation-only accuracy:
+
+| Method | Task A | Task B | Task mean +/- sample SD | Joint accuracy |
+|---|---:|---:|---:|---:|
+| Original scalar ZipIt | 68.15% | 76.91% | 72.53 +/- 5.09% | 51.26% |
+| Scalar Ward | 73.04% | 77.28% | 75.16 +/- 4.51% | 52.72% |
+| Equal-average mixed control | 69.12% | 76.27% | 72.70 +/- 7.01% | 50.87% |
+| Half fitted decoder | 78.11% | 83.84% | 80.97 +/- 3.72% | 59.61% |
+| Full fitted decoder | 80.49% | 86.69% | 83.59 +/- 3.02% | 62.51% |
+| Unmerged source pair, common BN reset | 90.46% | 95.67% | 93.06 +/- 0.49% | 74.67% |
+
+Full-minus-equal task mean is +10.89 percentage points, paired Student-t
+95% CI [7.39, 14.40], with 15/15 wins. Half-minus-equal is +8.28 points,
+CI [5.85, 10.71], also 15/15 wins. Both variants improve each individual
+task on every pair. Full exceeds original scalar ZipIt in 15/15 pairs
+(mean +11.06 points), and scalar Ward in 14/15 (mean +8.43 points).
+These intervals describe seed variation on the same fixed split, not
+uncertainty over new datasets. The protocol was fixed before these fitted
+validation scores; no tuning or selection between strengths was performed.
+
+Full-fit output invariance MSE is at most 2.26e-12; half-fit at most 3.51e-12.
+Maximum hidden equivariance relative RMS is 4.38e-7 across all 45 new/control
+models. Every candidate passes strict checkpoint reload and physically
+shares the prefix. The representations and scalar widths are unchanged,
+and parameter counts match within each pair. The fitted U maps are absorbed
+into the suffix convolutions; both original source prefix computations are
+removed. No additional runtime measurement was made.
+
+Independently recomputed all 90 comparison prediction rows over 5,000
+validation images and eight group actions, including both task accuracies,
+task mean, joint accuracy and invariance errors. All fifteen reproduced
+equal-average controls match their previous task and joint accuracies
+exactly. Aggregate means and sample SDs were checked independently. Receipt:
+`fitted_maps/summary/verification.json` under the D4 study root.
+
+This supports fitting a broader equivariant map family at a fixed output
+representation: the local reconstruction improvement translates into a
+substantial accuracy improvement in the actual shared nonlinear prefix.
+The experiment combines dense maps with raw-moment reconstruction fitting;
+it does not isolate an arbitrary weighting change alone or establish the
+same gains at deeper interfaces, on other datasets, or with attention.
+The objective remains useful accuracy comparable to ZipIt with equivariance
+preserved. The full table is `fitted_maps/summary/report.md`.
+
 ## Fixed design
 
 - Two shared convolutions, the primary condition from the completed study.

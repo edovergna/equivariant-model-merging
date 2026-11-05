@@ -5,6 +5,18 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
+## Latest: fitted equivariant maps, 15 D4 pairs
+
+At two shared convolutions, fitting dense equivariant decoder maps improves
+task-aware validation accuracy from 72.70 +/- 7.01% (equal-average mixed
+maps) to 80.97 +/- 3.72% (half fit) and 83.59 +/- 3.02% (full fit).
+Both fitted variants improve all fifteen pairs and both tasks on every pair.
+Original scalar ZipIt gives 72.53 +/- 5.09%, scalar Ward 75.16 +/- 4.51%.
+Output representations, widths and BN affine initialization are fixed;
+equivariance is preserved. All 90 comparison prediction rows were independently
+verified and all fifteen equal-average controls reproduce exactly.
+See [the design and completed findings](docs/fitted-equivariant-maps.md).
+
 ## Completed validation: scalar Ward and 15 independent D4 pairs
 
 The scalar reconstruction control and ten additional D4 Fashion-MNIST pairs
