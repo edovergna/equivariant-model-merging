@@ -25,7 +25,7 @@ and actual compactness are separate checks.
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## Residual graph audit passed; stream-location comparison submitted
+## Residual stream-location comparison completed
 
 The full pinned official ResNet-20 graph engine agrees with our convolution/BN
 transport assembly across three stages and twelve map sites, including
@@ -45,7 +45,19 @@ trained-MNIST CPU integration gate pass. GPU integration array 28924135 gates
 full array 28924137, both indices 0–1 for MNIST/Fashion. Tag
 `20261105T145341Z`; receipt in
 `results/stage2/residual_location_launch_20261105T145341Z/`. Both accepted
-with the existing low-budget warning. Full metrics/reproduction are pending.
+with the existing low-budget warning; both now completed successfully.
+Input controls reproduce previous accuracies/logits, and hidden maps/statistics
+remain bitwise fixed. First-block scalar improves 47.21->64.24% MNIST and
+61.61->67.74% Fashion. Equal/half/full move 57.18->43.78 / 51.64->49.24 /
+45.56->53.32% on MNIST and 70.68->60.38 / 75.94->69.90 / 71.22->68.76%
+on Fashion. Every stem-only condition worsens. Moving one tied map's matching
+site is not a general fix. Structured symmetry remains numerical, resources
+are unchanged at each boundary, and every recovery/reload gate passes.
+The full graph audit (including counters) has max logit error 4.77e-7.
+All forty saved prediction rows, original controls and fixed hidden maps
+independently verify; receipt saved beside the submission receipt.
+Next proposed diagnostic: combine the original input map with the new output
+map and transport the skip M_out U_in, keeping branch maps fixed. Not submitted.
 Both datasets use the same rule;
 no untied stream maps, retraining or extra seeds are introduced. Full design:
 [first residual merge](docs/residual-first-merge.md#official-graph-audit-and-controlled-matching-location-test).

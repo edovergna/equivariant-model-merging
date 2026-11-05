@@ -156,18 +156,85 @@ MNIST/Fashion; tag `20261105T145341Z`. Full output roots are
 Receipt: `results/stage2/residual_location_launch_20261105T145341Z/submission.json`.
 Implementation commit `0509c0d`; no source recipe or checkpoint changes.
 Both arrays were accepted with the existing low-budget warning. Final metrics
-and full saved-prediction reproduction remain pending at submission.
+and full saved-prediction reproduction were pending at submission; both have
+since completed as recorded below.
+
+### Controlled location results — completed
+
+Both integration tasks (28924135) and full tasks (28924137) completed with
+exit zero. Each full dataset comparison contains twenty rows: two locations,
+each with two unmerged references and eight compressed candidates. All input
+control accuracies and saved logits/labels reproduce the first experiment.
+Hidden statistics are bitwise identical between locations; hidden merge and
+unmerge matrices are bitwise identical to the frozen original maps. Thus the
+counter correction has no observed predictive effect after BN reset.
+
+The complete official graph audit passes in both jobs, including integer
+counters; maximum logit discrepancy is 4.77e-7. This is the supported author's
+postactivation model audit, not proof that all approximations in our
+preactivation compression preserve source functions.
+
+**Shared stem plus first block: task-aware validation mean.**
+
+| Method | MNIST input | MNIST output | Fashion input | Fashion output |
+|---|---:|---:|---:|---:|
+| Scalar ZipIt matcher + adapter | 47.21% | 64.24% | 61.61% | 67.74% |
+| Equivariant equal means | 57.18% | 43.78% | 70.68% | 60.38% |
+| Equivariant half fit | 51.64% | 49.24% | 75.94% | 69.90% |
+| Equivariant full fit | 45.56% | 53.32% | 71.22% | 68.76% |
+
+Scalar block accuracy improves +17.03 pp MNIST and +6.13 pp Fashion. This
+recovers part of the weak scalar baseline through a matching-location change.
+Structured equal/half/full block deltas are -13.40/-2.40/+7.76 pp on MNIST
+and -10.30/-6.04/-2.46 pp on Fashion. Hence output matching does not provide a
+consistent fix for our equivariant methods. Under the output-matching rule,
+none of the structured variants matches scalar accuracy on this MNIST pair;
+Fashion half/full remain comparable to scalar while preserving symmetry.
+Do not select a different best condition per dataset and report it as a fixed
+validated method. All rules here are exploratory, one pair per dataset.
+
+**Shared stem only: task-aware validation mean.**
+
+| Method | MNIST input | MNIST output | Fashion input | Fashion output |
+|---|---:|---:|---:|---:|
+| Scalar ZipIt matcher + adapter | 93.24% | 57.64% | 84.83% | 82.88% |
+| Equivariant equal means | 92.24% | 61.84% | 89.68% | 88.00% |
+| Equivariant half fit | 96.16% | 66.78% | 91.12% | 88.22% |
+| Equivariant full fit | 96.36% | 72.92% | 91.64% | 86.34% |
+
+Every stem-only candidate loses accuracy when assigned the output-derived
+stream map. For example, MNIST full fit falls from 96.36% to 72.92%.
+The location choice therefore trades off performance at different parts of
+the shared block. This suggests investigating the one-map input/output tie;
+it does not prove that this tie is the only or principal cause of loss.
+
+Structured output-location candidates retain hidden relative RMS <=5.99e-7
+and output probability-invariance MSE <=4.22e-12. Every duplicate/transport
+and reload gate passes. At a fixed sharing boundary, convolution/matrix-product
+FLOPs are identical between matching locations: stem-only +0.35%, first block
+-5.85% relative to both exported sources. No inference latency measured.
+Full comparison jobs each took 1:59, plus 0:49/0:48 integration checks.
+
+Per-task/joint numbers, predictions, maps and checks are under the nested
+`input/` and `output/` directories of each dataset's
+`merge-location_20261105T145341Z/` output. All forty prediction rows were independently verified for class counts,
+per-task/joint accuracy and invariance, along with original control logits,
+source hashes and fixed hidden maps/statistics. Verification reuses saved
+predictions; receipt:
+`results/stage2/residual_location_launch_20261105T145341Z/verification.json`.
+No new jobs submitted in this check.
 
 ### Possible later extension — untied output map, not submitted
 
-The current stream map is fitted on the first preactivation and reused at the
-residual sum, without matching or fitting to sum activations. This tie is an
-algorithmic restriction used for an identity-style skip; equivariance itself
+Both tested conditions reuse one stream map at the stem and residual sum,
+selecting it from either input or output preactivation statistics. This tie
+is an algorithmic restriction used for an identity-style skip; equivariance itself
 does not require identical maps when a transported shortcut is retained.
 
-After the tied output-location test, a possible further experiment would retain
-the current input/branch maps and fit
-or match a separate output map on the residual-sum activations. Then use
+A focused next comparison can reuse maps already computed here: keep the
+original good input map, keep the frozen branch-hidden map, and use the new
+output-derived map only at the residual sum and suffix decoder. No new
+matching or source training is needed. Then use
 
 \[
  W_2^*=M_{\mathrm{out}}W_2^\oplus U_h,

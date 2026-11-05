@@ -15,7 +15,10 @@ stem task means: 96.36% MNIST / 91.64% Fashion. Sharing the first block causes
 large losses for all methods; structured symmetry remains at numerical precision.
 The full official graph audit now checks transport parity; a controlled
 input/output stream-matching comparison keeps branch-hidden maps frozen.
-GPU check array **28924135** gates comparison array **28924137**.
+GPU arrays **28924135/28924137 completed**, reproducing all original input
+controls. Output-based matching improves scalar block merges but gives mixed
+or worse equivariant results and worsens every stem-only row; it is not a
+general fix. Structured symmetry remains numerical.
 [First residual merge protocol](docs/residual-first-merge.md). Five-pair replication remains unsubmitted.
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 
