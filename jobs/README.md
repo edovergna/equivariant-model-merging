@@ -35,6 +35,7 @@ audit as a gate. Set `RESIDUAL_REFERENCE_TAG=20261105T130402Z` and a fresh
 input controls and evaluate output matching with every branch-hidden map
 frozen from that reference. Keep an after-success dependency from both
 integration tasks to both full tasks, with invalid-dependency cancellation.
+Submitted arrays: check 28924135, full 28924137; tag `20261105T145341Z`.
 No source training is performed. Nested `input/` and `output/` results and a
 combined report are written under the stage's dataset-specific output root.
 

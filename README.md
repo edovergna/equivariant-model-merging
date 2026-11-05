@@ -15,6 +15,7 @@ stem task means: 96.36% MNIST / 91.64% Fashion. Sharing the first block causes
 large losses for all methods; structured symmetry remains at numerical precision.
 The full official graph audit now checks transport parity; a controlled
 input/output stream-matching comparison keeps branch-hidden maps frozen.
+GPU check array **28924135** gates comparison array **28924137**.
 [First residual merge protocol](docs/residual-first-merge.md). Five-pair replication remains unsubmitted.
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 

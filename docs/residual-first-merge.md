@@ -149,6 +149,15 @@ the trained-MNIST CPU integration comparison pass. Receipts are under
 `official_graph_audit.json` and hidden-statistics/map identity checks.
 No sources or additional seeds are trained.
 
+Submitted 2026-11-05: GPU integration array **28924135**, then full comparison
+array **28924137** after both integration tasks succeed. Indices 0/1 are
+MNIST/Fashion; tag `20261105T145341Z`. Full output roots are
+`results/stage2/residual_<dataset>_c4/merge-location_20261105T145341Z/`.
+Receipt: `results/stage2/residual_location_launch_20261105T145341Z/submission.json`.
+Implementation commit `0509c0d`; no source recipe or checkpoint changes.
+Both arrays were accepted with the existing low-budget warning. Final metrics
+and full saved-prediction reproduction remain pending at submission.
+
 ### Possible later extension — untied output map, not submitted
 
 The current stream map is fitted on the first preactivation and reused at the

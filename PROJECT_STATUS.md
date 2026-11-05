@@ -25,7 +25,7 @@ and actual compactness are separate checks.
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## Residual graph audit and stream-location comparison — prepared
+## Residual graph audit passed; stream-location comparison submitted
 
 The full pinned official ResNet-20 graph engine agrees with our convolution/BN
 transport assembly across three stages and twelve map sites, including
@@ -41,7 +41,12 @@ All branch-hidden maps/coefficients remain frozen from the first experiment;
 their natural-source statistics must be bitwise identical. Stream maps remain
 tied; all other settings and source checkpoints are fixed. Input controls
 must reproduce saved full predictions/accuracies. Twelve tests and the
-trained-MNIST CPU integration gate pass. Both datasets will use the same rule;
+trained-MNIST CPU integration gate pass. GPU integration array 28924135 gates
+full array 28924137, both indices 0–1 for MNIST/Fashion. Tag
+`20261105T145341Z`; receipt in
+`results/stage2/residual_location_launch_20261105T145341Z/`. Both accepted
+with the existing low-budget warning. Full metrics/reproduction are pending.
+Both datasets use the same rule;
 no untied stream maps, retraining or extra seeds are introduced. Full design:
 [first residual merge](docs/residual-first-merge.md#official-graph-audit-and-controlled-matching-location-test).
 
