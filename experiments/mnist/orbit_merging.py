@@ -392,8 +392,14 @@ def quotient_action(unmerge, element=1, group_name="C4"):
 
 def quotient_actions(unmerge, group_name):
     """Every group matrix, not just a rotation generator."""
+    # A valid partition induces exact 0/1 permutations. Float32 averaging of
+    # clusters of size seven can instead produce 1.000000119; validate in
+    # double precision and store the exact combinatorial action.
     return torch.stack(
-        [quotient_action(unmerge, g, group_name) for g in range(planar_group(group_name).order)]
+        [
+            quotient_action(unmerge.double(), g, group_name).round().to(unmerge)
+            for g in range(planar_group(group_name).order)
+        ]
     )
 
 

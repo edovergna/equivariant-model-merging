@@ -161,3 +161,18 @@ Original receipt: `submission_28917661_failed.json`; retry: `submission.json`
 under `results/stage1/fitted_transfer_20261105/`. Failed partial outputs:
 `results/stage1/disjoint_c4/fitted_maps/failed_gate_28917661_pair_0/`.
 The scheduler accepted every retry with the same low-allocation warning.
+
+## One-pair numerical retry
+
+The corrected MNIST gate and pairs 2–4 completed. Pair 1 stopped before saving
+result rows: computing its induced action in float32 for a seven-member cluster
+gave a diagonal value 1.000000119, which the dense permutation check correctly
+rejected against a 1e-12 tolerance. Induced actions are now validated in float64
+and stored as their exact 0/1 permutations. The strict checker remains unchanged;
+fitted M/U coefficients and forward-model parameters are unaffected. A regression
+covers seven-member clusters for both C4 and D4.
+
+Only MNIST pair 1 and its cancelled summary need retrying. The four completed
+MNIST comparisons are preserved. Fashion was already released by the completion
+dependency; spherical remains queued after Fashion. No other comparison is
+restarted or cancelled for this fix.

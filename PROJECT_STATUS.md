@@ -48,6 +48,12 @@ own correctness gate while removing failure propagation between settings.
 Retry accepted from `5399932`: MNIST `28917836/28917837/28917838`, Fashion
 `28917839/28917840/28917841`, spherical `28917842/28917843/28917844`
 (gate/pairs/summary). Failed artifacts preserved; no numerical changes.
+MNIST gate and pairs 2–4 completed; pair 1 failed a strict permutation check
+because float32 cluster averaging produced 1.000000119 instead of one.
+Induced actions now use validated exact permutations; fit coefficients are
+unchanged. Only that pair and its summary are retried. Fashion and spherical
+continue on their existing chain; the queue's Dependency reasons reflect the
+configured sequence, not a deadlock.
 
 ## Fitted equivariant maps complete — 2026-11-05
 

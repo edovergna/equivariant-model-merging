@@ -40,6 +40,17 @@ class OrbitMergingTests(unittest.TestCase):
     def setUpClass(cls):
         torch.set_num_threads(2)
 
+    def test_induced_actions_are_exact_permutations_for_seven_member_clusters(self):
+        for name in ("C4", "D4"):
+            group = planar_group(name)
+            u = torch.eye(group.order).repeat(7, 1)
+            actions = quotient_actions(u, name)
+            torch.testing.assert_close(actions, actions.round(), atol=0, rtol=0)
+            for g in range(group.order):
+                torch.testing.assert_close(actions[g], group.left_regular_matrix(g), atol=0, rtol=0)
+            checks = dense_map_checks(u.T / 7, u, actions, name)
+            self.assertLess(checks["intertwiner_max_error"], 1e-12)
+
     def test_shared_reference_accepts_both_schemas_and_rejects_projection_rows(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
