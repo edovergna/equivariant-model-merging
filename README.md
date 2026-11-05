@@ -5,9 +5,10 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-The C4 residual-CNN pilot for MNIST and Fashion-MNIST was submitted on
-2026-11-05: GPU checks, real-epoch timing, then four specialist training runs
-with timing-sized wall limits. Five-pair replication remains unsubmitted.
+The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
+each. Unmerged task-aware validation means are **97.96% on MNIST** and
+**94.80% on Fashion-MNIST**. Each run took about 4½ minutes. The residual
+merge adapter is next; five-pair replication remains unsubmitted.
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 
 The frozen fitted-map transfer to existing C4 MNIST, C4 Fashion-MNIST and

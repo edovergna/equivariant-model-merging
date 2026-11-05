@@ -159,7 +159,10 @@ and deviations from the full upstream WRN, as well as the still-unimplemented
 residual compact merger, are documented in [the residual setup](residual-mnist-setup.md).
 The user subsequently authorized training: GPU checks 28920043 gate timing
 28920045, followed by CPU release 28920047, which sizes the wall limit and
-submits only four pilot sources. Replication waits for convergence review.
+submitted only four pilot sources as array 28920274. All completed 31 epochs;
+task-aware own-task validation means are 97.96% MNIST and 94.80% Fashion.
+First validate the residual merge adapter with uncompressed/duplicate controls
+and a shared stem plus identity block. Replication remains unsubmitted.
 The CIFAR plan below remains separate.
 
 The author code and experiment entry script were inspected at fixed revisions;

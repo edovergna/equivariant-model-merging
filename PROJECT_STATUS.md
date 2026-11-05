@@ -21,11 +21,28 @@ and actual compactness are separate checks.
 | 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Completed: depth-two scalar 64.92%, regular reconstruction 67.13%, mixed 69.15%; all 120 duplicate fixtures pass |
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
-| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Checks 28920043, timing 28920045, automatic pilot release 28920047 submitted; four sources after success; residual merge adapter pending |
+| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Pilot 28920274 completed: MNIST task mean 97.96%, Fashion 94.80%; GPU checks pass; residual merge adapter pending |
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## Residual source pilot submitted — 2026-11-05
+## Residual source pilot completed — 2026-11-05
+
+All four tasks in training array 28920274 completed 31 epochs (exit zero).
+Selected-checkpoint own-task validation accuracies are MNIST A/B
+99.60/96.32% (mean **97.96%**) and Fashion A/B 92.60/97.00%
+(mean **94.80%**). Each is selected by validation cross entropy over all C4
+actions; Fashion A's final-epoch 92.76% is not the selected checkpoint.
+Runs took 4:36–4:46 each. Output probability-invariance MSE is at most
+1.04e-12. Accuracy flattens but some losses still improve; this is a useful
+pilot, not proof of complete convergence. No jobs remain queued or running.
+
+The next step is implementing/validating the residual-graph merger, beginning
+with uncompressed and duplicate controls, then the stem plus one identity
+block. Compare scalar ZipIt and equivariant equal/half/full maps. No merging
+or five-pair replication is submitted. Full numbers and source receipts:
+[residual results](docs/residual-mnist-setup.md#pilot-results--completed).
+
+Submission history:
 
 After preparing the setup without submission, the user authorized launching
 training. GPU checks 28920043 gate timing 28920045; CPU release 28920047 then

@@ -1,4 +1,4 @@
-# Prepared residual CNN: MNIST and Fashion-MNIST
+# Residual CNN: MNIST and Fashion-MNIST
 
 Prepared 2026-11-05 without submission, then **pilot launch authorized and
 submitted** that day. GPU checks 28920043 gate real-epoch timing 28920045;
@@ -17,6 +17,54 @@ up to minutes with a twenty-minute minimum; estimates above twelve hours
 stop release for inspection. Success dependencies and invalid-dependency
 cancellation gate every stage. Slurm accepted the jobs with a low-budget
 warning; insufficient budget can still cancel them.
+
+## Pilot results — completed
+
+GPU checks, timing and automatic release completed successfully. Pilot array
+**28920274**, tasks 0–3, completed all 31 epochs with exit code zero. No jobs
+remain running or pending. The five-pair replication has not been submitted.
+
+| Dataset | A (classes 0–4), seed 0 | B (classes 5–9), seed 10000 | Task-aware mean | Selected epochs A/B |
+|---|---:|---:|---:|---:|
+| MNIST | 99.60% | 96.32% | 97.96% | 31 / 30 |
+| Fashion-MNIST | 92.60% | 97.00% | 94.80% | 28 / 31 |
+
+These are own-task validation accuracies on 2,500 examples per task, averaged
+over the four exact C4 actions. Selection minimizes validation cross entropy,
+not classification error: Fashion A's final epoch scores 92.76%, but its
+selected epoch 28 has lower cross entropy and scores 92.60%. The task-aware
+mean is an unmerged specialist-pair reference, not a merged-model or joint
+10-class score. Each specialist has only its own five-class head.
+
+Slurm elapsed times A/B were 4:46 / 4:46 on MNIST and 4:36 / 4:41 on Fashion.
+One-epoch timing measured about eight seconds including four-action validation.
+All pilot setup/timing/training jobs together used approximately 45.31 billing
+units from Slurm allocated billing rates times elapsed hours; this is an
+accounting estimate, not an invoice.
+
+GPU synthetic checks passed all interfaces and strict reload: maximum hidden
+relative RMS 1.13e-6. Selected trained checkpoints have probability-invariance
+mean squared error between 6.78e-14 and 1.04e-12 on their full validation sets;
+these are output diagnostics, not trained hidden-feature measurements.
+
+The curves show useful sources and flattening accuracy. Cross entropy still
+improves near epoch 31 for several specialists, so this does not establish
+full optimizer convergence. Keep the frozen pilot recipe for the first merge
+diagnostic; no automatic training extension or replication is released.
+The next step is the residual-graph adapter below, validated first with an
+uncompressed/duplicate control and then sharing the stem plus one complete
+identity block. Compare official scalar ZipIt, equal-mean equivariant maps
+and half/full fits with both task heads retained.
+
+All four best checkpoints strictly reload into fresh native residual models;
+metadata and selection match their histories. A separate eight-example per-task
+CPU probe passes all four C4 actions (max logit difference 1.29e-5). This is a
+reload/symmetry check; the full validation accuracies above come from training
+receipts and were not independently recomputed.
+
+Machine-readable results and checkpoint consistency checks are saved to
+`results/stage2/residual_launch_20261105T115826Z/pilot_results.json`.
+The launch description below is retained as the submission-time record.
 
 ## Architecture and provenance
 
@@ -158,6 +206,7 @@ projection correctly. Synthetic backward/optimizer update, train/eval cache
 transitions and strict native checkpoint reload passed. The shared endpoint
 trainer was exercised on a tiny synthetic fixture and saves residual-model
 weights/metadata correctly. These are execution checks, not source accuracies.
-Actual GPU validation and real-source convergence remain untested.
+These CPU checks preceded launch; actual GPU checks and pilot training have
+since completed as recorded above. Full optimizer convergence remains unproven.
 
 Receipts: `results/stage2/residual_setup_20261105/{mnist,fashion_mnist}/checks.json`.
