@@ -22,6 +22,7 @@ general fix. Structured symmetry remains numerical.
 The preferred follow-up now keeps six canonical regular C4 fields at both
 shared interfaces, while permitting dense fitted group-convolution blocks in M.
 Mixed orbits remain an ablation; source training and widths stay fixed.
+GPU checks **28925978** gate the full comparison **28925980**.
 [First residual merge protocol](docs/residual-first-merge.md). Five-pair replication remains unsubmitted.
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 

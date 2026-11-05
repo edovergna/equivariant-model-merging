@@ -25,7 +25,7 @@ and actual compactness are separate checks.
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## Preserve regular representations with dense equivariant maps — prepared
+## Regular representation preserved; dense-map comparison submitted
 
 The user's preferred next construction preserves exactly the representation
 of one original specialist: six regular C4 fields (24 channels), from twelve
@@ -45,8 +45,11 @@ training, seeds or hyperparameter changes. Scalar/source controls must
 reproduce their saved predictions; convolution/matrix-product FLOPs stay fixed.
 Fourteen tests and the trained-MNIST CPU integration gate pass at both sites;
 all regular maps have six four-coordinate orbits and fitted M has multiple
-phase coefficients in all 72 field-pair blocks. The full comparison is
-prepared; no untied-map experiment is submitted.
+phase coefficients in all 72 field-pair blocks. GPU integration array 28925978 gates full array 28925980, indices 0–1
+for MNIST/Fashion, tag `20261105T155155Z`. Receipt:
+`results/stage2/residual_regular_launch_20261105T155155Z/submission.json`.
+Both accepted with the existing low-budget warning. Full metrics and scalar/
+source reproduction are pending. No untied-map experiment is submitted.
 [Representation-preserving protocol](docs/residual-first-merge.md#preserve-regular-representations-while-relaxing-the-coefficients-of-m).
 
 ## Residual stream-location comparison completed

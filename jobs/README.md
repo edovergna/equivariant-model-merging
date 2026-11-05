@@ -48,7 +48,8 @@ is MNIST/Fashion. Both locations, both sharing boundaries and equal/half/full
 fits are compared; regular outputs are enforced at both interfaces. GPU
 integration must succeed before full comparison submission can start.
 Cached mixed results are joined, and scalar/source prediction controls are
-reproduced. No source training is performed.
+reproduced. Submitted check/full arrays **28925978/28925980**, tag
+`20261105T155155Z`. No source training is performed.
 
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 

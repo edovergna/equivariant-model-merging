@@ -301,7 +301,15 @@ coefficients in all 72 active field-pair blocks at both interfaces; equal-mean
 M has twelve active single-phase blocks. Thus dense fitting is demonstrably
 broader than the original sparse assignments while retaining regular actions.
 Receipt: `results/stage2/residual_mnist_c4/regular_cpu_preflight_20261105/`.
-Full validation and scalar/source reproduction remain pending at this point.
+Full validation and scalar/source reproduction remain pending at submission.
+
+Submitted 2026-11-05: GPU integration array **28925978**, then full comparison
+array **28925980** after both integration tasks succeed. Indices 0/1 are
+MNIST/Fashion; tag `20261105T155155Z`. Results go to
+`results/stage2/residual_<dataset>_c4/merge-regular_20261105T155155Z/`.
+Receipt: `results/stage2/residual_regular_launch_20261105T155155Z/submission.json`.
+Implementation commit `5bff2d7`. Both arrays were accepted with the existing
+low-budget warning. No new source training, seed sweep or untied-map test.
 
 ### Possible later extension — untied output map, not submitted
 
