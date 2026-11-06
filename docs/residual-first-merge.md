@@ -695,7 +695,77 @@ Outputs: `residual_<dataset>_c4/merge-full_<tag>/seed_<r>/`; each full job
 saves fourteen new rows in `full_results.json` and joins the 46 cached rows
 for a 60-row depth curve in `results.json`. Full source-recovery logits are
 saved separately. Slurm accepted both arrays with the existing low-budget
-warning. No source training; full predictive results remain pending.
+warning. All ten jobs subsequently completed; see results below.
+
+#### Full-backbone results — verified 2026-11-06
+
+Both GPU checks and all ten full jobs completed with exit code zero, full jobs
+4:43–5:17 each. Five pairs per dataset, full validation, all four C4 actions,
+fixed output matching. Equivariant ZipIt is the regular full-fit variant; ZipIt
+is the official scalar matcher with our residual adapter. Sources are original
+selected checkpoints; merged readouts are transported, without refitting.
+Accuracy entries below are mean +/- sample standard deviation in percent;
+invariance is the mean supported-task probability MSE.
+
+**MNIST**
+
+| Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |
+|---|---:|---:|---:|---:|---:|---:|
+| Model A | 0.133 | 49.77 +/- 0.03 | 99.54 +/- 0.07 | 0* | 49.77 +/- 0.03 | 6.94e-14 |
+| Model B | 0.133 | 47.94 +/- 0.21 | 0* | 95.87 +/- 0.41 | 47.94 +/- 0.21 | 5.50e-13 |
+| ZipIt | 0.137 | 17.28 +/- 1.61 | 33.96 +/- 1.40 | 26.58 +/- 5.33 | 30.27 +/- 2.92 | 1.81e-01 |
+| Equivariant ZipIt | 0.137 | 21.92 +/- 4.55 | 37.04 +/- 13.27 | 34.39 +/- 1.74 | 35.72 +/- 6.37 | 9.06e-13 |
+
+**Fashion-MNIST**
+
+| Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |
+|---|---:|---:|---:|---:|---:|---:|
+| Model A | 0.133 | 46.18 +/- 0.17 | 92.37 +/- 0.34 | 0* | 46.18 +/- 0.17 | 7.78e-13 |
+| Model B | 0.133 | 48.48 +/- 0.08 | 0* | 96.97 +/- 0.16 | 48.48 +/- 0.08 | 4.58e-13 |
+| ZipIt | 0.137 | 14.35 +/- 4.25 | 26.65 +/- 7.31 | 29.27 +/- 9.13 | 27.96 +/- 7.62 | 1.83e-01 |
+| Equivariant ZipIt | 0.137 | 23.89 +/- 6.43 | 33.12 +/- 10.38 | 45.88 +/- 9.46 | 39.50 +/- 7.84 | 6.53e-13 |
+
+*0 means the specialist has no head for that task's labels. It does not mean
+its features were tested with a trained cross-task classifier. Source Joint
+evaluates its one head on the balanced label union; Avg includes unsupported
+task accuracy as zero. Source and merge FLOPs count one image and all emitted
+readouts, using the same convolution/matrix-product convention.
+
+Full sharing is more lossy than partial sharing: regular output-matched Avg/Joint
+MNIST 73.96/57.04% at one block, 66.11/47.88% at two, 35.72/21.92% at six;
+Fashion 66.04/46.71%, 57.86/40.21%, 39.50/23.89%. The six-block model keeps
+the earlier stage's maps/moments fixed, adding newly compressed later stages
+and a shared final BN/ReLU. These checks do not isolate the dominant loss
+mechanism. Head refitting is a proposed separate diagnostic, not part of these
+results.
+
+The regular/full-fit primary has a higher task mean than scalar on four of
+five MNIST and all five Fashion pairs. Mixed full fit is a separate ablation:
+Avg/Joint 39.15/24.42% MNIST, 35.46/21.48% Fashion. Input matching gives regular
+full-fit Avg 27.67% / 35.92%; both matching choices and all equal/half/full
+variants remain visible in the full report. No per-seed best-method selection.
+
+All 140 new predictions, twenty derived specialist rows, ten full-validation
+uncompressed controls, twenty source hashes and 540 regular interface maps
+verify. All 460 cached curve rows remain unchanged. Maximum structured hidden
+relative RMS is 3.21e-6, output probability-invariance MSE 3.36e-12; full
+uncompressed validation max logit error is 3.32e-5. Native export, oracle and
+automatic duplicates, group weight sharing, invariant readouts, strict reload
+and earlier-interface/hidden-statistics reproduction gates pass. Checkpoints
+contain one six-block backbone, two linear heads and no source suffixes or
+runtime decoder. Regular widths remain 6/12/24 canonical C4 fields.
+
+Actual regular resources are 391,294 expanded parameters and 137,096,880 FLOPs
+versus 780,898 / 265,882,176 for both exported sources, a 48.44% FLOP reduction.
+Each specialist costs 132,941,088 FLOPs; the two source architectures are
+identical, so halving the verified pair count is valid. Pointwise BN/ReLU
+are excluded; latency is unmeasured.
+
+Artifacts: `results/stage2/residual_full_launch_20261106T105402Z/report.md`
+(four-row tables, all ablations and depth curves), `summary.json` (600 curve
+rows, specialist rows and table statistics), `verification.json`. Verification
+reuses saved predictions without fresh forward inference. Validation only,
+five seed pairs per dataset. No new jobs or supervised head refitting.
 
 ### Possible later extension — untied output map, not submitted
 

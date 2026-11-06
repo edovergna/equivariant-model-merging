@@ -41,7 +41,7 @@ original source baselines. Existing raw scientific artifacts remain intact.
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## Fully shared residual backbone submitted
+## Fully shared residual backbone completed
 
 On the user's request, merge the entire architecture: one stem, all six blocks,
 both projection shortcuts, final BN/ReLU and spatial pool. Only two linear
@@ -75,7 +75,35 @@ implementation `2b1178e`. Receipt/source hashes and output paths:
 Full outputs: `residual_<dataset>_c4/merge-full_<tag>/seed_<r>/`.
 Full jobs additionally validate the uncompressed network against entire
 saved source validation logits. Both submissions accepted with the existing
-low-budget warning. No source training. Accuracy and joint results pending.
+low-budget warning. Both gates and all ten full jobs completed successfully
+(full jobs 4:43–5:17). No source training or head refitting was performed.
+Five-pair output-matched results, using regular full fit as the fixed primary
+Equivariant ZipIt variant: MNIST Avg 35.72 +/- 6.37%, Joint 21.92 +/- 4.55%,
+versus scalar ZipIt Avg 30.27 +/- 2.92%, Joint 17.28 +/- 1.61%. Fashion Avg
+39.50 +/- 7.84%, Joint 23.89 +/- 6.43%, versus scalar Avg 27.96 +/- 7.62%,
+Joint 14.35 +/- 4.25%. Primary invariance MSE means are 9.06e-13 / 6.53e-13,
+versus scalar 1.81e-1 / 1.83e-1. Regular full fit is higher on four MNIST and
+all five Fashion pairs; mixed full fit scores Avg 39.15% / 35.46% and remains
+a separately reported ablation.
+Full-sharing performance remains much lower than partial sharing. The regular
+output-matched Avg/Joint depth curve is MNIST 73.96/57.04% (one block),
+66.11/47.88% (two), 35.72/21.92% (six); Fashion 66.04/46.71%, 57.86/40.21%,
+39.50/23.89%. Structure/equivariance checks pass despite the predictive loss.
+All 140 new prediction rows, twenty specialist table rows, ten full-validation
+uncompressed controls, twenty checkpoint hashes and 540 regular interface
+maps independently verify; all 460 cached curve rows are unchanged. Maximum
+structured hidden relative RMS 3.21e-6, output invariance MSE 3.36e-12;
+full uncompressed validation max logit difference 3.32e-5. Checkpoints contain
+one six-block backbone and two linear heads, with no source suffixes or
+runtime decoders. Regular candidates have 391,294 expanded parameters and
+137,096,880 FLOPs (-48.44% versus both sources); source individual cost is
+132,941,088 FLOPs. No latency claim. Verification reuses saved predictions.
+The completed four-row source/merge tables, ablations and depth curves are in
+`results/stage2/residual_full_launch_20261106T105402Z/report.md`, with
+`summary.json` (all 600 curve rows and table statistics) and `verification.json`.
+Original specialist rows have unsupported heads marked explicitly; source
+FLOPs derive from identical source architectures and verified paired counts.
+Five pairs per dataset, validation only. No new jobs submitted in this check.
 [Full architecture and readout transport](docs/residual-first-merge.md#full-backbone-merge-all-six-blocks-and-final-normalization).
 
 ## Complete-first-stage depth comparison completed

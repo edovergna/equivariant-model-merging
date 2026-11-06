@@ -43,13 +43,17 @@ all ten pairs while retaining symmetry; sharing the second block lowers
 accuracy relative to one block and saves 12.04% FLOPs versus both sources.
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 
-Full-backbone merging is now submitted: all six blocks, both projections and
+Full-backbone merging completed: all six blocks, both projections and
 final normalization shared once, with only linear task readouts. Regular
-widths retain 6/12/24 C4 fields. GPU checks **28941339** gate ten-pair full
-comparison **28941340**, tag `20261106T105402Z`. Twenty CPU tests and trained
-MNIST integration pass. The real-width probe gives 391,294 expanded parameters
-and 137.10M FLOPs (48.44% below both sources); predictive performance is pending.
-No source training. [Full merge protocol](docs/residual-first-merge.md#full-backbone-merge-all-six-blocks-and-final-normalization).
+widths retain 6/12/24 C4 fields. GPU checks **28941339** and ten-pair full
+comparison **28941340** completed, tag `20261106T105402Z`. Across five pairs,
+output-matched Equivariant ZipIt (regular full fit) scores Avg/Joint
+35.72/21.92% MNIST and 39.50/23.89% Fashion; scalar ZipIt 30.27/17.28% and
+27.96/14.35%. Invariance is retained (mean errors ~1e-12 versus scalar ~0.18),
+with 391,294 expanded parameters and 137.10M FLOPs (48.44% below both sources).
+Full sharing loses substantially more accuracy than partial sharing. All
+140 new prediction rows and structural/recovery gates verify. No source
+training or head refitting. [Full merge protocol](docs/residual-first-merge.md#full-backbone-merge-all-six-blocks-and-final-normalization).
 
 The frozen fitted-map transfer to existing C4 MNIST, C4 Fashion-MNIST and
 spherical SO(3) CNN checkpoints is complete, with no source retraining.

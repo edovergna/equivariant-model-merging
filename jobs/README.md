@@ -140,6 +140,13 @@ success dependency and invalid-dependency cancellation, at most two A100s,
 twenty-minute limits. Receipt:
 `results/stage2/residual_full_launch_20261106T105402Z/submission.json`.
 Slurm accepted both arrays with the existing low-budget warning. No training.
+Both gates and all ten full jobs completed with exit code zero; full jobs
+took 4:43–5:17. All 140 new prediction rows, twenty specialist table rows,
+ten full-validation uncompressed controls, twenty source hashes and 540
+regular interface maps independently verify. Four-row primary tables,
+full-depth ablations and depth curves are in `report.md`, `summary.json`
+and `verification.json` beside the full submission receipt. No new jobs
+submitted or head refitting performed during this results check.
 
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 
