@@ -202,6 +202,14 @@ four fully shared rows, with transitions and component diagnostics alongside.
 
 Prepared dispatcher stages: `check-localize` and `localize`, each requiring
 `CIFAR_REFERENCE_TAG=20261106T134015Z` and array index zero for this first pair.
+Submitted 2026-11-06 after validation: gate **28944907**, then full
+**28944908** on success. Run tag `20261106T141351Z`, implementation `4d49e2f`;
+one A100 at a time for the chain, limits 20/30 minutes, invalid-dependency
+cancellation. Both accepted with the low-budget scheduler warning. Receipt:
+`results/stage3/cifar10_localize_launch_20261106T141351Z/submission.json`.
+Full output: `results/stage3/residual_cifar10_c4/localize_20261106T141351Z/seed_0/`.
+Each fitted-method component report has 55 sites (BN and ReLU measured
+separately), with raw energies/counts and all three error definitions.
 
 ### Reporting convention
 

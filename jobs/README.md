@@ -285,6 +285,8 @@ The follow-up stages `check-localize` and `localize` reuse
 extend sharing through blocks 3/4/5/6, isolate final shared BN/ReLU and save
 training-only component reconstruction diagnostics. See the CIFAR protocol;
 these stages never submit follow-up jobs themselves.
+Submitted first-pair localization: GPU gate `28944907`, then full `28944908`
+after success; tag `20261106T141351Z`, one A100 at a time for this chain.
 
 ## Separate-task small CNN
 

@@ -61,6 +61,16 @@ rows; validation only. All 26 residual tests and a real-CIFAR tiny-source
 preflight pass. Source recovery covers all 15 uncompressed/oracle prefix
 fixtures, including both projection boundaries and the final normalization.
 [Detailed construction and interpretation](docs/cifar10-residual.md#frozen-map-loss-localization).
+Submitted after CPU verification: trained GPU gate **28944907**, then full
+localization **28944908** after success, tag `20261106T141351Z`, implementation
+`4d49e2f`. One A100 at a time for this chain, 20/30-minute limits and
+invalid-dependency cancellation. Both accepted with the low-budget warning.
+Receipt/source hashes/frozen-map hash/commands:
+`results/stage3/cifar10_localize_launch_20261106T141351Z/submission.json`.
+Full outputs:
+`results/stage3/residual_cifar10_c4/localize_20261106T141351Z/seed_0/`.
+Separate BN/ReLU probes give 55 component sites per fitted method, on 128
+training images/four C4 actions. No idle monitoring or second-pair merge.
 
 First-pair depth results (5,000-example development validation, four C4
 actions; one pair, no SD): GPU gate **28944366** and comparison **28944367**
