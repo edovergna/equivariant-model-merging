@@ -174,6 +174,166 @@ def transport_norm(sources, merge, actions):
     return result if actions is None else OrbitBatchNorm(action_orbits(actions), result)
 
 
+class ResidualBackboneMerge(nn.Module):
+    """One stem, six shared blocks and one final BN/ReLU; linear task heads only.
+
+    Map order: three stage streams, then six branch-hidden interfaces.
+    Original group averaging and final unmerge are absorbed into each head.
+    """
+
+    def __init__(self, sources, maps, actions=None, normalization_maps=None):
+        super().__init__()
+        if len(maps) != 9 or any(len(s.blocks) != 6 for s in sources):
+            raise ValueError("Full merge requires three two-block stages and nine maps")
+        norm = maps if normalization_maps is None else normalization_maps
+        self.register_buffer("mask", sources[0].mask.detach().clone())
+        self.stem = transport_conv([s.stem for s in sources], maps[0].merge, torch.ones(2, 1))
+        if actions is not None:
+            self.register_buffer("stream_actions", actions[2].detach().clone())
+            for stage in range(3):
+                self.register_buffer(f"stage_actions_{stage}", actions[stage].detach().clone())
+        self.blocks = nn.ModuleList()
+        for index in range(6):
+            stage = index // 2
+            input_stage = stage - 1 if index in (2, 4) else stage
+            incoming, outgoing, hidden = maps[input_stage], maps[stage], maps[3 + index]
+            block = copy.deepcopy(sources[0].blocks[index])
+            block.bn1 = transport_norm([s.blocks[index].bn1 for s in sources], norm[input_stage].merge,
+                                       None if actions is None else actions[input_stage])
+            block.conv1 = transport_conv([s.blocks[index].conv1 for s in sources], hidden.merge, incoming.unmerge)
+            block.bn2 = transport_norm([s.blocks[index].bn2 for s in sources], norm[3 + index].merge,
+                                       None if actions is None else actions[3 + index])
+            block.conv2 = transport_conv([s.blocks[index].conv2 for s in sources], outgoing.merge, hidden.unmerge)
+            if block.preactivated_skip:
+                block.shortcut = transport_conv([s.blocks[index].shortcut for s in sources],
+                                                outgoing.merge, incoming.unmerge)
+            else:
+                block.shortcut = ChannelMap((outgoing.merge @ incoming.unmerge).to(block.conv1.weight))
+            self.blocks.append(block)
+        self.final_bn = transport_norm([s.final_bn for s in sources], norm[2].merge,
+                                       None if actions is None else actions[2])
+        self.final_relu = nn.ReLU()
+        self.heads = nn.ModuleList()
+        for source, decoder in zip(sources, maps[2].unmerge.chunk(2, 0)):
+            # P_source averages each four-coordinate source field. Spatial mean
+            # commutes with P_source U, with no intervening nonlinear operation.
+            weight = source.head.weight.detach().repeat_interleave(4, dim=1) / 4
+            weight = weight @ decoder.to(weight)
+            head = nn.Linear(weight.shape[1], 5, device=weight.device, dtype=weight.dtype)
+            with torch.no_grad():
+                head.weight.copy_(weight)
+                head.bias.copy_(source.head.bias)
+            self.heads.append(head)
+
+    def shared_features(self, images):
+        value = self.stem(images * self.mask)
+        for block in self.blocks:
+            value = block(value)
+        return self.final_relu(self.final_bn(value))
+
+    def forward(self, images, task=None):
+        pooled = self.shared_features(images).mean((-2, -1))
+        if task is not None:
+            return self.heads[{"a": 0, "b": 1}[task]](pooled)
+        return torch.cat([head(pooled) for head in self.heads], 1)
+
+
+def backbone_control_maps(source, uncompressed=False):
+    widths = [source.blocks[i].conv2.out_channels for i in (1, 3, 5)]
+    widths += [b.conv1.out_channels for b in source.blocks]
+    return [control_maps(width, uncompressed, interfaces=1)[0] for width in widths]
+
+
+@torch.inference_mode()
+def backbone_equivariance(model, images):
+    values, handles = {}, []
+    for stage, index in enumerate((1, 3, 5)):
+        handles.append(model.blocks[index].register_forward_hook(
+            lambda _m, _i, output, key=stage: values.__setitem__(key, output.detach().clone())))
+    try:
+        model.shared_features(images)
+        reference = dict(values)
+        errors = []
+        for g, (_, action) in enumerate(symmetry_actions("C4")):
+            model.shared_features(action(images))
+            for stage in range(3):
+                rho = (getattr(model, f"stage_actions_{stage}") if hasattr(model, "stream_actions")
+                       else regular_actions(reference[stage].shape[1]).to(images.device))
+                expected = torch.einsum("ij,bjhw->bihw", rho[g], action(reference[stage]))
+                errors.append(dict(stage=stage, element=g,
+                                   relative_rms=float((values[stage]-expected).norm()/expected.norm().clamp_min(1e-12))))
+        return dict(relative_rms=max(r["relative_rms"] for r in errors), stages=errors,
+                    action="assigned permutation" if hasattr(model, "stream_actions") else "canonical regular diagnostic; no guarantee")
+    finally:
+        for handle in handles:
+            handle.remove()
+
+
+@torch.inference_mode()
+def backbone_checks(native, sources, images):
+    checks = {}
+    for index, (a, b) in enumerate(zip(native, sources)):
+        error = 0.
+        for _, action in symmetry_actions("C4"):
+            torch.testing.assert_close(a(action(images)), b(action(images)), atol=3e-5, rtol=3e-4)
+            error = max(error, float((a(action(images))-b(action(images))).abs().max()))
+        checks[f"source_{index}_export_max_logit_error"] = error
+    fixtures = [("uncompressed", sources, True)] + [
+        (f"oracle_duplicate_source_{i}", [source, source], False) for i, source in enumerate(sources)]
+    for name, pair, uncompressed in fixtures:
+        maps = backbone_control_maps(pair[0], uncompressed)
+        actions = [quotient_actions(m.unmerge, "C4") for m in maps]
+        model = ResidualBackboneMerge(pair, maps, actions).to(images.device).eval()
+        if hasattr(model, "suffixes") or hasattr(model, "sources") or len(model.blocks) != 6:
+            raise AssertionError("Full merge retained source backbones")
+        for _, action in symmetry_actions("C4"):
+            expected = torch.cat([s(action(images)) for s in pair], 1)
+            torch.testing.assert_close(model(action(images)), expected, atol=4e-5, rtol=4e-4)
+        checks[f"{name}_passed"] = True
+    return checks
+
+
+@torch.inference_mode()
+def collect_backbone_statistics(sources, loader, device, examples, samples_per_batch=512, location="output"):
+    if location not in ("input", "output"):
+        raise ValueError("Expected input/output stage stream sites")
+    values, handles = {}, []
+    widths = [sources[0].blocks[i].conv2.out_channels for i in (1, 3, 5)]
+    widths += [b.conv1.out_channels for b in sources[0].blocks]
+    records = [dict(sum=torch.zeros(2*w, dtype=torch.float64),
+                    product=torch.zeros(2*w, 2*w, dtype=torch.float64), count=0) for w in widths]
+    for origin, source in enumerate(sources):
+        source.eval()
+        stream = ([source.blocks[i].relu1 for i in (0, 3, 5)] if location == "input" else
+                  [source.blocks[2].relu1, source.blocks[4].relu1, source.final_relu])
+        for index, module in enumerate(stream + [b.relu2 for b in source.blocks]):
+            handles.append(module.register_forward_hook(
+                lambda _m, _i, output, key=(origin,index): values.__setitem__(key,output)))
+    seen = 0
+    try:
+        for images, _ in loader:
+            if seen == examples:
+                break
+            images = images[:examples-seen].to(device)
+            for _, action in symmetry_actions("C4"):
+                for source in sources:
+                    source(action(images))
+                for index, record in enumerate(records):
+                    rows = [values[i,index].permute(0,2,3,1).flatten(0,2) for i in range(2)]
+                    selected = torch.linspace(0,len(rows[0])-1,min(len(rows[0]),samples_per_batch),device=device).long()
+                    joint = torch.cat([row[selected] for row in rows],1).double()
+                    record["sum"] += joint.sum(0).cpu()
+                    record["product"] += (joint.T @ joint).cpu()
+                    record["count"] += len(joint)
+            seen += len(images)
+    finally:
+        for handle in handles:
+            handle.remove()
+    if seen != examples:
+        raise ValueError("Insufficient training calibration images")
+    return records
+
+
 class ResidualPrefixMerge(nn.Module):
     """One actual shared prefix; source stem/block parameters are removed from tails."""
 
@@ -1041,9 +1201,193 @@ def depth_study(config, source, output, root, device, reference, replicate=0, ch
     (output / "report.md").write_text("\n".join(lines) + "\n")
 
 
+def full_study(config, source, output, root, device, reference, replicate=0, check_only=False):
+    """All six blocks, both projections and final normalization shared once."""
+    if output.exists():
+        raise FileExistsError(output)
+    previous = json.loads((reference / "complete.json").read_text())
+    if not previous["all_passed"] or previous["check_only"] or previous["rows"] != 46:
+        raise ValueError("Full merge requires the completed first-stage depth reference")
+    output.mkdir(parents=True)
+    torch.set_num_threads(config["training"]["threads"])
+    seed_everything(0)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    native, sources, cal, val, indices, source_records = inputs(config, source, root, device, replicate)
+    images = next(iter(cal))[0][:config["merging"]["probe_examples"]].to(device)
+    checks = backbone_checks(native, sources, images)
+    audit = audit_resnet_transport(transport_conv, transport_norm)
+    if not audit["all_passed"]:
+        raise AssertionError("Official graph transport audit failed")
+    write_json(output / "official_graph_audit.json", audit)
+    write_json(output / "protocol.json", dict(
+        config=config, replicate=replicate, sources=source_records, calibration_indices=indices,
+        reference=str(reference.resolve()), source_training=False, test_evaluated=False, check_only=check_only,
+        map_order=["stream1", "stream2", "stream3"]+[f"hidden{i+1}" for i in range(6)],
+        stream_sites=dict(input=["blocks.0.relu1", "blocks.3.relu1", "blocks.5.relu1"],
+                          output=["blocks.2.relu1", "blocks.4.relu1", "final_relu"]),
+        hidden_sites=[f"blocks.{i}.relu2" for i in range(6)],
+        representation="canonical regular fields 6/12/24 per stage; mixed action ablation",
+        projections="M_out W_skip U_in on the preactivated input; identity skips use literal M U",
+        readout="one final BN/ReLU and spatial mean; each task head W_source P_source U_source is precomputed",
+        retained_source_backbones=False, retained_task_specific_nonlinear_layers=False,
+        implementation_sha256={str(p.relative_to(ROOT)): checkpoint_sha256(p) for p in
+                               (Path(__file__).resolve(), ROOT/"common/reconstruction.py", ROOT/"common/zipit_reference.py")},
+    ))
+    write_json(output/"checks.json",checks)
+    cached_source = reference / "mixed-output"
+    if not check_only:
+        maps = backbone_control_maps(sources[0], True)
+        actions = [quotient_actions(m.unmerge,"C4") for m in maps]
+        widened = ResidualBackboneMerge(sources,maps,actions).to(device).eval()
+        _, predictions = study.evaluate(widened,val,device)
+        old = torch.load(cached_source/"unmerged_predictions.pt",weights_only=True)
+        torch.testing.assert_close(predictions["labels"],old["labels"],atol=0,rtol=0)
+        torch.testing.assert_close(predictions["logits"],old["logits"],atol=6e-5,rtol=5e-4)
+        checks["full_validation_uncompressed_max_logit_error"] = float((predictions["logits"]-old["logits"]).abs().max())
+        checks["full_validation_uncompressed_passed"] = True
+        torch.save(predictions,output/"uncompressed_predictions.pt")
+        write_json(output/"checks.json",checks)
+        del widened
+    rows, counts = [], []
+    for location in ("input","output"):
+        count = min(128,config["merging"]["calibration_examples"]) if check_only else config["merging"]["calibration_examples"]
+        records = collect_backbone_statistics(sources,cal,device,count,config["merging"]["samples_per_batch"],location)
+        destination = output/location
+        destination.mkdir()
+        torch.save(records,destination/"activation_statistics.pt")
+        # Only stream sites change. Prove all hidden moments identical before
+        # reusing their completed matching and duplicate-recovery computations.
+        if location=="output":
+            old_records=torch.load(output/"input/activation_statistics.pt",weights_only=True)
+            for a,b in zip(records[3:],old_records[3:]):
+                if a["count"]!=b["count"]:raise AssertionError("Hidden counts changed")
+                for key in ("sum","product"):
+                    torch.testing.assert_close(a[key],b[key],atol=0,rtol=0)
+        audit_records=records if location=="input" else records[:3]
+        duplicates = study.automatic_duplicate_audit(audit_records,config["merging"]["alpha"],[config["merging"]["beta"]])
+        if location=="output":
+            prior_duplicates=json.loads((output/"input/duplicate_checks.json").read_text())
+            duplicates += [r for r in prior_duplicates["official"] if r["layer"]>3]
+        if not all(r["recovery_passed"] for r in duplicates):
+            write_json(destination/"duplicate_checks.json",dict(official=duplicates))
+            raise AssertionError("Automatic official full-backbone duplicate recovery failed")
+        regular_duplicates = study.automatic_duplicate_audit(
+            audit_records,config["merging"]["alpha"],[config["merging"]["beta"]],
+            matching=lambda corr,width: canonical_regular_map(orbit_ward(corr,width,regular_only=True)))
+        if location=="output":
+            regular_duplicates += [r for r in prior_duplicates["regular"] if r["layer"]>3]
+        write_json(destination/"duplicate_checks.json",dict(official=duplicates,regular=regular_duplicates,
+                                                           hidden_checks_reused_after_exact_moment_verification=location=="output"))
+        if not all(r["recovery_passed"] for r in regular_duplicates):
+            raise AssertionError("Automatic regular full-backbone duplicate recovery failed")
+        for family in ("mixed","regular"):
+            variants, actions = make_maps(records if location=="input" else records[:3],
+                                         config["merging"],regular_only=family=="regular")
+            if location=="output":
+                frozen=load_orbit_maps(output/"input"/family/"maps.pt")
+                for method in METHODS:
+                    variants[method] += [ZipMap(m["merge"],m["unmerge"],m["metadata"]) for m in frozen[method][3:]]
+                actions += [quotient_actions(m["unmerge"],"C4") for m in frozen["equal_mean"][3:]]
+            path = destination/family
+            path.mkdir()
+            saved = {name:[dict(merge=m.merge,unmerge=m.unmerge,metadata=m.metadata) for m in maps]
+                     for name,maps in variants.items()}
+            torch.save(saved,path/"maps.pt")
+            write_json(path/"actions.json",[a.tolist() for a in actions])
+            if family=="regular":
+                write_json(path/"map_checks.json",{method:[regular_map_audit(m) for m in maps]
+                                                  for method,maps in variants.items() if method!="official_scalar"})
+            old_protocol=json.loads((reference/f"{family}-{location}"/"protocol.json").read_text())
+            if old_protocol["config"]!=config or old_protocol["sources"]!=source_records or old_protocol["calibration_indices"]!=indices:
+                raise AssertionError("Full merge changed source recipe/checkpoints/calibration")
+            if not check_only:
+                old_records=torch.load(reference/f"{family}-{location}"/"activation_statistics.pt",weights_only=True)
+                old_maps=load_orbit_maps(reference/f"{family}-{location}"/"maps.pt")
+                for current,old_index in ((0,0),(3,1),(4,2)):
+                    if records[current]["count"]!=old_records[old_index]["count"]:
+                        raise AssertionError("First-stage observation counts changed")
+                    for key in ("sum","product"):
+                        torch.testing.assert_close(records[current][key],old_records[old_index][key],atol=0,rtol=0)
+                    for method in METHODS:
+                        for key in ("merge","unmerge"):
+                            torch.testing.assert_close(saved[method][current][key],old_maps[method][old_index][key],atol=0,rtol=0)
+                checks[f"{family}_{location}_first_stage_maps_and_statistics_reproduced"]=True
+            if location=="output":
+                before=load_orbit_maps(output/"input"/family/"maps.pt")
+                for method in METHODS:
+                    for i in range(3,9):
+                        for key in ("merge","unmerge"):
+                            torch.testing.assert_close(saved[method][i][key],before[method][i][key],atol=0,rtol=0)
+                checks[f"{family}_all_six_hidden_maps_fixed"]=True
+            for method in METHODS if family=="mixed" else METHODS[1:]:
+                maps=variants[method]
+                assigned=None if method=="official_scalar" else actions
+                norm=variants["equal_mean"] if method.startswith("fit_") else None
+                def build():
+                    return ResidualBackboneMerge(sources,maps,assigned,norm).to(device)
+                model=build()
+                seen=recalibrate_batch_norm(model,cal,device,min(128,config["merging"]["recalibration_examples"]) if check_only else config["merging"]["recalibration_examples"])
+                model.eval()
+                checkpoint=path/f"{method}_block6.pt"
+                save_checkpoint(checkpoint,model,dict(method=method,family=family,shared_blocks=6,config=config))
+                restored=build()
+                restored.load_state_dict(torch.load(checkpoint,map_location=device,weights_only=True)["state_dict"],strict=True)
+                restored.eval()
+                with torch.inference_mode():
+                    torch.testing.assert_close(restored(images),model(images),atol=3e-5,rtol=3e-4)
+                    hidden=backbone_equivariance(restored,images)
+                head_error=None
+                if assigned is not None:
+                    head_error=max(float((head.weight.detach()@action.to(head.weight)-head.weight.detach()).abs().max())
+                                   for head in restored.heads for action in assigned[2])
+                    if hidden["relative_rms"]>2e-5 or head_error>2e-6:
+                        raise AssertionError("Full-backbone/head equivariance failed")
+                loader=make_loader(Subset(val.dataset,range(32)),config["training"],device,0) if check_only else val
+                metrics,predictions=study.evaluate(restored,loader,device)
+                if assigned is not None and metrics["mean_invariance_error"]>1e-8:
+                    raise AssertionError("Full merge output invariance failed")
+                row=dict(label=f"{method}_block6",method=method,replicate=replicate,
+                         representation_family="scalar" if assigned is None else family,
+                         stream_matching_location=location,shared_blocks=6,shared_convolutions=15,
+                         retained_source_prefixes=False,retained_source_backbones=False,
+                         retained_task_specific_nonlinear_layers=False,strict_reload_passed=True,
+                         bn_reset_examples=seen,hidden_equivariance=hidden,head_intertwiner_max_error=head_error,
+                         artifact_directory=str(path.resolve()),**metrics,**study.resources(restored))
+                if not check_only:
+                    with torch.inference_mode():row["inference_flops"]=inference_flops(restored,images[:1])
+                    row["fixed_map_coefficients"]=sum(m.matrix.numel() for m in restored.modules() if isinstance(m,ChannelMap))
+                    torch.save(predictions,path/f"{method}_block6_predictions.pt")
+                rows.append(row)
+                write_json(output/"full_results.json",rows)
+                print(f"{location}/{family}/{method}: mean={metrics['mean_task_accuracy']:.2%} joint={metrics['joint_accuracy']:.2%} inv={metrics['mean_invariance_error']:.2e}",flush=True)
+        counts.append(records)
+    for a,b in zip(counts[0][3:],counts[1][3:]):
+        if a["count"]!=b["count"]:raise AssertionError("Hidden counts changed")
+        for key in ("sum","product"):torch.testing.assert_close(a[key],b[key],atol=0,rtol=0)
+    checks["all_six_hidden_statistics_fixed"]=True
+    write_json(output/"checks.json",checks)
+    write_json(output/"full_results.json",rows)
+    if not check_only:
+        old_rows=json.loads((reference/"results.json").read_text())
+        rows=[dict(r,replicate=replicate,reused_previous_depth=True) for r in old_rows]+rows
+    write_json(output/"results.json",rows)
+    write_json(output/"complete.json",dict(rows=len(rows),check_only=check_only,all_passed=True,
+                                         new_boundary=6,source_training=False,test_evaluated=False,
+                                         one_shared_backbone=True,retained_task_specific_nonlinear_layers=False))
+    lines=["# Fully shared residual backbone","","One stem, six blocks, both projections, one final BN/ReLU and spatial pool; two linear task readouts.",
+           "No task-specific nonlinear suffix or runtime decoder. Regular stage widths retain 6/12/24 canonical C4 fields.",
+           "Tiny integration scores are execution checks only." if check_only else "Five-thousand-example validation union; all four C4 actions; no source training.","",
+           "| Location | Family | Method | Task A | Task B | Task mean | Joint |","|---|---|---|---:|---:|---:|---:|"]
+    for r in rows:
+        if r["shared_blocks"]==6:
+            lines.append(f"| {r['stream_matching_location']} | {r['representation_family']} | {r['method']} | {r['task_a_accuracy']:.2%} | {r['task_b_accuracy']:.2%} | {r['mean_task_accuracy']:.2%} | {r['joint_accuracy']:.2%} |")
+    (output/"report.md").write_text("\n".join(lines)+"\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study"))
+    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -1053,6 +1397,12 @@ def main():
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--replicate", type=int, default=0)
     args = parser.parse_args()
+    if args.command=="full-study":
+        if args.reference_dir is None:
+            parser.error("full-study requires the completed two-block depth reference")
+        full_study(load_config(args.config),args.source_dir,args.output_dir,args.data_root,
+                   torch.device(args.device),args.reference_dir,args.replicate,args.check_only)
+        return
     if args.command == "depth-study":
         if args.reference_dir is None:
             parser.error("depth-study requires --reference-dir for the completed pair comparison")

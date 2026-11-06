@@ -19,6 +19,11 @@ from experiments.mnist.zipit import ZipMap
 from experiments.mnist.residual import build_residual_model
 from experiments.mnist.residual_merging import (
     ResidualPrefixMerge,
+    ResidualBackboneMerge,
+    backbone_checks,
+    backbone_control_maps,
+    backbone_equivariance,
+    collect_backbone_statistics,
     TensorResidual,
     collect_statistics,
     control_maps,
@@ -35,6 +40,7 @@ from experiments.mnist.residual_merging import (
 )
 from experiments.mnist.zipit import recalibrate_batch_norm
 from experiments.mnist.study import canonical_state
+from experiments.mnist.run import symmetry_actions
 from experiments.mnist.task_study import SourcePair
 
 
@@ -91,6 +97,83 @@ class ResidualMergingTests(unittest.TestCase):
         checks = structural_checks(self.native, self.sources, self.images[:2], max_blocks=2)
         self.assertTrue(all(v for k, v in checks.items() if k.endswith("passed")))
         self.assertTrue(checks["uncompressed_2_passed"])
+
+    def test_full_backbone_recovers_sources_and_preserves_preactivated_projections(self):
+        checks = backbone_checks(self.native,self.sources,self.images[:2])
+        self.assertTrue(checks["uncompressed_passed"])
+        self.assertTrue(checks["oracle_duplicate_source_0_passed"])
+        self.assertTrue(checks["oracle_duplicate_source_1_passed"])
+        maps = backbone_control_maps(self.sources[0])
+        actions = [quotient_actions(m.unmerge,"C4") for m in maps]
+        model = ResidualBackboneMerge(self.sources,maps,actions).eval()
+        self.assertFalse(hasattr(model,"suffixes"))
+        self.assertFalse(hasattr(model,"sources"))
+        self.assertEqual(len(model.blocks),6)
+        self.assertEqual(sum(isinstance(m,nn.Conv2d) for m in model.modules()),15)
+        with torch.no_grad():
+            for index,size in ((2,29),(4,15)):
+                block = model.blocks[index]
+                self.assertTrue(block.preactivated_skip)
+                block.conv2.weight.zero_()
+                value = torch.randn(2,block.conv1.in_channels,size,size)
+                normalized = block.relu1(block.bn1(value))
+                expected = block.shortcut(normalized)
+                torch.testing.assert_close(block(value),expected)
+                self.assertGreater(float((expected-block.shortcut(value)).abs().max()),1e-4)
+                self.assertEqual(expected.shape[-1],(size+1)//2)
+
+    def test_full_statistics_preserve_first_stage_and_fix_all_six_hidden_sites(self):
+        loader = DataLoader(TensorDataset(self.images,torch.arange(8)%5),batch_size=4)
+        records = {}
+        for location in ("input","output"):
+            prior = collect_statistics(self.sources,loader,torch.device("cpu"),8,64,location,2)
+            full = collect_backbone_statistics(self.sources,loader,torch.device("cpu"),8,64,location)
+            self.assertEqual(len(full),9)
+            self.assertEqual([len(r['sum']) for r in full],[8,16,32,8,8,16,16,32,32])
+            for current,old in ((0,0),(3,1),(4,2)):
+                self.assertEqual(full[current]['count'],prior[old]['count'])
+                for key in ('sum','product'):
+                    torch.testing.assert_close(full[current][key],prior[old][key],atol=0,rtol=0)
+            records[location]=full
+        for i in range(3,9):
+            for key in ('sum','product'):
+                torch.testing.assert_close(records['input'][i][key],records['output'][i][key],atol=0,rtol=0)
+
+    def test_full_fitted_backbone_head_invariance_checkpoint_and_flops(self):
+        loader = DataLoader(TensorDataset(self.images,torch.arange(8)%5),batch_size=4)
+        records = collect_backbone_statistics(self.sources,loader,torch.device("cpu"),8,64)
+        for regular_only in (False,True):
+            variants,actions=make_maps(records,dict(alpha=.3,beta=1.,relative_ridge=1e-4),regular_only)
+            for method in ('equal_mean','fit_half','fit_full'):
+                model=ResidualBackboneMerge(self.sources,variants[method],actions,variants['equal_mean'])
+                recalibrate_batch_norm(model,loader,torch.device('cpu'),8)
+                model.eval()
+                with torch.inference_mode():
+                    expected=model(self.images[:2])
+                    for _,action in symmetry_actions('C4'):
+                        torch.testing.assert_close(model(action(self.images[:2])),expected,atol=5e-5,rtol=5e-4)
+                    self.assertLess(backbone_equivariance(model,self.images[:2])['relative_rms'],2e-5)
+                    for head in model.heads:
+                        for action in actions[2]:
+                            torch.testing.assert_close(head.weight@action,head.weight,atol=2e-6,rtol=0)
+                with tempfile.TemporaryDirectory() as directory:
+                    checkpoint=Path(directory)/'full.pt'
+                    save_checkpoint(checkpoint,model,{})
+                    restored=ResidualBackboneMerge(self.sources,variants[method],actions,variants['equal_mean'])
+                    restored.load_state_dict(torch.load(checkpoint,weights_only=True)['state_dict'],strict=True)
+                    restored.eval()
+                    with torch.inference_mode():torch.testing.assert_close(restored(self.images[:2]),expected)
+        maps=backbone_control_maps(self.sources[0])
+        actions=[quotient_actions(m.unmerge,'C4') for m in maps]
+        model=ResidualBackboneMerge(self.sources,maps,actions).eval()
+        actual=inference_flops(model,self.images[:1])['total']
+        source=inference_flops(SourcePair(copy.deepcopy(self.sources)).eval(),self.images[:1])
+        # One copy of all learned convolutions, four literal identity skip maps,
+        # and two heads expanded from 4 invariant fields to 16 scalar coordinates.
+        expected=source['by_operator']['aten.convolution']//2
+        expected+=2*4*4*29*29*2+8*8*15*15*2+16*16*8*8*2
+        expected+=2*5*16*2
+        self.assertEqual(actual,expected)
 
     def test_stage_statistics_extend_input_interfaces_and_keep_both_hidden_sites_fixed(self):
         loader = DataLoader(TensorDataset(self.images, torch.arange(8) % 5), batch_size=4)

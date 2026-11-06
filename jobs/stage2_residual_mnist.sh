@@ -12,7 +12,7 @@ set -euo pipefail
 # This file never submits follow-up jobs.
 REPO_DIR="${SLURM_SUBMIT_DIR:?Submit from repository root}"
 STAGE="${RESIDUAL_STAGE:-check}"
-case "${STAGE}" in check|time|train-pilot|train|check-merge|merge|check-location|merge-location|check-regular|merge-regular|merge-pairs|check-depth|merge-depth) ;; *) echo "Unknown residual stage: ${STAGE}" >&2; exit 2 ;; esac
+case "${STAGE}" in check|time|train-pilot|train|check-merge|merge|check-location|merge-location|check-regular|merge-regular|merge-pairs|check-depth|merge-depth|check-full|merge-full) ;; *) echo "Unknown residual stage: ${STAGE}" >&2; exit 2 ;; esac
 INDEX="${SLURM_ARRAY_TASK_ID:?}"
 TASK_ARGS=()
 if [[ "${STAGE}" == train-pilot ]]; then
@@ -26,7 +26,7 @@ elif [[ "${STAGE}" == train ]]; then
     REPLICATE=$(( (INDEX%10)/2 ))
     if (( INDEX%2==0 )); then TASK=a; else TASK=b; fi
     TASK_ARGS=(--task "${TASK}" --replicates "${REPLICATE}")
-elif [[ "${STAGE}" == merge-pairs || "${STAGE}" == check-depth || "${STAGE}" == merge-depth ]]; then
+elif [[ "${STAGE}" == merge-pairs || "${STAGE}" == check-depth || "${STAGE}" == merge-depth || "${STAGE}" == check-full || "${STAGE}" == merge-full ]]; then
     if (( INDEX<0 || INDEX>9 )); then echo "Pair comparison requires indices 0..9" >&2; exit 2; fi
     DATASET_INDEX=$(( INDEX/5 ))
     REPLICATE=$(( INDEX%5 ))
@@ -46,10 +46,20 @@ export OMP_NUM_THREADS=4
 ROOT="${RESIDUAL_ROOT:-results/stage2/residual_${DATASET}_c4}"
 if [[ "${STAGE}" == train* ]]; then
     OUTPUT="${ROOT}/sources"
-elif [[ "${STAGE}" == merge-pairs || "${STAGE}" == check-depth || "${STAGE}" == merge-depth ]]; then
+elif [[ "${STAGE}" == merge-pairs || "${STAGE}" == check-depth || "${STAGE}" == merge-depth || "${STAGE}" == check-full || "${STAGE}" == merge-full ]]; then
     OUTPUT="${ROOT}/${STAGE}_${RESIDUAL_RUN_TAG:-${SLURM_JOB_ID}}/seed_${REPLICATE}"
 else
     OUTPUT="${ROOT}/${STAGE}_${RESIDUAL_RUN_TAG:-${SLURM_JOB_ID}}"
+fi
+if [[ "${STAGE}" == check-full || "${STAGE}" == merge-full ]]; then
+    python -m unittest discover -s tests -p 'test_residual*.py' -v
+    if [[ "${STAGE}" == check-full ]]; then TASK_ARGS=(--check-only); fi
+    python -m experiments.mnist.residual_merging full-study \
+        --config "configs/mnist/stage2_residual_${DATASET}_c4.json" \
+        --source-dir "${ROOT}/sources" --output-dir "${OUTPUT}" --device cuda \
+        --reference-dir "${ROOT}/merge-depth_${RESIDUAL_REFERENCE_TAG:?Set the two-block depth reference tag}/seed_${REPLICATE}" \
+        --replicate "${REPLICATE}" "${TASK_ARGS[@]}"
+    exit
 fi
 if [[ "${STAGE}" == check-depth || "${STAGE}" == merge-depth ]]; then
     python -m unittest discover -s tests -p 'test_residual*.py' -v
