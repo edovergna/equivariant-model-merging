@@ -1,10 +1,13 @@
 # Residual CNN: MNIST and Fashion-MNIST
 
-Current follow-up: five-pair replication is submitted after the completed
+Current follow-up: five-pair replication completed after the
 pilot and merge controls. Reuse pair 0, train sixteen missing specialists on
 the unchanged recipe (pairs 1–4 on each dataset), then repeat the frozen
 scalar/mixed/regular comparison. Integration/training/merge arrays:
 **28927320 / 28927321 / 28927322**, tag `20261105T165418Z`, at most two GPUs.
+All runs completed with exit code zero. Output-matched regular full-fit block
+task means across five pairs are 73.96% MNIST / 66.04% Fashion; scalar
+62.44% / 52.43%, with symmetry retained by the structured construction.
 See [the replication protocol](residual-first-merge.md#five-pair-replication).
 The sections below record the original pilot setup and results.
 

@@ -7,7 +7,7 @@
 uses array 0–3 (one task per job), and full training supports array 0–19.
 Pilot array 28920274 completed all four 31-epoch sources: task-aware means
 97.96% MNIST / 94.80% Fashion. Each task took 4:36–4:46. Pilot merging
-completed; five-pair replication is now submitted, as recorded below.
+and five-pair replication completed, as recorded below.
 
 The GPU script itself does not submit follow-ups. On 2026-11-05, checks
 28920043 and timing 28920045 were submitted with success dependencies. CPU
@@ -72,6 +72,11 @@ success dependencies and invalid-dependency cancellation. Fifteen CPU tests,
 shell syntax and source-protocol compatibility pass. Slurm accepted all three
 arrays with the existing low-budget warning. Receipt:
 `results/stage2/residual_pairs_launch_20261105T165418Z/submission.json`.
+All three arrays completed with exit code zero. Sixteen source runs took
+4:30–5:02 each, eight comparisons 3:57–4:13 each. All 320 compared prediction
+rows independently verify. Five-pair summaries, full tables and verification
+are saved as `summary.json`, `report.md`, `verification.json` beside the receipt.
+No new jobs submitted during the 2026-11-06 check.
 
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 

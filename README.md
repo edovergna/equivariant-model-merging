@@ -25,10 +25,12 @@ Mixed orbits remain an ablation; source training and widths stay fixed.
 GPU checks **28925978** and full comparison **28925980** completed: regular
 full-fit output-matched block means are 72.82% MNIST / 74.36% Fashion, versus
 scalar 64.24% / 67.74%, with symmetry retained. Five-pair replication on both
-datasets is submitted with the frozen protocol: integration **28927320**,
-sixteen-source training **28927321**, then eight new pair comparisons
-**28927322**, with success dependencies. Reuse pair 0 and train only the
-sixteen missing specialists for pairs 1–4.
+datasets completed (integration **28927320**, training **28927321**, comparison
+**28927322**). Output-matched regular full fit shares the stem and first block
+at **73.96 +/- 8.02% MNIST / 66.04 +/- 8.46% Fashion**, versus scalar
+**62.44 +/- 9.10% / 52.43 +/- 11.09%**, with a higher task mean on all ten
+pairs and equivariance retained. Input-matched stem-only regular full fit
+scores 96.36% / 91.24%. Five pairs, validation only; full tables below.
 [First residual merge protocol](docs/residual-first-merge.md).
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 

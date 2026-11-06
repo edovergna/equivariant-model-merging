@@ -398,7 +398,76 @@ Fifteen CPU tests pass, including correct nonzero-pair loading and rejection of
 mislabelled seeds; both original source protocols remain compatible. Receipt:
 `results/stage2/residual_pairs_launch_20261105T165418Z/submission.json`.
 Implementation commit `909779b`. Slurm accepted all arrays with its existing
-low-budget warning. Metrics are pending; no idle monitoring is scheduled.
+low-budget warning. All arrays subsequently completed; see results below.
+
+#### Five-pair results — verified 2026-11-06
+
+All sixteen new sources and eight new comparisons completed with exit code
+zero. Including reused pilot pair 0, there are five prescribed pairs per
+dataset. Source training took 4:30–5:02 per specialist; comparisons 3:57–4:13
+per pair. Evaluation uses all four C4 actions on the 5,000-example validation
+union. Percentages below are mean +/- sample standard deviation across seeds.
+
+**Stem plus first block shared, output matching throughout:**
+
+| Method | MNIST task mean | Fashion task mean | MNIST joint mean | Fashion joint mean |
+|---|---:|---:|---:|---:|
+| Scalar matcher + adapter | 62.44 +/- 9.10 | 52.43 +/- 11.09 | 43.86 | 35.79 |
+| Mixed equal mean | 61.37 +/- 13.00 | 58.92 +/- 12.48 | 43.64 | 41.66 |
+| Mixed half fit | 66.19 +/- 13.18 | 62.34 +/- 14.76 | 48.02 | 44.83 |
+| Mixed full fit | 68.35 +/- 10.78 | 66.28 +/- 6.80 | 50.86 | 47.96 |
+| Regular equal mean | 64.92 +/- 5.83 | 61.20 +/- 12.82 | 46.34 | 43.30 |
+| Regular half fit | 70.69 +/- 4.49 | 64.22 +/- 11.53 | 53.39 | 46.44 |
+| Regular full fit | 73.96 +/- 8.02 | 66.04 +/- 8.46 | 57.04 | 46.71 |
+
+Regular full fit exceeds scalar task mean on all ten pairs, including all
+eight new pairs: mean improvement 11.53 pp MNIST / 13.60 pp Fashion. Against
+mixed full fit it improves three MNIST and two Fashion pairs, with one Fashion
+tie; its mean is 5.62 pp higher on MNIST and 0.25 pp lower on Fashion. Keeping
+the original regular representation with dense coefficients is competitive
+with mixed representations here. Matching partitions and BN orbit tying also
+change, so this comparison does not isolate a single causal mechanism.
+
+**Each pair, output-matched first block:**
+
+| Pair | MNIST scalar | MNIST regular full | Fashion scalar | Fashion regular full |
+|---|---:|---:|---:|---:|
+| 0 (pilot) | 64.24 | 72.82 | 67.74 | 74.36 |
+| 1 | 59.13 | 72.34 | 50.02 | 69.82 |
+| 2 | 51.29 | 76.28 | 46.32 | 67.00 |
+| 3 | 61.26 | 63.06 | 58.83 | 67.12 |
+| 4 | 76.27 | 85.32 | 39.26 | 51.88 |
+
+Regular full fit's mean task-A/B accuracies are 85.02/62.90% MNIST and
+60.57/71.50% Fashion. Raw source pair means are 97.70 +/- 0.21% /
+94.67 +/- 0.19%; with the common BN reset, 97.34 +/- 0.18% / 93.76 +/- 0.28%.
+
+**Stem-only, input matching:** scalar means are 92.33 +/- 2.19% MNIST /
+82.22 +/- 5.02% Fashion; regular full fit 96.36 +/- 0.69% / 91.24 +/- 1.61%;
+mixed full fit 96.60 +/- 0.34% / 91.88 +/- 1.27%. These are different shared
+boundaries/matching locations from the first-block table. Input-matched block
+merging remains weaker: regular full fit means 49.53% / 56.38%, versus
+output-matched 73.96% / 66.04%. All predefined conditions remain in the report.
+
+All 320 saved prediction rows independently verify class counts,
+task/joint/raw-joint accuracy and invariance. Twenty source hashes and 120
+regular interface maps verify full-group intertwiners and identity-row weight
+sharing. Both interfaces retain six canonical regular fields. Cached source
+statistics are bitwise identical, scalar/source controls reproduce, and
+native export, uncompressed transport, automatic duplicate recovery and strict
+reload gates pass. Regular hidden relative RMS <=9.18e-7, output probability
+invariance MSE <=5.05e-12. Verification reuses saved predictions without a
+fresh model forward pass.
+
+`results/stage2/residual_pairs_launch_20261105T165418Z/` contains `summary.json`
+(all 320 rows and grouped means/sample standard deviations), `report.md`
+(all locations, boundaries, tasks, joint and seed tables), and
+`verification.json`. Source/merged checkpoints and predictions remain in their
+dataset/pair directories. Pair 0 motivated the focal rule; the four new pairs
+assess initialization variability on the same validation split. Five later
+blocks and both task heads remain separate. First-block FLOPs stay 250.34M/image
+(-5.85% versus unmerged), stem-only 266.81M (+0.35%). No latency measurement
+or test-set evaluation. No new jobs submitted during this check.
 
 ### Possible later extension — untied output map, not submitted
 

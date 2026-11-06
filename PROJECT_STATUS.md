@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-11-05. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
+Updated 2026-11-06. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
 Detailed stage gates and qualifications: [research plan](docs/research-plan.md).
 
 ## Current objective
@@ -21,11 +21,11 @@ and actual compactness are separate checks.
 | 1C: independent data validation | Same C4 CNN on disjoint Fashion-MNIST classes, frozen rules and ten new initializations | Completed: depth-two scalar 64.92%, regular reconstruction 67.13%, mixed 69.15%; all 120 duplicate fixtures pass |
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
-| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Pilot 28920274 completed: MNIST task mean 97.96%, Fashion 94.80%; GPU source checks pass; First merge complete: block-1 scalar/equal/half/full MNIST 47.21/57.18/51.64/45.56%, Fashion 61.61/70.68/75.94/71.22%; structured symmetry retained |
+| 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Five pairs completed: output-matched regular full-fit block means 73.96 +/- 8.02% MNIST / 66.04 +/- 8.46% Fashion; scalar 62.44 +/- 9.10% / 52.43 +/- 11.09%; regular full fit higher on all ten pairs, symmetry retained |
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## Five-pair residual replication submitted
+## Five-pair residual replication completed
 
 On the user's request, extend the frozen residual comparison to five prescribed
 pairs on BOTH MNIST and Fashion-MNIST: A initialization r and B initialization
@@ -45,9 +45,32 @@ per active stage, twenty-minute limits, invalid-dependency cancellation.
 Run tag `20261105T165418Z`; receipt and all ten result paths:
 `results/stage2/residual_pairs_launch_20261105T165418Z/submission.json`.
 New pair outputs: `residual_<dataset>_c4/merge-pairs_<tag>/seed_<r>/`.
-All submissions accepted with the existing low-budget warning. Metrics pending;
-report per-pair results and mean/sample standard deviation, keeping pair 0's
-pilot role explicit. No untied maps or deeper sharing submitted.
+All arrays completed with exit code zero: sixteen new specialists (4:30–5:02
+each), eight new pair comparisons (3:57–4:13 each), plus both GPU gates.
+Output-matched stem plus block 1, task mean +/- sample standard deviation:
+
+| Method | MNIST | Fashion-MNIST |
+|---|---:|---:|
+| Scalar matcher + adapter | 62.44 +/- 9.10% | 52.43 +/- 11.09% |
+| Mixed full fit | 68.35 +/- 10.78% | 66.28 +/- 6.80% |
+| Regular equal mean | 64.92 +/- 5.83% | 61.20 +/- 12.82% |
+| Regular half fit | 70.69 +/- 4.49% | 64.22 +/- 11.53% |
+| Regular full fit | 73.96 +/- 8.02% | 66.04 +/- 8.46% |
+
+Regular full fit exceeds scalar on all ten pairs, including all eight new pairs.
+Against mixed full fit, its mean improves on MNIST and is essentially equal
+on Fashion. Joint means are 57.04% / 46.71%, versus scalar 43.86% / 35.79%.
+Input-matched stem-only regular full fit retains 96.36 +/- 0.69% MNIST /
+91.24 +/- 1.61% Fashion; raw unmerged pairs score 97.70 +/- 0.21% /
+94.67 +/- 0.19%. Input-matched block means remain weaker (49.53/56.38%).
+All 320 saved prediction rows, twenty source hashes and 120 regular interface
+maps independently verify. Regular hidden error <=9.18e-7, output invariance
+MSE <=5.05e-12; six canonical regular fields at both interfaces. Cached
+statistics are bitwise identical and scalar/source predictions reproduce.
+Full reports, summary and verification are beside the submission receipt;
+verification reuses saved predictions without fresh forward inference.
+Five pairs, validation only; pair 0 motivated the focal rule. No new jobs
+submitted, untied maps or deeper sharing introduced.
 
 ## Regular representation preserved; dense-map comparison completed
 
