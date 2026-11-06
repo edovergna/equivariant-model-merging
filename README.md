@@ -11,8 +11,10 @@ sharing. The comparison adds **scalar ZipIt + reconstruction fit**, keeping
 the original scalar clusters and the same fitting objective/ridge as the
 equivariant method. [Configuration, training choices and job stages](docs/cifar10-residual.md).
 The first two pairs (four specialists) are submitted: checks `28943796`,
-timing `28943797`, training `28943800` after both gates. Remaining pairs
-and merging are not submitted.
+timing `28943797`, training `28943800` after both gates. The first pair is now
+trained (own-task validation 91.32%/94.96%); merging at one/two/six blocks is
+submitted as GPU gate `28944366` then comparison `28944367`. Sources for
+replicates 2–4 and second-pair merging remain unsubmitted.
 
 The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
 each. Unmerged task-aware validation means are **97.96% on MNIST** and

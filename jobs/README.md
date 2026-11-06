@@ -272,7 +272,10 @@ Test evaluation requires the saved validation maps. No CIFAR Slurm jobs
 were submitted by the setup itself. Subsequently, the user authorized the
 first two pairs: check `28943796`, timing `28943797`, training array
 `28943800` (indices 0–3, at most two A100s). Training waits for both gates;
-four specialist models are scheduled. No merging or remaining pairs submitted.
+four specialist models are scheduled. The first pair has since completed;
+its depth comparison is submitted as trained GPU check `28944366` then
+full comparison `28944367` (one/two/six blocks, four methods). No remaining
+source pairs or second-pair merging submitted.
 
 ## Separate-task small CNN
 

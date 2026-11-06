@@ -1,7 +1,8 @@
 # CIFAR-10 residual merging: frozen setup
 
 Prepared 2026-11-06 on `main`. The first two source pairs are now submitted
-(details below); broader training and merging remain unsubmitted. This extends the
+(details below); the completed first pair's depth comparison is also submitted.
+Broader training and merging remain unsubmitted. This extends the
 current six-block residual experiment to RGB natural images and adds an
 unrestricted reconstruction-fitted scalar ZipIt control. It is our controlled
 small architecture, not a reproduction of the authors' large CIFAR WRN.
@@ -155,7 +156,22 @@ Files:
 - Per-pair runs: `.../merge_<tag>/seed_<r>/` with maps, activation moments,
   prediction tensors, checkpoints, protocols, checks and tables.
 
-## Prepared commands (not submitted)
+## Submission record and prepared commands
+
+First-pair merging update: both 200-epoch sources finished successfully.
+Selected checkpoints score A0 91.32%, B10000 94.96% own-task validation
+accuracy; full training took 21:38/23:04. Submitted trained GPU gate
+**28944366** and, after success, depth comparison **28944367**. Tag
+`20261106T134015Z`; receipt
+`results/stage3/cifar10_merge_launch_20261106T134015Z/submission.json`.
+Compare all four candidate methods at one/two/six shared blocks on the same
+first pair, using full 5,000-example validation, four C4 actions, fixed
+training-only calibration/BN reset and original transported heads. No head
+refitting or test evaluation. Only one merge A100 runs at a time; limits
+20 minutes for the gate and 30 for the full run. The scheduler accepted both
+with its low-budget warning. Results will be under
+`results/stage3/residual_cifar10_c4/merge_20261106T134015Z/seed_0/`.
+No second-pair merge or remaining source training is automatically scheduled.
 
 Submission update, 2026-11-06: GPU checks **28943796**, then one-epoch timing
 **28943797**, then training array **28943800**, indices 0–3 with concurrency
@@ -163,7 +179,8 @@ two. This trains A seeds 0/1 and B seeds 10000/10001 (four models). The
 training array waits for successful timing, which waits for successful checks;
 invalid dependencies cancel downstream jobs. Source wall limit is two hours
 per task, a conservative limit rather than an estimate. No merges or sources
-for replicates 2–4 are submitted. All submissions were accepted with a
+for replicates 2–4 were submitted at that point. The first-pair merge was
+subsequently authorized above. All submissions were accepted with a
 low-budget scheduler warning. Receipt/config/source-code hashes and exact
 commands: `results/stage3/cifar10_training_launch_20261106T130623Z/submission.json`.
 Do not resubmit the illustrative commands below while these jobs exist.

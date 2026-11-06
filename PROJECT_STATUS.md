@@ -40,10 +40,30 @@ original source baselines. Existing raw scientific artifacts remain intact.
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
 | 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Five pairs completed: output-matched regular full-fit block means 73.96 +/- 8.02% MNIST / 66.04 +/- 8.46% Fashion; scalar 62.44 +/- 9.10% / 52.43 +/- 11.09%; regular full fit higher on all ten pairs, symmetry retained |
-| 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | Checks/timing and first two source pairs submitted; five-pair protocol and one/two/six-block merging prepared; larger CIFAR WRN plan remains separate |
+| 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | First source pair trained; one/two/six-block comparison submitted; second pair training launched; five-pair protocol remains configured |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
 ## CIFAR-10: first two source pairs submitted
+
+First pair completed all 200 epochs: A0 job `28943800_0` took 21:38,
+B10000 job `28943800_1` took 23:04. Selected minimum-validation-CE checkpoints
+score 91.32%/94.96% own-task accuracy (mean 93.14%), with invariance MSE
+2.72e-13/1.87e-13. GPU architecture checks and one-epoch timing both passed.
+
+The user then authorized merging this completed pair at different depths.
+Trained-model GPU gate **28944366**, followed by comparison **28944367**
+after success, were submitted with tag `20261106T134015Z`. One pair only:
+share stem plus one block, stem plus two blocks, or the full six-block
+backbone. Compare original scalar ZipIt, scalar ZipIt + reconstruction fit,
+regular equal means (ablation), and regular full fit (primary Equivariant
+ZipIt). Source checkpoints, output matching, target widths, training-only
+calibration and BN reset are fixed. No source/head training or test evaluation.
+Gate/full limits are 20/30 minutes; one A100 at a time for this chain, with
+invalid-dependency cancellation. Both accepted with the low-budget warning.
+Receipt/source hashes/code hashes/commands:
+`results/stage3/cifar10_merge_launch_20261106T134015Z/submission.json`.
+Full output: `results/stage3/residual_cifar10_c4/merge_20261106T134015Z/seed_0/`.
+No idle monitoring or automatic second-pair merging.
 
 Training authorized 2026-11-06: GPU check **28943796**, one-epoch timing
 **28943797** after the check, then source array **28943800**, indices 0–3,
@@ -51,8 +71,8 @@ after timing succeeds. These are two prescribed pairs: A0/B10000 and
 A1/B10001, four specialists total, not the complete ten-source cohort.
 At most two A100 jobs run concurrently; sources retain the frozen 200-epoch
 recipe. Each source has a conservative two-hour wall limit, not a measured
-duration estimate. Invalid dependencies cancel downstream jobs. No merge or
-remaining six-source training jobs submitted. Submissions were accepted
+duration estimate. Invalid dependencies cancel downstream jobs. No remaining
+six-source training jobs submitted; the subsequent first-pair merge is above. Submissions were accepted
 with the scheduler's existing low-budget warning. No idle monitoring.
 Frozen config/code hashes, exact commands and output paths are recorded in
 `results/stage3/cifar10_training_launch_20261106T130623Z/submission.json`.
