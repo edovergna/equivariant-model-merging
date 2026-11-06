@@ -112,6 +112,35 @@ grouped means/sample standard deviations and verification are saved as
 `report.md`, `summary.json`, `verification.json` beside this depth receipt.
 No source training or new jobs submitted during the results check.
 
+## Fully shared residual backbone
+
+`RESIDUAL_STAGE=check-full` / `merge-full` run the full-backbone comparison on
+the trained source pairs. Indexing is dataset=index/5, replicate=index%5.
+Use `RESIDUAL_REFERENCE_TAG=20261106T093708Z` for the completed two-block
+depth experiment and a fresh `RESIDUAL_RUN_TAG`. References are
+`merge-depth_<reference-tag>/seed_<r>/`. Gate the full 0–9%2 array on
+successful pilot integration indices 0,5, with invalid-dependency cancellation.
+
+All six blocks, both projections and final BN/ReLU/pool are shared once;
+only two linear readouts remain. Stage widths retain 6/12/24 regular C4 fields
+for regular variants. There are nine merge maps. Two locations and seven
+scalar/mixed/regular variants produce fourteen new full-depth rows per pair.
+Full runs append these to the previous 46-row depth curve (60 rows total),
+with no duplicate source control entries. Uncompressed full-validation logits
+are additionally checked against saved source predictions. Hidden matching
+and duplicate recovery can be reused across locations after exact moment
+equality; the three changing stream sites are rematched. No source training.
+Twenty CPU tests pass before submission. Check-only scores are execution
+checks rather than performance estimates; both task-aware and joint accuracy
+are evaluated in the full jobs, with equivariance, head tying and FLOP checks.
+Trained-MNIST CPU integration passes all fourteen constructions; hidden reuse
+matches independent recomputation. Submitted 2026-11-06: integration
+**28941339** (0,5), full **28941340** (0–9), tag `20261106T105402Z`;
+success dependency and invalid-dependency cancellation, at most two A100s,
+twenty-minute limits. Receipt:
+`results/stage2/residual_full_launch_20261106T105402Z/submission.json`.
+Slurm accepted both arrays with the existing low-budget warning. No training.
+
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 
 See [the frozen protocol](../docs/fitted-map-transfer.md). For C4, reuse stages

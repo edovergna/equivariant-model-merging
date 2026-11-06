@@ -25,6 +25,43 @@ and actual compactness are separate checks.
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## Fully shared residual backbone submitted
+
+On the user's request, merge the entire architecture: one stem, all six blocks,
+both projection shortcuts, final BN/ReLU and spatial pool. Only two linear
+task readouts remain; no source backbone, nonlinear suffix or runtime decoder
+is retained. Regular stage actions are exactly 6/12/24 original C4 fields.
+Nine maps (three tied stage streams, six independent branch-hidden maps) use
+the existing equal/half/full coefficient families. Projections act on the
+shared preactivation with M_out W_skip U_in; each final head precomputes
+H_source P_source U_source. Its trivial-output intertwiner is checked.
+
+Reuse all ten trained pairs. Both matching locations, the same scalar/mixed/
+regular methods, calibration, BN reset and validation protocol remain fixed.
+First-stage maps/moments reproduce the completed two-block comparison.
+All six hidden maps/moments stay fixed across locations. Earlier depths are
+cached; fourteen full-depth rows are added per pair (60 curve rows total).
+
+Twenty CPU tests and fourteen trained-MNIST integration constructions pass:
+full uncompressed/oracle recovery through both projections, automatic scalar/
+regular duplicate matching at nine interfaces, final head invariance, staged
+equivariance and strict reload. Reusing hidden computations is checked against
+independent recomputation, with exact moments/maps/actions/duplicate fixtures.
+The real-width resource probe gives 391,294 expanded parameters versus 780,898
+for both sources, 137.10M FLOPs versus 265.88M (-48.44%). This verifies shapes
+and arithmetic counts, not predictive performance or latency.
+
+Submitted 2026-11-06: GPU integration **28941339** (0,5), then full comparison
+**28941340** (0–9) after both checks succeed; at most two A100s, twenty-minute
+limits and invalid-dependency cancellation. Run tag `20261106T105402Z`,
+implementation `2b1178e`. Receipt/source hashes and output paths:
+`results/stage2/residual_full_launch_20261106T105402Z/submission.json`.
+Full outputs: `residual_<dataset>_c4/merge-full_<tag>/seed_<r>/`.
+Full jobs additionally validate the uncompressed network against entire
+saved source validation logits. Both submissions accepted with the existing
+low-budget warning. No source training. Accuracy and joint results pending.
+[Full architecture and readout transport](docs/residual-first-merge.md#full-backbone-merge-all-six-blocks-and-final-normalization).
+
 ## Complete-first-stage depth comparison completed
 
 Add shared stem plus BOTH first-stage identity blocks (five shared convolutions),

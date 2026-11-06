@@ -596,6 +596,107 @@ Verification reuses saved predictions without fresh model forward inference.
 Five pairs per dataset, validation only. No source training or new jobs
 submitted during this results check.
 
+### Full backbone merge: all six blocks and final normalization
+
+The user requested a fully shared architecture rather than stopping at stage 1.
+Use one stem, all six residual blocks, both projection shortcuts, one final
+BN/ReLU and one spatial pool. Only two linear task readouts remain; there are
+no task-specific convolutional suffixes, nonlinearities, normalizers or runtime
+boundary decoders. For the regular variants, the three stage actions are
+exactly those of one specialist: 6/12/24 C4 regular fields (24/48/96 scalar
+coordinates). Nine maps are needed: three stage streams and six branch-hidden
+interfaces. At each interface, concatenate the source spaces and compress to
+one original source width. Dense circulant blocks remain allowed in M and U.
+
+Let s_in and s_out denote a block's input/output stages. They agree at identity
+blocks, while blocks 3 and 5 (one-based) increase width and downsample. Use
+
+\[
+ W_{j,1}^*=M_{h_j}W_{j,1}^{\oplus}U_{s_{\rm in}},\qquad
+ W_{j,2}^*=M_{s_{\rm out}}W_{j,2}^{\oplus}U_{h_j}.
+\]
+
+For identity shortcuts keep the literal M_s U_s on the raw block input.
+For a projection, use M_out W_skip^oplus U_in, with the source stride, acting
+on the SAME preactivated BN/ReLU input as its main branch. BN1 uses the input
+stream's action/affine initialization; BN2 uses the branch-hidden action.
+Each sum lands in the output stage's action. Dense fits keep the same
+equal-mean BN affine initialization and training-only statistics reset.
+
+**Fully shared readout.** Put the final normalization/ReLU in the shared
+backbone. Let z be its output, U_3,t the last decoder's source-t block,
+P_t the original mean over four group coordinates per field, and H_t,b_t
+the original five-class linear head. Precompute
+
+\[
+ H_t^*=H_t P_t U_{3,t},\qquad
+ \ell_t=H_t^*\operatorname{mean}_{x,y}z+b_t.
+\]
+
+Here H_t is 5x24, P_t is 24x96 and U_3,t is 96x96 at compressed width;
+H_t^* is 5x96. Spatial averaging commutes with this linear transport.
+For structured maps, P_t rho_source=P_t and U_3,t rho_3=rho_source U_3,t,
+so H_t^* rho_3=H_t^*: both readouts are invariant. This also defines a direct
+scalar ZipIt control without forcing its head weights to have regular-group
+tying. Both variants use the same expanded linear-readout layout. All final
+decoding is absorbed into those weights, not applied to runtime features.
+The two head matrices could equivalently be concatenated into one ten-logit
+linear readout. Predictive preservation remains empirical under compression.
+
+**Frozen comparisons.** Reuse all ten trained pairs, the same seven scalar/
+mixed/regular equal/half/full variants, strengths .5/1, relative ridge 1e-4,
+1,024 calibration images, 4,096 BN-reset images and full 5,000-image validation
+union with all C4 actions. Stage-output matching sites are `blocks.2.relu1`,
+`blocks.4.relu1`, `final_relu`. Stage-input-width controls use
+`blocks.0.relu1`, `blocks.3.relu1`, `blocks.5.relu1`; for widening stages this
+is the first BN/ReLU at the new width after their projection block.
+Hidden sites are `blocks.0.relu2` through `blocks.5.relu2`.
+
+All six hidden moments/maps are fixed across matching locations; reuse their
+passed duplicate fixtures only after bitwise raw-moment equality is checked.
+Regular/mixed candidates share the exact same source statistics. The earlier
+first-stage stream and both hidden maps/moments must reproduce the completed
+two-block experiment at each location. Earlier depths are cached; full-depth
+rows are appended. No source training or merging hyperparameter search.
+
+**Gates.** Test uncompressed concatenated recovery through all six blocks and
+both projections, oracle duplicates, and separate automatic scalar/regular
+duplicate matching at all nine interfaces. Full runs also compare the
+uncompressed full network's entire validation logits to saved source logits.
+Check all three stage actions, final head intertwiners, group invariance,
+checkpoint reload, one-backbone structure, parameters and actual FLOPs.
+Twenty CPU tests pass, including preactivated projection order, source
+recovery, all six hidden sites, regular/mixed head invariance and exact FLOP
+accounting. Trained-checkpoint integration is checked before GPU submission.
+Task-aware and joint scores, per-task results, variability and resources are
+reported using the existing evaluation convention. Native steerable basis
+coefficients are not the checkpoint format; expanded tensor models are counted
+against the same exported source reference as earlier experiments.
+
+Trained-MNIST CPU integration passes all fourteen constructions at both
+matching locations. Staged hidden relative RMS <=2.67e-6 and output invariance
+MSE <=2.47e-12 on the tiny execution probe. Hidden maps/actions, raw moments
+and duplicate fixtures are independently recomputed in that preflight and
+verify exactly against reuse. These tiny accuracies are not performance
+estimates. Receipt: `residual_mnist_c4/full_cpu_preflight_20261106/`.
+The real-width average/copy-map resource probe records 391,294 expanded
+parameters, 1,967,284 persistent-state bytes and 137,096,880 FLOPs, versus
+780,898 / 3,144,448 / 265,882,176 for the exported source pair. Arithmetic
+decreases 48.44%; no measured latency or predictive-performance claim follows
+from this resource-only probe. Actual candidate resources are measured in full
+runs. Probe: `residual_mnist_c4/full_resource_preflight_20261106.json`.
+
+Submitted 2026-11-06: GPU integration array **28941339**, indices 0,5, then
+full **28941340**, indices 0–9, after both dataset checks succeed. At most two
+A100s, twenty-minute limits, invalid-dependency cancellation. Tag
+`20261106T105402Z`, implementation `2b1178e`. Receipt/frozen source hashes:
+`results/stage2/residual_full_launch_20261106T105402Z/submission.json`.
+Outputs: `residual_<dataset>_c4/merge-full_<tag>/seed_<r>/`; each full job
+saves fourteen new rows in `full_results.json` and joins the 46 cached rows
+for a 60-row depth curve in `results.json`. Full source-recovery logits are
+saved separately. Slurm accepted both arrays with the existing low-budget
+warning. No source training; full predictive results remain pending.
+
 ### Possible later extension — untied output map, not submitted
 
 Both tested conditions reuse one stream map at the stem and residual sum,
