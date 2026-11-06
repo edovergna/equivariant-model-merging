@@ -88,8 +88,74 @@ class ResidualMergingTests(unittest.TestCase):
                     inputs(config, source, source, torch.device("cpu"), replicate=3)
 
     def test_full_native_export_and_all_uncompressed_duplicate_paths(self):
-        checks = structural_checks(self.native, self.sources, self.images[:2])
+        checks = structural_checks(self.native, self.sources, self.images[:2], max_blocks=2)
         self.assertTrue(all(v for k, v in checks.items() if k.endswith("passed")))
+        self.assertTrue(checks["uncompressed_2_passed"])
+
+    def test_stage_statistics_extend_input_interfaces_and_keep_both_hidden_sites_fixed(self):
+        loader = DataLoader(TensorDataset(self.images, torch.arange(8) % 5), batch_size=4)
+        old = collect_statistics(self.sources, loader, torch.device("cpu"), 8, 64)
+        before = collect_statistics(self.sources, loader, torch.device("cpu"), 8, 64, blocks=2)
+        after = collect_statistics(self.sources, loader, torch.device("cpu"), 8, 64, "output", 2)
+        self.assertEqual(len(before), 3)
+        for i in range(2):
+            self.assertEqual(old[i]["count"], before[i]["count"])
+            for key in ("sum", "product"):
+                torch.testing.assert_close(old[i][key], before[i][key], atol=0, rtol=0)
+        self.assertFalse(torch.equal(before[0]["product"], after[0]["product"]))
+        for i in (1, 2):
+            self.assertEqual(before[i]["count"], after[i]["count"])
+            for key in ("sum", "product"):
+                torch.testing.assert_close(before[i][key], after[i][key], atol=0, rtol=0)
+        observed = []
+        handle = self.sources[0].blocks[2].relu1.register_forward_hook(
+            lambda _m, _i, output: observed.append(output.detach().clone()))
+        with torch.inference_mode():
+            self.sources[0](self.images[:4])
+            value = self.sources[0].stem(self.images[:4] * self.sources[0].mask)
+            for block in self.sources[0].blocks[:2]:
+                value = block(value)
+            expected = self.sources[0].blocks[2].relu1(self.sources[0].blocks[2].bn1(value))
+            torch.testing.assert_close(observed[0], expected, atol=0, rtol=0)
+        handle.remove()
+
+    def test_full_stage_fits_preserve_symmetry_and_decode_before_retained_projection(self):
+        loader = DataLoader(TensorDataset(self.images, torch.arange(8) % 5), batch_size=4)
+        records = collect_statistics(self.sources, loader, torch.device("cpu"), 8, 64, blocks=2)
+        variants, actions = make_maps(records, dict(alpha=.3, beta=1., relative_ridge=1e-4), regular_only=True)
+        for method in ("equal_mean", "fit_half", "fit_full"):
+            maps = variants[method]
+            for mapping in maps:
+                self.assertEqual(regular_map_audit(mapping)["output_fields"], 1)
+            model = ResidualPrefixMerge(self.sources, maps, 2, actions, variants["equal_mean"])
+            self.assertEqual(len(model.extra_blocks), 1)
+            for suffix in model.suffixes:
+                self.assertEqual(len(suffix.blocks), 4)
+                self.assertTrue(suffix.blocks[0].preactivated_skip)
+                self.assertFalse(hasattr(suffix, "stem"))
+            recalibrate_batch_norm(model, loader, torch.device("cpu"), 8)
+            model.eval()
+            observed = []
+            handle = model.suffixes[0].blocks[0].bn1.register_forward_pre_hook(
+                lambda _m, args: observed.append(args[0].detach().clone()))
+            with torch.inference_mode():
+                expected = model(self.images[:2])
+                torch.testing.assert_close(observed[0], model.suffixes[0].decoder(model.shared_features(self.images[:2])))
+                self.assertLess(hidden_equivariance(model, self.images[:2])["relative_rms"], 2e-5)
+                for g in range(4):
+                    torch.testing.assert_close(model(torch.rot90(self.images[:2], g, (-2, -1))), expected,
+                                               atol=5e-5, rtol=5e-4)
+            handle.remove()
+            with tempfile.TemporaryDirectory() as directory:
+                checkpoint = Path(directory) / "stage1.pt"
+                save_checkpoint(checkpoint, model, {})
+                restored = ResidualPrefixMerge(self.sources, maps, 2, actions, variants["equal_mean"])
+                restored.load_state_dict(torch.load(checkpoint, weights_only=True)["state_dict"], strict=True)
+                restored.eval()
+                with torch.inference_mode():
+                    torch.testing.assert_close(restored(self.images[:2]), expected)
+        with self.assertRaisesRegex(ValueError, "two identity"):
+            ResidualPrefixMerge(self.sources, maps, 3, actions)
 
     def test_export_preserves_training_normalization_axes_and_projection_order(self):
         native, _ = build_residual_model(dict(fields=[1, 2, 4], blocks_per_stage=[2] * 3))
@@ -217,6 +283,13 @@ class ResidualMergingTests(unittest.TestCase):
         source_prefix = (4 * 25 + 2 * 4 * 4 * 9) * 29 * 29 * 2
         maps_flops = 3 * 4 * 4 * 29 * 29 * 2
         self.assertEqual(pair_flops - shared_flops, source_prefix - maps_flops)
+        stage_maps = control_maps(4, interfaces=3)
+        stage_actions = [quotient_actions(m.unmerge, "C4") for m in stage_maps]
+        stage = ResidualPrefixMerge(self.sources, stage_maps, 2, stage_actions).eval()
+        stage_flops = inference_flops(stage, self.images[:1])["total"]
+        source_prefix = (4 * 25 + 4 * 4 * 4 * 9) * 29 * 29 * 2
+        maps_flops = 4 * 4 * 4 * 29 * 29 * 2
+        self.assertEqual(pair_flops - stage_flops, source_prefix - maps_flops)
 
     def test_fitted_graph_equivariance_decoder_before_bn_and_persistent_reload(self):
         loader = DataLoader(TensorDataset(self.images, torch.arange(8) % 5), batch_size=4)

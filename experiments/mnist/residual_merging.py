@@ -1,7 +1,7 @@
-"""First residual merge: one stem and optional identity block, two retained tails.
+"""Residual prefix merging through the first identity-connected stage.
 
-The stream map is tied across the first block's input and residual sum. A
-separate map acts inside its branch. Decode explicitly BEFORE suffix BN/ReLU.
+The stream map is tied through the shared identity-connected blocks. Each
+branch has its own hidden map. Decode explicitly BEFORE suffix BN/ReLU.
 No compression map is commuted through a nonlinearity as an exact identity.
 """
 
@@ -34,7 +34,6 @@ from experiments.mnist.run import checkpoint_sha256, make_loader, symmetry_actio
 from experiments.mnist.zipit import ZipMap, recalibrate_batch_norm
 
 METHODS = ("official_scalar", "equal_mean", "fit_half", "fit_full")
-INTERFACES = ("stream", "hidden")
 
 
 def regular_actions(width):
@@ -180,41 +179,47 @@ class ResidualPrefixMerge(nn.Module):
 
     def __init__(self, sources, maps, blocks=1, actions=None, normalization_maps=None):
         super().__init__()
-        if blocks not in (0, 1) or len(maps) != 2:
-            raise ValueError("First experiment supports stem or stem plus one identity block")
-        if any(source.blocks[0].preactivated_skip for source in sources):
-            raise ValueError("The first shared block must have an identity source shortcut")
+        if blocks not in (0, 1, 2) or len(maps) < max(2, blocks + 1):
+            raise ValueError("Supports stem plus up to two identity blocks, with one hidden map per block")
+        if any(source.blocks[i].preactivated_skip for source in sources
+               for i in range(max(1, blocks))):
+            raise ValueError("Shared blocks must have identity source shortcuts")
         self.blocks = blocks
         self.register_buffer("mask", sources[0].mask.detach().clone())
-        stream, hidden = maps
+        stream = maps[0]
         norm = maps if normalization_maps is None else normalization_maps
         self.stem = transport_conv([s.stem for s in sources], stream.merge, torch.ones(2, 1))
         if actions is not None:
             self.register_buffer("stream_actions", actions[0].detach().clone())
             self.register_buffer("hidden_actions", actions[1].detach().clone())
         self.block = nn.Identity()
-        if blocks:
-            block = copy.deepcopy(sources[0].blocks[0])
+        self.extra_blocks = nn.ModuleList()
+        for index in range(blocks):
+            hidden = maps[index + 1]
+            block = copy.deepcopy(sources[0].blocks[index])
             block.conv1 = transport_conv(
-                [s.blocks[0].conv1 for s in sources], hidden.merge, stream.unmerge
+                [s.blocks[index].conv1 for s in sources], hidden.merge, stream.unmerge
             )
             block.conv2 = transport_conv(
-                [s.blocks[0].conv2 for s in sources], stream.merge, hidden.unmerge
+                [s.blocks[index].conv2 for s in sources], stream.merge, hidden.unmerge
             )
             block.bn1 = transport_norm(
-                [s.blocks[0].bn1 for s in sources],
+                [s.blocks[index].bn1 for s in sources],
                 norm[0].merge,
                 None if actions is None else actions[0],
             )
             block.bn2 = transport_norm(
-                [s.blocks[0].bn2 for s in sources],
-                norm[1].merge,
-                None if actions is None else actions[1],
+                [s.blocks[index].bn2 for s in sources],
+                norm[index + 1].merge,
+                None if actions is None else actions[index + 1],
             )
             # Use literal M U, including the official matcher's epsilon coefficients.
             block.shortcut = ChannelMap((stream.merge @ stream.unmerge).to(block.conv1.weight))
             block.preactivated_skip = False
-            self.block = block
+            if index == 0:
+                self.block = block
+            else:
+                self.extra_blocks.append(block)
         self.suffixes = nn.ModuleList()
         for index, source in enumerate(sources):
             tail = copy.deepcopy(source)
@@ -225,7 +230,10 @@ class ResidualPrefixMerge(nn.Module):
             self.suffixes.append(tail)
 
     def shared_features(self, images):
-        return self.block(self.stem(images * self.mask))
+        value = self.block(self.stem(images * self.mask))
+        for block in self.extra_blocks:
+            value = block(value)
+        return value
 
     def forward(self, images, task=None):
         shared = self.shared_features(images)
@@ -241,10 +249,12 @@ class ResidualPrefixMerge(nn.Module):
 
 @torch.inference_mode()
 def collect_statistics(sources, loader, device, examples, samples_per_batch=512,
-                       stream_location="input"):
+                       stream_location="input", blocks=1):
     """Natural-source post-BN/ReLU observations; identical sampling for both methods."""
     if stream_location not in ("input", "output"):
         raise ValueError("Stream matching location must be input or output")
+    if blocks not in (1, 2):
+        raise ValueError("Statistics support one or two identity blocks")
     values, handles = {}, []
     width = 2 * sources[0].stem.out_channels
     records = [
@@ -253,12 +263,13 @@ def collect_statistics(sources, loader, device, examples, samples_per_batch=512,
             product=torch.zeros(width, width, dtype=torch.float64),
             count=0,
         )
-        for _ in INTERFACES
+        for _ in range(blocks + 1)
     ]
     for origin, source in enumerate(sources):
         source.eval()
-        stream = source.blocks[0 if stream_location == "input" else 1].relu1
-        for index, module in enumerate((stream, source.blocks[0].relu2)):
+        stream = source.blocks[0 if stream_location == "input" else blocks].relu1
+        modules = [stream] + [source.blocks[i].relu2 for i in range(blocks)]
+        for index, module in enumerate(modules):
             handles.append(
                 module.register_forward_hook(
                     lambda _m, _i, output, key=(origin, index): values.__setitem__(key, output)
@@ -273,9 +284,11 @@ def collect_statistics(sources, loader, device, examples, samples_per_batch=512,
             for _, action in symmetry_actions("C4"):
                 for source in sources:
                     # Only execute the source prefix needed by these hooks.
-                    value = source.blocks[0](source.stem(action(images) * source.mask))
+                    value = source.stem(action(images) * source.mask)
+                    for index in range(blocks):
+                        value = source.blocks[index](value)
                     if stream_location == "output":
-                        source.blocks[1].relu1(source.blocks[1].bn1(value))
+                        source.blocks[blocks].relu1(source.blocks[blocks].bn1(value))
                 for index, record in enumerate(records):
                     rows = [values[i, index].permute(0, 2, 3, 1).flatten(0, 2) for i in range(2)]
                     selected = torch.linspace(
@@ -355,17 +368,17 @@ def make_maps(records, settings, regular_only=False):
     return variants, actions
 
 
-def control_maps(width, uncompressed=False):
+def control_maps(width, uncompressed=False, interfaces=2):
     if uncompressed:
         m, u = torch.eye(2 * width), torch.eye(2 * width)
     else:
         u = torch.eye(width).repeat(2, 1)
         m = u.T / 2
-    return [ZipMap(m.clone(), u.clone(), {}) for _ in INTERFACES]
+    return [ZipMap(m.clone(), u.clone(), {}) for _ in range(interfaces)]
 
 
 @torch.inference_mode()
-def structural_checks(native, sources, images):
+def structural_checks(native, sources, images, max_blocks=1):
     result = {}
     for index, (source, exported) in enumerate(zip(native, sources)):
         error = 0.0
@@ -374,8 +387,8 @@ def structural_checks(native, sources, images):
             torch.testing.assert_close(actual, expected, atol=3e-5, rtol=3e-4)
             error = max(error, float((actual - expected).abs().max()))
         result[f"source_{index}_export_max_logit_error"] = error
-    for blocks in (0, 1):
-        maps = control_maps(sources[0].stem.out_channels, True)
+    for blocks in range(max_blocks + 1):
+        maps = control_maps(sources[0].stem.out_channels, True, max_blocks + 1)
         actions = [quotient_actions(m.unmerge, "C4") for m in maps]
         model = ResidualPrefixMerge(sources, maps, blocks, actions).to(images.device).eval()
         for _, action in symmetry_actions("C4"):
@@ -383,7 +396,7 @@ def structural_checks(native, sources, images):
             torch.testing.assert_close(model(action(images)), expected, atol=3e-5, rtol=3e-4)
         result[f"uncompressed_{blocks}_passed"] = True
         for index, source in enumerate(sources):
-            maps = control_maps(source.stem.out_channels)
+            maps = control_maps(source.stem.out_channels, interfaces=max_blocks + 1)
             actions = [quotient_actions(m.unmerge, "C4") for m in maps]
             model = (
                 ResidualPrefixMerge([source, source], maps, blocks, actions)
@@ -471,7 +484,11 @@ def inputs(config, source, root, device, replicate=0):
 
 
 def run(config, source, output, root, device, check_only=False,
-        stream_location="input", reference=None, regular_only=False, replicate=0):
+        stream_location="input", reference=None, regular_only=False, replicate=0,
+        max_blocks=1, boundaries=None):
+    boundaries = tuple(range(max_blocks + 1)) if boundaries is None else tuple(boundaries)
+    if max_blocks not in (1, 2) or not set(boundaries) <= set(range(max_blocks + 1)):
+        raise ValueError("Only first-stage identity-block boundaries are supported")
     if regular_only and reference is None:
         raise ValueError("Regular representation comparison requires frozen reference statistics")
     if output.exists():
@@ -483,7 +500,7 @@ def run(config, source, output, root, device, check_only=False,
     torch.backends.cudnn.allow_tf32 = False
     native, sources, cal, val, indices, source_records = inputs(config, source, root, device, replicate)
     images = next(iter(cal))[0][: config["merging"]["probe_examples"]].to(device)
-    checks = structural_checks(native, sources, images)
+    checks = structural_checks(native, sources, images, max_blocks)
     write_json(output / "checks.json", checks)
     _, provenance = official()
     write_json(
@@ -495,15 +512,17 @@ def run(config, source, output, root, device, check_only=False,
             calibration_indices=indices,
             official=provenance,
             interfaces=dict(
-                stream=f"blocks.{0 if stream_location == 'input' else 1}.relu1, tied at stem and first residual sum",
-                hidden="blocks.0.relu2",
+                stream=f"blocks.{0 if stream_location == 'input' else max_blocks}.relu1, tied at stem and all shared residual sums",
+                hidden=[f"blocks.{i}.relu2" for i in range(max_blocks)],
             ),
+            max_shared_blocks=max_blocks,
+            evaluated_boundaries=list(boundaries),
             stream_matching_location=stream_location,
             output_representation="canonical regular" if regular_only else "mixed permutation orbits",
             reference=str(reference.resolve()) if reference is not None else None,
             cached_statistics_sha256=(checkpoint_sha256(reference / "activation_statistics.pt") if regular_only else None),
             statistics="same natural-source post-BN/ReLU samples, all C4 actions, FP64 moments; 512 spatial samples per batch/action",
-            adapter="one shared stem and optional identity block; actual skip M U; explicit decoder BEFORE suffix BN/ReLU",
+            adapter="shared stem and identity prefix; actual skip M U at each block; explicit decoder BEFORE suffix BN/ReLU",
             fitting="frozen Ward output actions and equal-mean BN affine initialization; raw-moment anchored regression; no labels or gradients",
             test_evaluated=False,
             check_only=check_only,
@@ -526,7 +545,7 @@ def run(config, source, output, root, device, check_only=False,
     )
     statistics = (torch.load(reference / "activation_statistics.pt", weights_only=True)
                   if regular_only else collect_statistics(
-                      sources, cal, device, count, config["merging"]["samples_per_batch"], stream_location))
+                      sources, cal, device, count, config["merging"]["samples_per_batch"], stream_location, max_blocks))
     torch.save(statistics, output / "activation_statistics.pt")
     variants, actions = make_maps(statistics, config["merging"], regular_only)
     reference_rows = None
@@ -543,7 +562,7 @@ def run(config, source, output, root, device, check_only=False,
                          for item in saved[name]] for name in METHODS}
         if not check_only:
             old_stats = torch.load(reference / "activation_statistics.pt", weights_only=True)
-            selected = (0, 1) if stream_location == "input" else (1,)
+            selected = range(len(statistics)) if stream_location == "input" else range(1, len(statistics))
             for index in selected:
                 if statistics[index]["count"] != old_stats[index]["count"]:
                     raise ValueError("Reference observation counts differ")
@@ -566,8 +585,8 @@ def run(config, source, output, root, device, check_only=False,
             reference_rows = {r["label"]: r for r in json.loads((reference / "results.json").read_text())}
         else:
             for method in METHODS:
-                variants[method][1] = frozen[method][1]
-            actions[1] = quotient_actions(frozen["equal_mean"][1].unmerge, "C4")
+                variants[method][1:] = frozen[method][1:]
+            actions[1:] = [quotient_actions(m.unmerge, "C4") for m in frozen["equal_mean"][1:]]
         checks["reference_hidden_maps_frozen"] = not regular_only
         checks["reference_sources_and_calibration_verified"] = True
     elif stream_location != "input":
@@ -612,7 +631,7 @@ def run(config, source, output, root, device, check_only=False,
         ).to(device)
 
     rows = []
-    profiles = [(method, blocks) for method in METHODS for blocks in (0, 1)]
+    profiles = [(method, blocks) for method in METHODS for blocks in boundaries]
     if not check_only:
         profiles = [("unmerged", None), ("unmerged_bn_reset", None)] + profiles
     for method, blocks in profiles:
@@ -635,7 +654,7 @@ def run(config, source, output, root, device, check_only=False,
         else:
             seen = 0
         model.eval()
-        label = method if blocks is None else f"{method}_{'stem' if blocks == 0 else 'block1'}"
+        label = method if blocks is None else f"{method}_{'stem' if blocks == 0 else f'block{blocks}'}"
         checkpoint = output / f"{label}.pt"
         save_checkpoint(checkpoint, model, dict(method=method, shared_blocks=blocks, config=config))
         restored = (
@@ -714,7 +733,7 @@ def run(config, source, output, root, device, check_only=False,
     checks["structural_and_execution_passed"] = True
     write_json(output / "checks.json", checks)
     lines = [
-        "# First residual merge pilot",
+        "# Residual prefix merge",
         "",
         "Selected sources; development validation only. Both heads retained; no retraining.",
         "",
@@ -914,9 +933,117 @@ def pair_study(config, source, output, root, device, replicate):
     write_json(output / "complete.json", dict(complete, replicate=replicate))
 
 
+def depth_study(config, source, output, root, device, reference, replicate=0, check_only=False):
+    """Add the complete first stage to the frozen stem/one-block depth curve."""
+    torch.set_num_threads(config["training"]["threads"])
+    if output.exists():
+        raise FileExistsError(output)
+    previous = json.loads((reference / "complete.json").read_text())
+    if not previous["all_passed"] or previous["check_only"] or previous["rows"] != 32:
+        raise ValueError("Depth study requires the completed regular/mixed pair reference")
+    output.mkdir(parents=True)
+    write_json(output / "protocol.json", dict(
+        config=config, replicate=replicate, reference=str(reference.resolve()),
+        shared_blocks=[0, 1, 2], new_boundary=2,
+        locations=["input", "output"],
+        stream_tying="one map at stem and both identity residual sums",
+        branch_maps="one independent hidden map per shared block",
+        output_matching="blocks.2.relu1, after stage 1 and before first retained projection",
+        regular_representation="six canonical C4 regular fields at all three interfaces",
+        source_training=False, test_evaluated=False, check_only=check_only,
+    ))
+    graph_audit = audit_resnet_transport(transport_conv, transport_norm)
+    write_json(output / "official_graph_audit.json", graph_audit)
+    if not graph_audit["all_passed"]:
+        raise AssertionError("Official residual graph audit failed")
+    rows, controls = [], {}
+    for location in ("input", "output"):
+        mixed = output / f"mixed-{location}"
+        regular = output / f"regular-{location}"
+        run(config, source, mixed, root, device, check_only, location,
+            None if location == "input" else output / "mixed-input",
+            replicate=replicate, max_blocks=2, boundaries=(2,))
+        run(config, source, regular, root, device, check_only, location, mixed,
+            regular_only=True, replicate=replicate, max_blocks=2, boundaries=(2,))
+        for path, family in ((mixed, "mixed"), (regular, "regular")):
+            values = json.loads((path / "results.json").read_text())
+            rows.extend(dict(r, replicate=replicate, artifact_directory=str(path.resolve()))
+                        for r in values if family == "mixed" or r["method"] in METHODS[1:])
+            protocol = json.loads((path / "protocol.json").read_text())
+            old_protocol = json.loads((reference / location / "protocol.json").read_text())
+            for key in ("config", "sources", "calibration_indices"):
+                if protocol[key] != old_protocol[key]:
+                    raise AssertionError(f"Depth curve changed {key}")
+            stats = torch.load(path / "activation_statistics.pt", weights_only=True)
+            current_maps = load_orbit_maps(path / "maps.pt")
+            if location == "output":
+                before = output / f"{family}-input"
+                old_stats = torch.load(before / "activation_statistics.pt", weights_only=True)
+                old_maps = load_orbit_maps(before / "maps.pt")
+                for index in (1, 2):
+                    if stats[index]["count"] != old_stats[index]["count"]:
+                        raise AssertionError("Hidden observation counts changed between matching sites")
+                    for key in ("sum", "product"):
+                        torch.testing.assert_close(stats[index][key], old_stats[index][key], atol=0, rtol=0)
+                    for method in METHODS:
+                        for key in ("merge", "unmerge"):
+                            torch.testing.assert_close(current_maps[method][index][key],
+                                                       old_maps[method][index][key], atol=0, rtol=0)
+                controls[f"{family}_both_hidden_maps_and_statistics_fixed"] = True
+            elif not check_only:
+                old_stats = torch.load(reference / "input/activation_statistics.pt", weights_only=True)
+                old_map_directory = (reference / "input" if family == "regular"
+                                     else Path(old_protocol["reference"]))
+                old_maps = load_orbit_maps(old_map_directory / "maps.pt")
+                # First two interfaces are exactly the old input/first-hidden sites.
+                for index in (0, 1):
+                    if stats[index]["count"] != old_stats[index]["count"]:
+                        raise AssertionError("Previous input observation counts changed")
+                    for key in ("sum", "product"):
+                        torch.testing.assert_close(stats[index][key], old_stats[index][key], atol=0, rtol=0)
+                    for method in METHODS:
+                        for key in ("merge", "unmerge"):
+                            torch.testing.assert_close(current_maps[method][index][key],
+                                                       old_maps[method][index][key], atol=0, rtol=0)
+                controls[f"{family}_previous_input_interfaces_reproduced"] = True
+            if not check_only:
+                old_rows = {r["label"]: r for r in json.loads((reference / location / "results.json").read_text())}
+                for row in (r for r in values if r["method"] in ("unmerged", "unmerged_bn_reset")):
+                    for key in ("task_a_accuracy", "task_b_accuracy", "mean_task_accuracy", "joint_accuracy"):
+                        if abs(row[key] - old_rows[row["label"]][key]) > 1e-8:
+                            raise AssertionError(f"Depth curve source metric changed: {row['label']}/{key}")
+                    a = torch.load(path / f"{row['label']}_predictions.pt", weights_only=True)
+                    b = torch.load(reference / location / f"{row['label']}_predictions.pt", weights_only=True)
+                    torch.testing.assert_close(a["logits"], b["logits"], atol=3e-5, rtol=3e-4)
+                    torch.testing.assert_close(a["labels"], b["labels"], atol=0, rtol=0)
+                controls[f"{family}_{location}_source_predictions_reproduced"] = True
+    write_json(output / "depth2_results.json", rows)
+    if not check_only:
+        old_rows = json.loads((reference / "results.json").read_text())
+        # Source controls already occur in the frozen rows; avoid duplicate group entries.
+        rows = [dict(r, replicate=replicate, reused_previous_depth=True) for r in old_rows] + [
+            r for r in rows if r["shared_blocks"] == 2]
+    write_json(output / "results.json", rows)
+    write_json(output / "checks.json", controls)
+    write_json(output / "complete.json", dict(
+        rows=len(rows), check_only=check_only, all_passed=True,
+        new_boundary=2, source_training=False, test_evaluated=False,
+        prior_depths_reused=not check_only,
+    ))
+    lines = ["# Residual depth curve through the complete first stage", "",
+             "Stem plus zero, one or two identity blocks; four source-tail blocks remain at depth two.",
+             "Six regular C4 fields at all structured regular interfaces; mixed actions remain an ablation.",
+             "Depths zero/one are cached, depth two is newly evaluated on the same sources and validation split.",
+             "Tiny integration scores are not estimates." if check_only else "Full 5,000-example validation union; four C4 actions; no source training.", "",
+             "| Location | Blocks | Family | Method | Task A | Task B | Task mean | Joint |", "|---|---:|---|---|---:|---:|---:|---:|"]
+    for r in rows:
+        lines.append(f"| {r['stream_matching_location']} | {r['shared_blocks']} | {r['representation_family']} | {r['method']} | {r['task_a_accuracy']:.2%} | {r['task_b_accuracy']:.2%} | {r['mean_task_accuracy']:.2%} | {r['joint_accuracy']:.2%} |")
+    (output / "report.md").write_text("\n".join(lines) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study"))
+    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -926,6 +1053,13 @@ def main():
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--replicate", type=int, default=0)
     args = parser.parse_args()
+    if args.command == "depth-study":
+        if args.reference_dir is None:
+            parser.error("depth-study requires --reference-dir for the completed pair comparison")
+        depth_study(load_config(args.config), args.source_dir, args.output_dir,
+                    args.data_root, torch.device(args.device), args.reference_dir,
+                    args.replicate, args.check_only)
+        return
     if args.command == "pair-study":
         if args.check_only:
             parser.error("pair-study repeats the full pilot; use check for integration gates")
