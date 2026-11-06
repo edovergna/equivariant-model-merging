@@ -206,6 +206,21 @@ any attempt to merge multiple transformer components simultaneously.
 
 ## Updating the record
 
+Default classification comparison table: rows **Model A**, **Model B**,
+**ZipIt**, **Equivariant ZipIt**; columns **FLOPs (G)**, **Joint (%)**,
+**Task A (%)**, **Task B (%)**, **Avg (%)**, **Invariance error**. Use the
+same completed seed-pair cohort in every row, mean +/- sample standard
+deviation, a declared shared depth/matching rule and one frozen primary
+equivariant variant (currently regular full fit). Report additional map
+variants as ablations. Source rows are original selected specialists.
+With the current five-class heads, opposite-task accuracy is 0% because the
+head is absent; mark that explicitly. Do not fabricate a classifier by
+relabeling the trained task's logits. Extra heads/linear probes trained on
+additional labels form a separate diagnostic and must be labeled accordingly.
+Invariance error is the existing valid-task-head probability MSE, distinct
+from hidden feature-equivariance residuals. FLOPs use the same convolution/
+matrix-product convention and count all readouts/maps actually evaluated.
+
 Keep [PROJECT_STATUS.md](../PROJECT_STATUS.md) as the single navigation/status
 page. Update it when a gate passes or a conclusion changes. Each experiment
 writes JSON/CSV plus a short report, checkpoint hashes and actual protocol.

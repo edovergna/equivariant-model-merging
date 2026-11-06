@@ -12,6 +12,22 @@ and actual compactness are separate checks.
 
 ## Active stages
 
+Default user-facing classification tables (requested 2026-11-06) have four rows:
+**Model A, Model B, ZipIt, Equivariant ZipIt**. Columns, in order:
+**FLOPs (G), Joint (%), Task A (%), Task B (%), Avg (%), Invariance error**.
+Report mean +/- sample standard deviation on the SAME completed seed pairs;
+state dataset, shared depth, matching location, calibration and cohort size.
+Equivariant ZipIt denotes the fixed regular/full-fit variant unless explicitly
+stated otherwise; keep mixed/equal/half variants in separate ablation tables.
+Sources are original selected checkpoints; merged models use the declared
+training-only BN reset. Invariance error retains the existing supported-task
+probability-MSE definition, separately from hidden equivariance diagnostics.
+Current specialists have only their own five-class head: an absent task scores
+0% by label coverage, explicitly marked "head absent"; this is not a measured
+cross-task representation-transfer score. Extending/refitting heads is a
+separate supervised-readout experiment, never silently substituted for the
+original source baselines. Existing raw scientific artifacts remain intact.
+
 | Stage | Deliverable | State |
 |---|---|---|
 | 1A: native small CNN | Two same-task seeds; sources/ensemble/plain/field-aligned averages; persistent coefficients and correctness gates | Implemented; CPU smoke verified |
