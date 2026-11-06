@@ -6,6 +6,23 @@ from torch.nn import functional as F
 from tqdm.auto import tqdm
 
 
+def classification_optimizer(model, config):
+    """Preserve Adam defaults; allow the explicitly configured CIFAR SGD recipe."""
+    kwargs = dict(lr=config["learning_rate"], weight_decay=config["weight_decay"])
+    if config.get("optimizer", "adam") == "sgd":
+        return torch.optim.SGD(model.parameters(), momentum=config.get("momentum", 0.9), **kwargs)
+    return torch.optim.Adam(model.parameters(), **kwargs)
+
+
+def epoch_learning_rate(optimizer, config, epoch):
+    """One-indexed epoch: the first decay applies to epoch step_size+1."""
+    if "lr_step_size" in config:
+        rate = config["learning_rate"] * config["lr_gamma"] ** ((epoch - 1) // config["lr_step_size"])
+        for group in optimizer.param_groups:
+            group["lr"] = rate
+    return optimizer.param_groups[0]["lr"]
+
+
 def train_epoch(model, loader, optimizer, device, augmentation, generator, progress_desc=None):
     model.train()
     loss_sum, correct, count = 0.0, 0, 0

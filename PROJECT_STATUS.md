@@ -12,8 +12,10 @@ and actual compactness are separate checks.
 
 ## Active stages
 
-Default user-facing classification tables (requested 2026-11-06) have four rows:
-**Model A, Model B, ZipIt, Equivariant ZipIt**. Columns, in order:
+Default user-facing classification tables (requested 2026-11-06) begin with
+**Model A, Model B, ZipIt, Equivariant ZipIt**. The subsequently requested
+reconstruction control adds **ZipIt + reconstruction fit** between ZipIt and
+Equivariant ZipIt in new comparisons; historical four-row results remain intact. Columns, in order:
 **FLOPs (G), Joint (%), Task A (%), Task B (%), Avg (%), Invariance error**.
 Report mean +/- sample standard deviation on the SAME completed seed pairs;
 state dataset, shared depth, matching location, calibration and cohort size.
@@ -38,8 +40,62 @@ original source baselines. Existing raw scientific artifacts remain intact.
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
 | 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Five pairs completed: output-matched regular full-fit block means 73.96 +/- 8.02% MNIST / 66.04 +/- 8.46% Fashion; scalar 62.44 +/- 9.10% / 52.43 +/- 11.09%; regular full fit higher on all ten pairs, symmetry retained |
-| 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
+| 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | Prepared, not submitted; five independent pairs and one/two/six-block sharing; original larger CIFAR WRN plan remains separate |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
+
+## CIFAR-10 and the fitted scalar control prepared
+
+On 2026-11-06 the user authorized setting up CIFAR-10 and adding scalar
+ZipIt with reconstruction fitting. Config `configs/cifar10/stage3_residual_c4.json`
+keeps the six-block C4 residual architecture and regular widths 6/12/24,
+with three trivial RGB input fields and a centred bilinear 32→33 resize.
+FP64 interpolation followed by FP32 output avoids rotation-order coordinate
+rounding; preprocessing quarter-turn commutation is checked. Grayscale
+defaults/configs are retained. Task split is IDs 0–4/5–9; five prescribed
+pairs have seeds `(r,10000+r)`. The official CIFAR archive is downloaded and
+its published MD5 verified; development split is 45,000/5,000, independent
+of the reserved 10,000-image test set.
+
+Port the inspected pinned author CIFAR SGD recipe: 200 epochs, batch 128,
+LR 0.1, momentum 0.9, weight decay 0.0005, LR multiplied by 0.2 every 60
+completed epochs. Random crops/flips apply only during source training,
+with our additional C4 augmentation. The smaller architecture, input resize,
+mask and specialist tasks are explicit deviations, not a paper reproduction.
+Prepared stages are data setup, check, one-epoch timing, two-source pilot,
+eight remaining sources, merge check, five-pair merge, frozen-map test
+evaluation and paired summaries. No Slurm jobs submitted.
+
+The standalone `residual_merging benchmark` compares output-matched one/two/
+six-block sharing without a historical job-reference chain. Candidate methods
+are original scalar ZipIt, **scalar ZipIt + reconstruction fit**, regular
+equal means (ablation), and regular full fit (primary Equivariant ZipIt).
+The scalar fit freezes the official clusters and uses the same group-averaged
+raw moment, anchored regression, relative ridge and full strength as EqZipIt,
+without intertwiner constraints. Its BN initialization stays the official
+scalar map; ordinary scalar BN remains. Original scalar epsilon coefficients
+are untouched. Both scalar methods have the same inference shapes/FLOPs.
+The fitted scalar control separates fitting from unmodified ZipIt; matching
+rule and equivariance constraints still differ from the regular candidate.
+
+Default CIFAR comparison tables add **ZipIt + reconstruction fit** between
+ZipIt and Equivariant ZipIt, retaining Model A/B and all requested metrics.
+Equal-mean results are a separate ablation. Complete-cohort summaries require
+all five pairs, compatible protocols/calibration, unique unchanged source
+hashes, and report mean/sample SD. Source absent heads remain marked explicitly.
+Test evaluation requires a completed validation reference and loads its saved
+maps; it cannot refit maps from test activations. The same benchmark command
+supports existing grayscale residual sources without retraining or overwriting
+past results. [Protocol, formulas and prepared jobs](docs/cifar10-residual.md).
+CPU verification passes: 25 residual tests, 27 planar tests (one CUDA-only
+skip) and 13 task-study tests. Real CIFAR preflight checks the full default
+source width, then trains two tiny-width sources for one epoch and exercises
+all twelve candidate/depth constructions plus paired aggregation. These are
+execution checks, not performance estimates. Default source hidden relative
+RMS is 9.37e-7; tiny fitted/structured merges reach at most 1.84e-6 hidden
+relative RMS and 1.91e-15 supported-head invariance MSE. Artifacts:
+`results/stage3/residual_cifar10_c4/cpu_preflight_20261106/`.
+The synthetic integration additionally verifies test-map reuse and refuses
+test evaluation without a completed validation reference.
 
 ## Fully shared residual backbone completed
 

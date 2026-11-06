@@ -1,11 +1,26 @@
-"""MNIST/Fashion-MNIST with fixed holdouts and exact square-grid symmetries."""
+"""Planar image datasets with fixed holdouts and exact square-grid symmetries."""
 import torch
 from torch.utils.data import Subset
-from torchvision.datasets import FashionMNIST, MNIST
-from torchvision.transforms import Compose, Pad, ToTensor
+from torchvision.datasets import CIFAR10, FashionMNIST, MNIST
+from torchvision.transforms import Compose, Normalize, Pad, RandomCrop, RandomHorizontalFlip, ToTensor
 
 
-def transform():
+def resize_cifar_tensor(image):
+    # Evaluate centred interpolation weights in FP64, then return FP32. This
+    # avoids FP32 coordinate-rounding differences between quarter-turn orders.
+    return torch.nn.functional.interpolate(image[None].double(), size=(33, 33),
+        mode="bilinear", align_corners=False, antialias=True)[0].float()
+
+
+def transform(dataset="mnist", augment=False):
+    if dataset == "cifar10":
+        # Normalization from the pinned e2cnn CIFAR loader. A centred bilinear
+        # resize commutes with quarter turns, unlike one-sided 32 -> 33 padding.
+        # Odd 33 -> 17 -> 9 grids preserve the stride-two sampling lattice.
+        operations = [RandomCrop(32, padding=4), RandomHorizontalFlip()] if augment else []
+        return Compose(operations + [ToTensor(), resize_cifar_tensor, Normalize(
+            [125.3 / 255, 123.0 / 255, 113.9 / 255],
+            [63.0 / 255, 62.1 / 255, 66.7 / 255])])
     # Same 28 -> 29 padding as the upstream tutorial. Rotate AFTER padding.
     return Compose([Pad((0, 0, 1, 1), fill=0), ToTensor()])
 
@@ -25,14 +40,17 @@ def stratified_indices(labels, count, seed):
     return indices[torch.randperm(len(indices), generator=generator)]
 
 
-def image_dataset(root, train, download=False, dataset="mnist"):
-    sources = {"mnist": MNIST, "fashion_mnist": FashionMNIST}
+def image_dataset(root, train, download=False, dataset="mnist", augment=False):
+    sources = {"mnist": MNIST, "fashion_mnist": FashionMNIST, "cifar10": CIFAR10}
     if dataset not in sources:
         raise ValueError(f"Unsupported dataset: {dataset}")
-    return sources[dataset](root, train=train, transform=transform(), download=download)
+    result = sources[dataset](root, train=train, transform=transform(dataset, augment), download=download)
+    if dataset == "cifar10":
+        result.targets = torch.as_tensor(result.targets, dtype=torch.long)
+    return result
 
 
-def training_data(root, config, download=False):
+def training_data(root, config, download=False, augment=False):
     dataset = image_dataset(root, True, download, config.get("dataset", "mnist"))
     validation = stratified_indices(dataset.targets, config["validation_size"], config["split_seed"])
     mask = torch.ones(len(dataset), dtype=torch.bool)
@@ -42,7 +60,9 @@ def training_data(root, config, download=False):
         training = training[stratified_indices(dataset.targets[training], config["train_limit"], config["split_seed"] + 1)]
     if config["validation_limit"] is not None:
         validation = validation[stratified_indices(dataset.targets[validation], config["validation_limit"], config["split_seed"] + 2)]
-    return Subset(dataset, training.tolist()), Subset(dataset, validation.tolist()), {
+    augmented = (image_dataset(root, True, False, "cifar10", augment=True)
+                 if augment and config.get("dataset") == "cifar10" else dataset)
+    return Subset(augmented, training.tolist()), Subset(dataset, validation.tolist()), {
         "train": training.tolist(), "validation": validation.tolist(),
     }
 

@@ -13,6 +13,9 @@ from escnn import nn as enn
 
 from experiments.mnist.disjoint_tasks import train_endpoints
 from experiments.mnist.residual import build_residual_model, check_model, factory_for, load_config
+from experiments.mnist.data import image_dataset, training_data
+from experiments.mnist.run import validate_config
+from common.engine import classification_optimizer, epoch_learning_rate
 
 
 class ResidualTests(unittest.TestCase):
@@ -22,6 +25,63 @@ class ResidualTests(unittest.TestCase):
 
     def config(self):
         return load_config(Path("configs/mnist/stage2_residual_mnist_c4.json"))
+
+    def test_cifar_configuration_optimizer_schedule_and_rgb_symmetry(self):
+        config = load_config(Path("configs/cifar10/stage3_residual_c4.json"))
+        config["architecture"]["fields"] = [1, 2, 4]
+        model, metadata = factory_for(config)("eq", 1., "C4")
+        self.assertEqual((metadata["input_channels"], metadata["input_size"]), (3, 33))
+        optimizer = classification_optimizer(model, config["training"])
+        self.assertIsInstance(optimizer, torch.optim.SGD)
+        for epoch, expected in ((1, .1), (60, .1), (61, .02), (121, .004), (181, .0008)):
+            self.assertAlmostEqual(epoch_learning_rate(optimizer, config["training"], epoch), expected)
+        data = TensorDataset(torch.randn(4, 3, 33, 33), torch.arange(4))
+        with tempfile.TemporaryDirectory() as directory, patch(
+                "experiments.mnist.residual.task_datasets",
+                return_value=({t: data for t in ("a", "b")}, {t: data for t in ("a", "b")}, {})):
+            output = Path(directory) / "check"
+            check_model(config, output, Path(directory), torch.device("cpu"))
+            result = json.loads((output / "checks.json").read_text())
+            self.assertTrue(result["passed"])
+            self.assertEqual([b["shape"][-1] for b in result["blocks"]], [33, 33, 17, 17, 9, 9])
+        invalid = copy.deepcopy(config["training"])
+        invalid["validation_size"] = 50000
+        with self.assertRaises(ValueError):
+            validate_config(invalid)
+
+    def test_cifar_targets_split_and_calibration_are_deterministic(self):
+        import numpy as np
+        from PIL import Image
+        class FakeCIFAR:
+            def __init__(self, root, train, transform, download):
+                self.targets, self.transform = list(range(10)) * 6, transform
+            def __len__(self):
+                return len(self.targets)
+            def __getitem__(self, index):
+                value = np.arange(32 * 32 * 3, dtype=np.uint16).reshape(32, 32, 3) % 256
+                return self.transform(Image.fromarray(value.astype(np.uint8))), self.targets[index]
+        training = load_config(Path("configs/cifar10/stage3_residual_c4.json"))["training"]
+        training.update(validation_size=10, train_limit=None, validation_limit=None)
+        with patch("experiments.mnist.data.CIFAR10", FakeCIFAR):
+            train, val, split = training_data(Path("unused"), training, augment=True)
+            calibration, plain_val, plain_split = training_data(Path("unused"), training)
+            self.assertEqual(split, plain_split)
+            self.assertFalse(set(split["train"]) & set(split["validation"]))
+            self.assertIsInstance(calibration.dataset.targets, torch.Tensor)
+            self.assertIsNot(train.dataset, val.dataset)
+            self.assertEqual(calibration[0][0].shape, (3, 33, 33))
+            torch.testing.assert_close(calibration[0][0], calibration[0][0], atol=0, rtol=0)
+            torch.testing.assert_close(val[0][0], plain_val[0][0], atol=0, rtol=0)
+            from experiments.mnist.data import transform
+            image = Image.fromarray((np.arange(32*32*3).reshape(32,32,3)%256).astype(np.uint8))
+            preprocessing = transform("cifar10")
+            reference = preprocessing(image)
+            for turn in range(4):
+                rotated = Image.fromarray(np.rot90(np.asarray(image),turn).copy())
+                torch.testing.assert_close(preprocessing(rotated), torch.rot90(reference,turn,(-2,-1)),
+                                           atol=2e-6, rtol=2e-6)
+            self.assertNotIn("RandomCrop", repr(calibration.dataset.transform))
+            self.assertIn("RandomCrop", repr(train.dataset.transform))
 
     def test_datasets_change_only_dataset_identity(self):
         a = self.config()

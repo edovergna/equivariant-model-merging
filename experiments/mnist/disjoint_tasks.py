@@ -12,7 +12,7 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import ConcatDataset, Dataset, Subset
 
-from common.engine import train_epoch
+from common.engine import classification_optimizer, epoch_learning_rate, train_epoch
 from common.runtime import environment_info, save_checkpoint, seed_everything, write_json
 from experiments.mnist.data import augmentation_for_group, training_data
 from experiments.mnist.finite_group import planar_group
@@ -77,8 +77,8 @@ def build_task_model(family, width_scale=1.0, group="C4"):
     return model, architecture
 
 
-def task_datasets(root, config, download=False):
-    training, validation, split = training_data(root, config, download)
+def task_datasets(root, config, download=False, augment=False):
+    training, validation, split = training_data(root, config, download, augment=augment)
     return ({task: RemappedTaskDataset(training, classes)
              for task, classes in TASKS.items()},
             {task: RemappedTaskDataset(validation, classes)
@@ -124,7 +124,8 @@ def evaluate_task(model, loader, device, actions, task=None):
 
 
 def _protocol(config):
-    dataset = "Fashion-MNIST" if config.get("dataset") == "fashion_mnist" else "MNIST"
+    dataset = {"mnist": "MNIST", "fashion_mnist": "Fashion-MNIST", "cifar10": "CIFAR-10"}[
+        config.get("dataset", "mnist")]
     return dict(kind=f"class-disjoint multi-head {dataset}", tasks={
         task: list(classes) for task, classes in TASKS.items()},
         task_identity_at_evaluation=True,
@@ -139,13 +140,15 @@ def _protocol(config):
 def train_endpoints(config, root, output, device, family, task, seeds,
                     download=False, model_factory=None):
     validate_config(config)
+    if model_factory is None and config.get("dataset") == "cifar10":
+        raise ValueError("CIFAR-10 requires the explicit residual model factory")
     model_factory = build_task_model if model_factory is None else model_factory
     if family not in ("cnn", "eq") or task not in TASKS:
         raise ValueError("family must be cnn/eq and task must be a/b")
     if not seeds or len(seeds) != len(set(seeds)):
         raise ValueError("Need distinct replicate seeds")
     torch.set_num_threads(config["threads"])
-    train_sets, validation_sets, split = task_datasets(root, config, download)
+    train_sets, validation_sets, split = task_datasets(root, config, download, augment=True)
     actions = symmetry_actions(config.get("group", "C4"))
     augmentation = augmentation_for_group(config.get("group", "C4"))
     output.mkdir(parents=True, exist_ok=True)
@@ -176,8 +179,7 @@ def train_endpoints(config, root, output, device, family, task, seeds,
         validation_loader = make_loader(
             validation_sets[task], config, device, config["split_seed"] + ord(task))
         augmentation_rng = torch.Generator().manual_seed(model_seed + 2)
-        optimizer = torch.optim.Adam(model.parameters(), lr=config["learning_rate"],
-                                     weight_decay=config["weight_decay"])
+        optimizer = classification_optimizer(model, config)
         metadata = dict(config=config, family=family, task=task,
                         task_classes=list(TASKS[task]), replicate=replicate,
                         model_seed=model_seed, architecture=architecture,
@@ -187,6 +189,7 @@ def train_endpoints(config, root, output, device, family, task, seeds,
         history, best = [], float("inf")
         for epoch in range(1, config["epochs"] + 1):
             started = time.monotonic()
+            rate = epoch_learning_rate(optimizer, config, epoch)
             training_metrics = train_epoch(
                 model, loader, optimizer, device, augmentation, augmentation_rng,
                 progress_desc=f"{family} task {task} s{replicate} e{epoch}")
@@ -194,6 +197,8 @@ def train_endpoints(config, root, output, device, family, task, seeds,
                 model, validation_loader, device, actions)
             history.append(dict(epoch=epoch, seconds=time.monotonic() - started,
                                 train=training_metrics, validation=validation_metrics))
+            if "optimizer" in config:
+                history[-1]["learning_rate"] = rate
             write_json(destination / "history.json", history)
             checkpoint_metadata = dict(**metadata, epoch=epoch,
                                        validation=validation_metrics)

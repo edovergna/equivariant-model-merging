@@ -37,6 +37,11 @@ from experiments.mnist.residual_merging import (
     structural_checks,
     transport_conv,
     transport_norm,
+    fit_scalar_maps,
+    benchmark_maps,
+    benchmark_model,
+    benchmark_study,
+    summarize_benchmark,
 )
 from experiments.mnist.zipit import recalibrate_batch_norm
 from experiments.mnist.study import canonical_state
@@ -55,6 +60,118 @@ class ResidualMergingTests(unittest.TestCase):
         ]
         cls.sources = [TensorResidual(m).eval() for m in cls.native]
         cls.images = torch.randn(8, 1, 29, 29)
+
+    def test_scalar_fit_freezes_official_partition_and_improves_same_moment_objective(self):
+        from common.reconstruction import fit_decoder
+        torch.manual_seed(140)
+        values = torch.randn(128, 8) @ torch.randn(8, 8)
+        record = dict(sum=values.double().sum(0), product=values.double().T @ values.double(), count=len(values))
+        functions, _ = official()
+        from experiments.mnist.task_study import similarities
+        m, u = functions["match_tensors_zipit"]({"cossim": similarities(record)[0]}, r=.5, a=.3, b=1.)
+        original = ZipMap(m.clone(), u.clone(), {})
+        fitted = fit_scalar_maps([record], [original])[0]
+        torch.testing.assert_close(original.merge, m, atol=0, rtol=0)
+        torch.testing.assert_close(original.unmerge, u, atol=0, rtol=0)
+        raw = record["product"] / record["count"]
+        rho = regular_actions(8).double()
+        q = sum(a @ raw @ a.T for a in rho) / 4
+        expected_m, expected_u, _ = fit_decoder(q, u, strength=1., ridge=1e-4)
+        torch.testing.assert_close(fitted.merge, expected_m.float(), atol=0, rtol=0)
+        torch.testing.assert_close(fitted.unmerge, expected_u.float(), atol=0, rtol=0)
+        self.assertLessEqual(fitted.metadata["fitted_reconstruction_mse_ratio"],
+                             fitted.metadata["baseline_reconstruction_mse_ratio"] + 1e-8)
+        self.assertFalse(fitted.metadata["equivariance_guaranteed"])
+        self.assertGreater(float((fitted.unmerge - u).abs().max()), 1e-4)
+        torch.testing.assert_close(fitted.merge @ fitted.unmerge, torch.eye(4), atol=2e-6, rtol=2e-6)
+
+    def test_benchmark_validation_test_freeze_and_cohort_aggregation(self):
+        from experiments.mnist.residual import load_config
+        from experiments.mnist.run import checkpoint_sha256
+        config = load_config(Path("configs/cifar10/stage3_residual_c4.json"))
+        config["training"].update(seeds=[0], threads=2, num_workers=0, batch_size=8)
+        config["architecture"]["fields"] = [1, 2, 4]
+        config["merging"].update(calibration_examples=8, recalibration_examples=8,
+                                 probe_examples=2, samples_per_batch=64)
+        torch.manual_seed(92)
+        native = [build_residual_model(config["architecture"])[0].eval() for _ in range(2)]
+        sources = [TensorResidual(model).eval() for model in native]
+        data = TensorDataset(torch.randn(20,3,33,33), torch.arange(20)%10)
+        loader = DataLoader(data, batch_size=8)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source_records = []
+            for index, task in enumerate(("a", "b")):
+                checkpoint = root / f"source_{task}.pt"
+                save_checkpoint(checkpoint, native[index], {})
+                source_records.append(dict(task=task,seed=index*10000,checkpoint=str(checkpoint.resolve()),
+                                           sha256=checkpoint_sha256(checkpoint)))
+            supplied = (native, sources, loader, loader, list(range(8)), source_records)
+            with patch("experiments.mnist.residual_merging.inputs", return_value=supplied):
+                benchmark_study(config, root, root/"validation", root, torch.device("cpu"))
+                with patch("experiments.mnist.data.test_data", return_value=data):
+                    benchmark_study(config, root, root/"test", root, torch.device("cpu"),
+                                    evaluation_split="test", reference=root/"validation")
+            for depth in (1,2,6):
+                before = torch.load(root/f"validation/block{depth}/maps.pt", weights_only=True)
+                after = torch.load(root/f"test/block{depth}/maps.pt", weights_only=True)
+                for method in before:
+                    for a,b in zip(before[method],after[method]):
+                        for key in ("merge","unmerge"):
+                            torch.testing.assert_close(a[key],b[key],atol=0,rtol=0)
+            complete = json.loads((root/"test/complete.json").read_text())
+            self.assertTrue(complete["test_evaluated"])
+            self.assertEqual(complete["rows"],14)
+            summarize_benchmark(config,[root/"validation"],root/"summary")
+            self.assertIn("ZipIt + reconstruction fit",(root/"summary/report.md").read_text())
+            with self.assertRaisesRegex(ValueError,"Missing prescribed"):
+                summarize_benchmark(config,[],root/"missing")
+            with self.assertRaisesRegex(ValueError,"completed validation"):
+                benchmark_study(config,root,root/"badtest",root,torch.device("cpu"),evaluation_split="test")
+
+    def test_rgb_scalar_and_regular_fits_share_transport_and_norm_initializers(self):
+        native = [build_residual_model(dict(fields=[1, 2, 4], blocks_per_stage=[2]*3,
+                  input_channels=3, input_size=33))[0].eval() for _ in range(2)]
+        sources = [TensorResidual(model).eval() for model in native]
+        images = torch.randn(8, 3, 33, 33)
+        checks = backbone_checks(native, sources, images[:2])
+        self.assertTrue(checks["uncompressed_passed"])
+        self.assertTrue(structural_checks(native, sources, images[:2], max_blocks=2)["uncompressed_2_passed"])
+        loader = DataLoader(TensorDataset(images, torch.arange(8)%5), batch_size=4)
+        full = collect_backbone_statistics(sources, loader, torch.device("cpu"), 8, 64)
+        variants, actions = benchmark_maps(full, dict(alpha=.3, beta=1., relative_ridge=1e-4))
+        for depth, selected in ((1, (0,3)), (2, (0,3,4)), (6, tuple(range(9)))):
+            subset = {method: [maps[i] for i in selected] for method, maps in variants.items()}
+            assigned = [actions[i] for i in selected]
+            ordinary = benchmark_model(sources, subset, "official_scalar", depth, assigned)
+            fitted = benchmark_model(sources, subset, "scalar_fit_full", depth, assigned)
+            equal_bn = [m for m in ordinary.modules() if isinstance(m, nn.BatchNorm2d)]
+            fitted_bn = [m for m in fitted.modules() if isinstance(m, nn.BatchNorm2d)]
+            self.assertFalse(hasattr(fitted, "stream_actions"))
+            self.assertEqual(len(equal_bn), len(fitted_bn))
+            for a,b in zip(equal_bn, fitted_bn):
+                torch.testing.assert_close(a.weight, b.weight, atol=0, rtol=0)
+                torch.testing.assert_close(a.bias, b.bias, atol=0, rtol=0)
+            structured = benchmark_model(sources, subset, "regular_full", depth, assigned)
+            recalibrate_batch_norm(structured, loader, torch.device("cpu"), 8)
+            structured.eval()
+            fitted.eval()
+            with torch.inference_mode():
+                self.assertEqual(fitted(images[:2]).shape, (2,10))
+                reference = structured(images[:2])
+                for g in range(4):
+                    torch.testing.assert_close(structured(torch.rot90(images[:2],g,(-2,-1))), reference,
+                                               atol=5e-5, rtol=5e-4)
+                self.assertEqual(inference_flops(ordinary.eval(), images[:1])["total"],
+                                 inference_flops(fitted, images[:1])["total"])
+            with tempfile.TemporaryDirectory() as directory:
+                checkpoint = Path(directory)/"fitted.pt"
+                save_checkpoint(checkpoint, fitted, {})
+                restored = benchmark_model(sources, subset, "scalar_fit_full", depth, assigned)
+                restored.load_state_dict(torch.load(checkpoint, weights_only=True)["state_dict"], strict=True)
+                restored.eval()
+                with torch.no_grad():
+                    torch.testing.assert_close(restored(images[:2]), fitted(images[:2]))
 
     def test_nonzero_pair_loads_correct_endpoints_and_rejects_mislabeled_seed(self):
         training = dict(seeds=[0, 3], split_seed=47, batch_size=2, num_workers=0)

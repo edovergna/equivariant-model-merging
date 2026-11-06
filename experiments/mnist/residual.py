@@ -1,4 +1,4 @@
-"""Prepared C4 residual-CNN sources for MNIST/Fashion; never submits jobs."""
+"""C4 residual-CNN sources for grayscale datasets and CIFAR-10; never submits jobs."""
 
 import argparse
 import json
@@ -9,7 +9,7 @@ import torch
 from torch import nn
 from escnn import gspaces, nn as enn
 
-from common.engine import train_epoch
+from common.engine import classification_optimizer, train_epoch
 from common.runtime import environment_info, save_checkpoint, seed_everything, write_json
 from experiments.mnist.data import augmentation_for_group
 from experiments.mnist.disjoint_tasks import TASKS, evaluate_task, task_datasets, train_endpoints
@@ -23,13 +23,15 @@ ROOT = Path(__file__).resolve().parents[2]
 class ResidualCNN(nn.Module):
     """Six author-style preactivation blocks; regular fields throughout."""
 
-    def __init__(self, fields=(6, 12, 24), blocks_per_stage=(2, 2, 2), num_classes=5):
+    def __init__(self, fields=(6, 12, 24), blocks_per_stage=(2, 2, 2), num_classes=5,
+                 input_channels=1, input_size=29):
         super().__init__()
         self.gspace = gspaces.rot2dOnR2(N=4)
-        self.in_type = enn.FieldType(self.gspace, [self.gspace.trivial_repr])
+        self.in_type = enn.FieldType(self.gspace, [self.gspace.trivial_repr] * input_channels)
         types = [enn.FieldType(self.gspace, [self.gspace.regular_repr] * f) for f in fields]
         self.fields, self.blocks_per_stage = tuple(fields), tuple(blocks_per_stage)
-        self.mask = enn.MaskModule(self.in_type, 29, margin=1)
+        self.input_size = input_size
+        self.mask = enn.MaskModule(self.in_type, input_size, margin=1)
         self.stem = convolution(self.in_type, types[0], 5)
         blocks, previous, self.stage_ends = [], types[0], []
         self.block_stages = []
@@ -85,7 +87,9 @@ def build_residual_model(architecture, width_scale=1.0, group="C4", family="eq")
     if family != "eq" or group != "C4":
         raise ValueError("The prepared residual experiment is explicitly C4-equivariant")
     fields = tuple(max(1, round(f * width_scale)) for f in architecture["fields"])
-    model = ResidualCNN(fields, architecture["blocks_per_stage"], num_classes=5)
+    channels, size = architecture.get("input_channels", 1), architecture.get("input_size", 29)
+    model = ResidualCNN(fields, architecture["blocks_per_stage"], num_classes=5,
+                        input_channels=channels, input_size=size)
     model.train()
     provenance = json.loads((ROOT / "third_party/escnn/residual_provenance.json").read_text())
     return model, dict(
@@ -95,8 +99,8 @@ def build_residual_model(architecture, width_scale=1.0, group="C4", family="eq")
         blocks_per_stage=architecture["blocks_per_stage"],
         identity_shortcuts=sum(b.shortcut is None for b in model.blocks),
         projection_shortcuts=sum(b.shortcut is not None for b in model.blocks),
-        input_channels=1,
-        input_size=29,
+        input_channels=channels,
+        input_size=size,
         group=group,
         output_classes=5,
         readout="mean over group and space, linear task head",
@@ -116,13 +120,17 @@ def load_config(path):
     if training.get("group") != "C4" or training["models"] != ["eq"]:
         raise ValueError("Residual source setup requires the C4 equivariant family")
     if (
-        set(architecture) != {"fields", "blocks_per_stage"}
+        not {"fields", "blocks_per_stage"} <= set(architecture)
+        or set(architecture) - {"fields", "blocks_per_stage", "input_channels", "input_size"}
         or len(architecture["fields"]) != 3
         or architecture["blocks_per_stage"] != [2, 2, 2]
     ):
         raise ValueError("This controlled architecture has three two-block stages")
     if any(not isinstance(f, int) or f < 1 for f in architecture["fields"]):
         raise ValueError("Fields must be positive integers")
+    expected_input = (3, 33) if training.get("dataset") == "cifar10" else (1, 29)
+    if (architecture.get("input_channels", 1), architecture.get("input_size", 29)) != expected_input:
+        raise ValueError(f"Dataset requires input channels/size {expected_input}")
     return config
 
 
@@ -139,7 +147,8 @@ def check_model(config, output, root, device):
     seed_everything(610)
     model, metadata = factory_for(config)("eq", config["training"]["width_scale"], "C4")
     model = model.to(device).eval()
-    images = torch.randn(3, 1, 29, 29, device=device)
+    images = torch.randn(3, metadata["input_channels"], metadata["input_size"],
+                         metadata["input_size"], device=device)
     modules = dict(model.named_modules())
     values = {}
     handles = []
@@ -191,7 +200,7 @@ def check_model(config, output, root, device):
         stream = block(stream)
     model.train()
     with torch.enable_grad():
-        optimizer = torch.optim.Adam(model.parameters(), lr=config["training"]["learning_rate"])
+        optimizer = classification_optimizer(model, config["training"])
         optimizer.zero_grad()
         loss = nn.functional.cross_entropy(model(images), torch.tensor([0, 1, 2], device=device))
         loss.backward()
@@ -215,7 +224,7 @@ def check_model(config, output, root, device):
     train, val, split = task_datasets(root, config["training"])
     for task in TASKS:
         sample, label = train[task][0]
-        if sample.shape != (1, 29, 29) or not 0 <= label < 5:
+        if sample.shape != (metadata["input_channels"], metadata["input_size"], metadata["input_size"]) or not 0 <= label < 5:
             raise AssertionError("Invalid residual task data")
     result = dict(
         passed=True,
@@ -248,7 +257,7 @@ def time_epoch(config, root, output, device):
     output.mkdir(parents=True)
     training = config["training"]
     torch.set_num_threads(training["threads"])
-    train, val, _ = task_datasets(root, training)
+    train, val, _ = task_datasets(root, training, augment=True)
     rows = []
     for i, task in enumerate(TASKS):
         seed_everything(i * 10000)
@@ -256,9 +265,7 @@ def time_epoch(config, root, output, device):
         model = model.to(device)
         loader = make_loader(train[task], training, device, i * 10000 + 1, train=True)
         validation = make_loader(val[task], training, device, training["split_seed"])
-        optimizer = torch.optim.Adam(
-            model.parameters(), lr=training["learning_rate"], weight_decay=training["weight_decay"]
-        )
+        optimizer = classification_optimizer(model, training)
         started = time.monotonic()
         metrics = train_epoch(
             model,
@@ -293,7 +300,7 @@ def time_epoch(config, root, output, device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "time", "train-pilot", "train"))
+    parser.add_argument("command", choices=("prepare", "check", "time", "train-pilot", "train"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--data-root", type=Path, default=ROOT / "data")
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -305,7 +312,15 @@ def main():
     device = torch.device(args.device)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
-    if args.command == "check":
+    if args.command == "prepare":
+        train, val, split = task_datasets(args.data_root, config["training"], download=True)
+        args.output_dir.mkdir(parents=True, exist_ok=False)
+        write_json(args.output_dir / "data.json", dict(
+            dataset=config["training"].get("dataset", "mnist"),
+            train_counts={k: len(v) for k, v in train.items()},
+            validation_counts={k: len(v) for k, v in val.items()},
+            split=split, test_evaluated=False))
+    elif args.command == "check":
         check_model(config, args.output_dir, args.data_root, device)
     elif args.command == "time":
         time_epoch(config, args.data_root, args.output_dir, device)
@@ -328,6 +343,11 @@ def main():
                 )
             },
         )
+        if config["training"].get("dataset") == "cifar10":
+            manifest["implementation_sha256"].update({
+                str(p.relative_to(ROOT)): checkpoint_sha256(p)
+                for p in (ROOT / "common/engine.py", ROOT / "experiments/mnist/data.py")
+            })
         path = args.output_dir / "residual_protocol.json"
         if path.exists() and json.loads(path.read_text()) != manifest:
             raise ValueError("Output contains a different residual architecture or source recipe")

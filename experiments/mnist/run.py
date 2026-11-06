@@ -56,6 +56,8 @@ def add_symmetry_protocol(protocol, group, field="rotations"):
 
 
 def build_configured_model(family, config):
+    if config.get("dataset") == "cifar10":
+        raise ValueError("CIFAR-10 uses experiments.mnist.residual, not the grayscale tutorial CNN")
     return build_model(family, config["width_scale"], symmetry_group(config))
 
 
@@ -76,15 +78,18 @@ def validate_config(config):
     required = {"experiment", "models", "seeds", "epochs", "batch_size", "learning_rate",
                 "weight_decay", "width_scale", "validation_size", "split_seed", "train_limit",
                 "validation_limit", "num_workers", "threads"}
-    optional = {"group", "dataset"}
+    optional = {"group", "dataset", "optimizer", "momentum", "lr_step_size", "lr_gamma"}
     if not required.issubset(config) or set(config) - required - optional:
         raise ValueError(
             f"Config fields differ: missing={required-set(config)}, "
             f"extra={set(config)-required-optional}")
-    if config["experiment"] != "mnist":
-        raise ValueError("Only the planar mnist experiment is implemented")
-    if config.get("dataset", "mnist") not in ("mnist", "fashion_mnist"):
-        raise ValueError("dataset must be mnist or fashion_mnist")
+    if config["experiment"] not in ("mnist", "cifar10"):
+        raise ValueError("Expected a planar mnist or cifar10 experiment")
+    dataset = config.get("dataset", "mnist")
+    if dataset not in ("mnist", "fashion_mnist", "cifar10"):
+        raise ValueError("dataset must be mnist, fashion_mnist or cifar10")
+    if (config["experiment"] == "cifar10") != (dataset == "cifar10"):
+        raise ValueError("CIFAR-10 requires experiment=cifar10 and dataset=cifar10")
     if symmetry_group(config) not in ("C4", "D4"):
         raise ValueError("group must be C4 or D4")
     if not config["models"] or set(config["models"]) - {"eq", "cnn"}:
@@ -101,14 +106,24 @@ def validate_config(config):
             raise ValueError(f"{key} must be a positive integer")
     if config["batch_size"] < 2:
         raise ValueError("Batch normalization requires a training batch size of at least 2")
-    if not 10 <= config["validation_size"] < 60000:
-        raise ValueError("validation_size must be between 10 and 59999")
-    for key, maximum in (("train_limit", 60000 - config["validation_size"]),
+    dataset_size = 50000 if dataset == "cifar10" else 60000
+    if not 10 <= config["validation_size"] < dataset_size:
+        raise ValueError(f"validation_size must be between 10 and {dataset_size - 1}")
+    for key, maximum in (("train_limit", dataset_size - config["validation_size"]),
                          ("validation_limit", config["validation_size"])):
         if config[key] is not None and not 10 <= config[key] <= maximum:
             raise ValueError(f"{key} must be null or between 10 and {maximum}")
     if config["learning_rate"] <= 0 or config["weight_decay"] < 0:
         raise ValueError("Invalid optimizer settings")
+    if config.get("optimizer", "adam") not in ("adam", "sgd"):
+        raise ValueError("optimizer must be adam or sgd")
+    if not 0 <= config.get("momentum", 0.9) < 1:
+        raise ValueError("momentum must be in [0,1)")
+    if ("lr_step_size" in config) != ("lr_gamma" in config):
+        raise ValueError("lr_step_size and lr_gamma must be specified together")
+    if "lr_step_size" in config and (not isinstance(config["lr_step_size"], int)
+            or config["lr_step_size"] < 1 or not 0 < config["lr_gamma"] <= 1):
+        raise ValueError("Invalid step learning-rate schedule")
     if config["num_workers"] < 0 or not 0 < config["width_scale"] <= 4:
         raise ValueError("Invalid workers or width_scale")
 

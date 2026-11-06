@@ -1,0 +1,213 @@
+# CIFAR-10 residual merging: frozen setup
+
+Prepared 2026-11-06 on `main`; no Slurm jobs submitted. This extends the
+current six-block residual experiment to RGB natural images and adds an
+unrestricted reconstruction-fitted scalar ZipIt control. It is our controlled
+small architecture, not a reproduction of the authors' large CIFAR WRN.
+
+## Data and architecture
+
+- CIFAR-10: 50,000 development images, with a fixed stratified 45,000/5,000
+  training/validation split (seed 20261001). The official 10,000-image test
+  set is reserved for evaluation of frozen candidates.
+- Task A: labels 0–4 (airplane, automobile, bird, cat, deer). Task B: 5–9
+  (dog, frog, horse, ship, truck). Heads predict five local class labels.
+  There are 22,500 training and 2,500 validation examples per task.
+- Five prescribed independent pairs: source seeds `(r, 10000+r)`, `r=0..4`.
+  This is ten trained specialists, not 25 cross-pair combinations.
+- RGB input is three trivial C4 fields. A centred tensor bilinear resize
+  32→33 (FP64 interpolation weights, FP32 output) preserves the rotation centre; preprocessing commutation with all
+  quarter turns is checked. One-sided padding would shift this centre.
+- Retain the existing circular mask, 5×5 lifting stem, six preactivation
+  residual blocks, four identity shortcuts and two preactivated 1×1
+  projection shortcuts. Hidden widths remain 6/12/24 regular fields, or
+  24/48/96 scalar coordinates. Spatial grids are 33→17→9.
+- Native source readout remains group/spatial mean and a five-class linear
+  head. Fully merged models use one backbone, shared final BN/ReLU/spatial
+  mean and two transported linear heads; partial models retain suffixes.
+
+## Training recipe and provenance
+
+The pinned author experiment repository is
+[`QUVA-Lab/e2cnn_experiments` at `0c8f275be0361367c52d2d268471ac32f39fe3f3`](https://github.com/QUVA-Lab/e2cnn_experiments/tree/0c8f275be0361367c52d2d268471ac32f39fe3f3).
+Inspected files: `experiments/cifar_single.sh`, `experiments/experiment.py`
+and `experiments/datasets/cifar10/data_loader_cifar10.py`.
+
+Use their SGD recipe: 200 epochs, batch size 128, initial LR 0.1, momentum
+0.9, weight decay 0.0005. Multiply LR by 0.2 after each completed 60 epochs,
+so epochs 61/121/181 start at 0.02/0.004/0.0008. No Nesterov or early stop.
+Normalize RGB with means `[125.3,123.0,113.9]/255` and standard deviations
+`[63.0,62.1,66.7]/255`. Source training uses their default random 32×32 crop
+with four-pixel padding and horizontal flip; no AutoAugment or Cutout.
+
+Our explicit deviations: the existing smaller all-regular C4 architecture,
+centred 33×33 input, circular mask, additional uniform C4 augmentation,
+five-class specialist tasks, fixed stratified 10% validation holdout and
+minimum own-task validation CE checkpoint selection over four C4 actions.
+Keep the current source initialization rather than the upstream `--deltaorth` flag.
+We do not evaluate test data every epoch. Validation/calibration transforms
+have no random crops or flips. Original grayscale configs/defaults are retained.
+
+Run a one-epoch timing job and the two-source pilot before committing compute
+to eight additional sources. Review convergence/history on validation; no
+duration or SBU estimate is claimed before measuring the timing job.
+
+## Merging and the additional scalar control
+
+All candidates use identical source checkpoints, balanced training-only
+calibration indices, target scalar width, ridge `1e-4` and BN reset budget.
+Statistics use 1,024 images, all four C4 actions and 512 shared spatial samples
+per batch/action; BN reset uses 4,096 training images. Labels select balanced
+task subsets but do not enter similarity or reconstruction fitting.
+
+Evaluate prefixes of one block, two blocks and the full six-block backbone.
+Stream matching uses output activations. A single stream map is tied through
+each identity-connected stage; branch-hidden maps are independent. Branch
+statistics/maps are held fixed across depths. Full-stage-one maps at depth
+two are reused by the fully merged model. No input/output location search.
+
+Four candidate constructions are saved:
+
+| ID | Partition selection | Coefficients | Normalization |
+|---|---|---|---|
+| `official_scalar` | Unmodified pinned official ZipIt matcher | Original mean/copy maps, including its epsilon | Scalar BN |
+| `scalar_fit_full` | **Same frozen official scalar partition** | Unrestricted anchored reconstruction fit | Scalar BN, initialized with original official mean map |
+| `regular_equal` | Regular-only group-closed Ward | Canonical regular mean/copy maps | Orbit-tied BN |
+| `regular_full` | **Same frozen regular partition** | Equivariant anchored reconstruction fit | Orbit-tied BN, initialized with regular equal map |
+
+`regular_full` is the primary Equivariant ZipIt; `regular_equal` is a separate
+ablation. The official matcher is revision
+`1b6ca40ba7fa6203b3bb5511d404f756d3274372`, alpha 0.3, beta 1.0.
+This is the official matcher with our audited preactivation residual adapter,
+not an unchanged execution of the paper's ResNet graph.
+
+For either fitted method, let `U0` be the binary copying matrix for its frozen
+partition and `M0 = (U0 / column_counts)^T` its exact averaging map. With the
+same group-averaged uncentered source second moment `Q`, compute
+
+```text
+B = (I - U0 M0) Q M0^T (M0 Q M0^T + lambda I)^(-1)
+U = U0 + B
+M = pseudoinverse(U)
+lambda = max(1e-4 * trace(M0 Q M0^T) / merged_width, 1e-12)
+```
+
+`common.reconstruction.fit_decoder` implements both fits. The scalar baseline's
+original epsilon-normalized `M` stays untouched; only its fitted variant uses
+exact cluster means as the regression anchor. Both scalar variants initialize
+BN affine parameters with the original official map. Both regular variants
+use the regular equal map. Statistics are reset on the same training subset.
+There is no head fitting, gradient-based merge training or test-label fitting.
+
+For regular maps, group-averaged `Q` and intertwining `M0,U0` make the fitted
+maps intertwiners; the full-group, canonical regular, rank, pseudoinverse and
+identity-row coefficient checks remain mandatory. ReLU and orbit BN respect
+the assigned canonical permutation action. Arbitrary dense maps are not
+commuted through nonlinearities. We build each shared operator explicitly.
+
+For scalar maps, the partition need not intertwine any compatible action;
+the same fitting objective **does not guarantee equivariance**. We measure
+invariance rather than enforce it. This control separates reconstruction
+fitting from unmodified scalar ZipIt. Comparing the scalar and regular fits
+still changes the matching rule and symmetry constraints together; it does
+not isolate the causal contribution of symmetry alone.
+
+## Evaluation and artifacts
+
+Primary tables now have five rows: **Model A, Model B, ZipIt,
+ZipIt + reconstruction fit, Equivariant ZipIt**. Keep columns **FLOPs (G),
+Joint (%), Task A (%), Task B (%), Avg (%), Invariance error**. Aggregate all
+five completed prescribed pairs using means and sample SD. Equal-mean ablation
+and per-pair/map diagnostics remain in JSON.
+
+Task-aware accuracy uses the correct task head. Joint accuracy uses the
+existing official per-head softmax/+2 convention over all ten labels. Source
+specialists have no other-task head: mark its 0% as `head absent`, not transfer
+accuracy. Source rows use original selected checkpoints. All merges receive
+the same training-only BN reset. Report supported-task probability invariance
+MSE separately from hidden equivariance. FLOPs include explicit boundary/skip
+maps and both emitted heads; they exclude pointwise work and are not latency.
+
+Every run verifies native/export equivalence, uncompressed/oracle recovery,
+automatic duplicate matching, saved-model strict reload and full-validation
+uncompressed logits. Full models must have no retained source backbones or
+runtime decoder. Scalar and structured variants share the transport code.
+Scalar fitting must improve its local reconstruction objective; predictive
+improvement is an experimental question.
+
+The `benchmark` command is also usable with the existing MNIST/Fashion residual
+configs/checkpoints, so the new scalar control can be added there without
+source retraining or overwriting historical results.
+
+Test evaluation requires a completed full validation reference with identical
+config, source hashes and calibration indices. It loads the saved maps from
+that reference, recalibrates only on training data and performs no test-driven
+selection. Validation and test summaries are separate.
+
+Files:
+
+- Config: `configs/cifar10/stage3_residual_c4.json`.
+- Job dispatcher: `jobs/stage3_residual_cifar10.sh` (never submits follow-ups).
+- Source runner: `experiments.mnist.residual`.
+- Merge/summary runner: `experiments.mnist.residual_merging`.
+- Sources: `results/stage3/residual_cifar10_c4/sources/`.
+- Per-pair runs: `.../merge_<tag>/seed_<r>/` with maps, activation moments,
+  prediction tensors, checkpoints, protocols, checks and tables.
+
+## Prepared commands (not submitted)
+
+CPU verification: 25 residual tests pass, plus 27 planar tests (one CUDA-only
+skip) and 13 task-study tests. A real-data preflight under
+`results/stage3/residual_cifar10_c4/cpu_preflight_20261106/` passes default-width
+source checks, one-epoch tiny-width source training, all twelve merge/depth
+conditions and aggregation. Synthetic integration separately checks frozen-map
+test evaluation. Tiny-run accuracies are not benchmark findings. GPU timing,
+full source convergence and full-width trained merging remain to be run.
+Independent saved-artifact verification recomputes all 14 scalar fitted maps
+exactly, audits 28 regular maps, verifies source hashes and fixed branch maps,
+and confirms equal candidate FLOPs at each depth. Full-head intertwiner error
+is at most 1.50e-8; preprocessing quarter-turn error on 16 real images is
+3.58e-7. See the preflight's `verification.json`.
+
+Run from repository root. The local data setup downloads/verifies the official
+archive and records counts/split; repeating it uses a new output directory.
+
+```bash
+python -m experiments.mnist.residual prepare \
+  --config configs/cifar10/stage3_residual_c4.json \
+  --output-dir results/stage3/residual_cifar10_c4/data_setup
+
+sbatch --export=ALL,CIFAR_STAGE=check jobs/stage3_residual_cifar10.sh
+sbatch --export=ALL,CIFAR_STAGE=time jobs/stage3_residual_cifar10.sh
+
+# After checks/timing: choose wall time from the measurement, with headroom.
+sbatch --array=0-1%2 --time=02:00:00 \
+  --export=ALL,CIFAR_STAGE=train-pilot jobs/stage3_residual_cifar10.sh
+
+# After reviewing pilot convergence; these are exactly eight new sources.
+sbatch --array=2-9%2 --time=02:00:00 \
+  --export=ALL,CIFAR_STAGE=train jobs/stage3_residual_cifar10.sh
+
+# Once both sources for pair zero exist, run a small trained integration gate.
+sbatch --array=0 --export=ALL,CIFAR_STAGE=check-merge \
+  jobs/stage3_residual_cifar10.sh
+
+# After all sources and the merge gate succeed, select a persistent run tag.
+sbatch --array=0-4%2 --time=00:30:00 \
+  --export=ALL,CIFAR_STAGE=merge,CIFAR_RUN_TAG=cifar_validation_v1 \
+  jobs/stage3_residual_cifar10.sh
+
+# After all five comparisons; CPU-only aggregation checks source hashes/cohort.
+sbatch --partition=rome --gpus=0 --cpus-per-task=2 --mem=8G --array=0 \
+  --export=ALL,CIFAR_STAGE=summarize,CIFAR_REFERENCE_TAG=cifar_validation_v1 \
+  jobs/stage3_residual_cifar10.sh
+
+# Later: evaluate every frozen condition on test, without selecting a winner.
+sbatch --array=0-4%2 --time=00:30:00 \
+  --export=ALL,CIFAR_STAGE=test,CIFAR_RUN_TAG=cifar_test_v1,CIFAR_REFERENCE_TAG=cifar_validation_v1 \
+  jobs/stage3_residual_cifar10.sh
+```
+
+The two-hour source limit above is a conservative placeholder, not a duration
+estimate. No scheduler dependency or submission is created by writing these
+commands; submit only after each stated prerequisite has been checked.

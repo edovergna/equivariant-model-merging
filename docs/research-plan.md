@@ -9,6 +9,18 @@ experiments are preserved. No large training sweep belongs to the first stage.
 
 ## Current decision after the reconstruction depth sweep
 
+Latest extension (2026-11-06): after the successful five-pair residual depth
+comparisons, the user authorized preparing CIFAR-10 on the same six-block C4
+architecture, plus scalar ZipIt with the same reconstruction-fitting step.
+The standalone benchmark compares one/two/six shared blocks, fixed output
+matching, original scalar, fitted scalar, regular equal and regular full fit.
+Five independently initialized disjoint-task pairs are configured. The pinned
+author CIFAR SGD/preprocessing recipe has been inspected and the deliberate
+small-model/33×33/task changes documented. No Slurm jobs submitted; timing
+and pilot convergence precede the remaining eight sources. See the
+[CIFAR protocol](cifar10-residual.md). Earlier decisions below are retained
+as context, not the current pending stage.
+
 The C4 Fashion-MNIST study is now complete: useful shallow merging transfers,
 with mixed/regular means 69.15/67.13% versus scalar 64.92%, while preserving
 equivariance. Seed-wise gains vary and deeper sharing remains lossy. The user
@@ -207,7 +219,9 @@ any attempt to merge multiple transformer components simultaneously.
 ## Updating the record
 
 Default classification comparison table: rows **Model A**, **Model B**,
-**ZipIt**, **Equivariant ZipIt**; columns **FLOPs (G)**, **Joint (%)**,
+**ZipIt**, **ZipIt + reconstruction fit**, **Equivariant ZipIt** in new
+comparisons (the fitted scalar control was subsequently requested on
+2026-11-06; historical tables remain intact); columns **FLOPs (G)**, **Joint (%)**,
 **Task A (%)**, **Task B (%)**, **Avg (%)**, **Invariance error**. Use the
 same completed seed-pair cohort in every row, mean +/- sample standard
 deviation, a declared shared depth/matching rule and one frozen primary

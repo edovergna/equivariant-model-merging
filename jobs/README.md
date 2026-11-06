@@ -257,6 +257,20 @@ Earlier numbered jobs remain unchanged; see the
 [historical catalog](../docs/legacy-jobs.md). Do not confuse their protocols,
 checkpoint paths, or custom matchers with this new controlled study.
 
+## CIFAR-10 residual benchmark (prepared, not submitted)
+
+`stage3_residual_cifar10.sh` reuses the source/merge runners with config
+`configs/cifar10/stage3_residual_c4.json`. Stages: `prepare`, `check`, `time`,
+`train-pilot` (array 0–1), `train` (remaining sources 2–9), `check-merge`,
+`merge` (pairs 0–4), `test`, `summarize`, `summarize-test`. It never submits
+follow-ups. Select stages with `CIFAR_STAGE`; see
+[the protocol and prepared commands](../docs/cifar10-residual.md).
+Time one epoch and review the first two sources before training all ten.
+Merging compares original scalar ZipIt, scalar ZipIt with reconstruction
+fitting, regular equal means and regular full fit at one/two/six blocks.
+Test evaluation requires the saved validation maps. No CIFAR Slurm jobs
+have been submitted by this setup.
+
 ## Separate-task small CNN
 
 Completed source training array `28821419` and merge job `28821625`. See
