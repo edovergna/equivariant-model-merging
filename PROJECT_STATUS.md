@@ -40,10 +40,24 @@ original source baselines. Existing raw scientific artifacts remain intact.
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
 | 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Five pairs completed: output-matched regular full-fit block means 73.96 +/- 8.02% MNIST / 66.04 +/- 8.46% Fashion; scalar 62.44 +/- 9.10% / 52.43 +/- 11.09%; regular full fit higher on all ten pairs, symmetry retained |
-| 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | Prepared, not submitted; five independent pairs and one/two/six-block sharing; original larger CIFAR WRN plan remains separate |
+| 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | Checks/timing and first two source pairs submitted; five-pair protocol and one/two/six-block merging prepared; larger CIFAR WRN plan remains separate |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## CIFAR-10 and the fitted scalar control prepared
+## CIFAR-10: first two source pairs submitted
+
+Training authorized 2026-11-06: GPU check **28943796**, one-epoch timing
+**28943797** after the check, then source array **28943800**, indices 0–3,
+after timing succeeds. These are two prescribed pairs: A0/B10000 and
+A1/B10001, four specialists total, not the complete ten-source cohort.
+At most two A100 jobs run concurrently; sources retain the frozen 200-epoch
+recipe. Each source has a conservative two-hour wall limit, not a measured
+duration estimate. Invalid dependencies cancel downstream jobs. No merge or
+remaining six-source training jobs submitted. Submissions were accepted
+with the scheduler's existing low-budget warning. No idle monitoring.
+Frozen config/code hashes, exact commands and output paths are recorded in
+`results/stage3/cifar10_training_launch_20261106T130623Z/submission.json`.
+Checks/timing outputs have tag `20261106T130623Z`; source outputs are under
+`results/stage3/residual_cifar10_c4/sources/endpoints/eq/task_{a,b}/seed_{0,1}/`.
 
 On 2026-11-06 the user authorized setting up CIFAR-10 and adding scalar
 ZipIt with reconstruction fitting. Config `configs/cifar10/stage3_residual_c4.json`
@@ -62,8 +76,9 @@ completed epochs. Random crops/flips apply only during source training,
 with our additional C4 augmentation. The smaller architecture, input resize,
 mask and specialist tasks are explicit deviations, not a paper reproduction.
 Prepared stages are data setup, check, one-epoch timing, two-source pilot,
-eight remaining sources, merge check, five-pair merge, frozen-map test
-evaluation and paired summaries. No Slurm jobs submitted.
+remaining sources, merge check, five-pair merge, frozen-map test
+evaluation and paired summaries. The subsequent first-two-pair submission
+is recorded above; broader training/merging remains unsubmitted.
 
 The standalone `residual_merging benchmark` compares output-matched one/two/
 six-block sharing without a historical job-reference chain. Candidate methods

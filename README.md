@@ -5,11 +5,14 @@ one verified component at a time. The project specification is
 [EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
 open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-Next setting prepared, **not submitted**: CIFAR-10 with the same six-block
+Next setting: CIFAR-10 with the same six-block
 C4 residual CNN, five disjoint-task source pairs and one/two/six-block
 sharing. The comparison adds **scalar ZipIt + reconstruction fit**, keeping
 the original scalar clusters and the same fitting objective/ridge as the
 equivariant method. [Configuration, training choices and job stages](docs/cifar10-residual.md).
+The first two pairs (four specialists) are submitted: checks `28943796`,
+timing `28943797`, training `28943800` after both gates. Remaining pairs
+and merging are not submitted.
 
 The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
 each. Unmerged task-aware validation means are **97.96% on MNIST** and

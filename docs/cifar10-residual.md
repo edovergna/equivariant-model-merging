@@ -1,6 +1,7 @@
 # CIFAR-10 residual merging: frozen setup
 
-Prepared 2026-11-06 on `main`; no Slurm jobs submitted. This extends the
+Prepared 2026-11-06 on `main`. The first two source pairs are now submitted
+(details below); broader training and merging remain unsubmitted. This extends the
 current six-block residual experiment to RGB natural images and adds an
 unrestricted reconstruction-fitted scalar ZipIt control. It is our controlled
 small architecture, not a reproduction of the authors' large CIFAR WRN.
@@ -155,6 +156,17 @@ Files:
   prediction tensors, checkpoints, protocols, checks and tables.
 
 ## Prepared commands (not submitted)
+
+Submission update, 2026-11-06: GPU checks **28943796**, then one-epoch timing
+**28943797**, then training array **28943800**, indices 0–3 with concurrency
+two. This trains A seeds 0/1 and B seeds 10000/10001 (four models). The
+training array waits for successful timing, which waits for successful checks;
+invalid dependencies cancel downstream jobs. Source wall limit is two hours
+per task, a conservative limit rather than an estimate. No merges or sources
+for replicates 2–4 are submitted. All submissions were accepted with a
+low-budget scheduler warning. Receipt/config/source-code hashes and exact
+commands: `results/stage3/cifar10_training_launch_20261106T130623Z/submission.json`.
+Do not resubmit the illustrative commands below while these jobs exist.
 
 CPU verification: 25 residual tests pass, plus 27 planar tests (one CUDA-only
 skip) and 13 task-study tests. A real-data preflight under
