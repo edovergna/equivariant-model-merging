@@ -112,6 +112,23 @@ a causal repair still needs an intervention. Common-device diagnostics and
 verification: the localization run's `component_controls_cpu/` directory.
 No GPU job or source training was submitted for this read-only checkpoint probe.
 
+A further read-only BN coefficient audit clarifies why the generic dense-map
+explanation alone was insufficient: fitted scalar is dense too. At evaluation,
+source BN is D x+b; its encoded affine transport is (M D U) z+M b. For plain
+mean/copy partitions M D U is diagonal, whereas fitted maps can induce mixing.
+At block-6 BN1, relative off-diagonal Frobenius norms are plain/fitted-scalar/
+regular-full **0/0.0476/0.1250**; actual calibrated-BN matrix errors relative
+to that affine operator are **0.4819/0.4822/0.9161**. Regular-full diagonal
+scale error is **0.9147**, so inaccurate diagonal scaling already accounts for
+most of the coefficient discrepancy; missing off-diagonal terms alone are
+not a complete explanation. Relative bias error is **1.1187**, versus scalar
+0.5974/0.5305. These are unweighted coefficient norms, not causal task-loss
+attribution. They motivate a transported-diagonal/bias correction as a control
+before/alongside a full equivariant affine normalization. Both can respect
+the existing regular action. No parameter changes/inference/training were
+performed by this coefficient audit. Files:
+`component_controls_cpu/bn_affine_audit.{json,md}` within the localization run.
+
 The next authorized diagnostic locates the first large regular-merge loss.
 Implemented `residual_merging localize`: use the first pair's exact nine saved
 full-depth maps, compare prefixes through blocks 2/3/4/5/6, then isolate shared

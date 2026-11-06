@@ -210,6 +210,32 @@ additional block-6 collapse, rather than treating every depth loss as specific
 to equivariant merging. The BN/ReLU source-forcing mismatch persists against
 both scalar controls. No GPU job or training was submitted for this probe.
 
+Coefficient audit (read-only, no new inference): write each source evaluation
+BN as D x+b. For z=M x and reconstruction x approximately U z, the encoded
+affine transport is (M D U) z+M b. A disjoint mean/copy partition gives a
+diagonal M D U; the actual averaged-gamma/stat-reset heuristic can still
+differ from that diagonal. Dense fitted maps can also induce off-diagonal
+mixing. Block-6 BN1 comparison:
+
+| Method | Off-diagonal norm / full transported norm | Current BN matrix error / transported norm | Diagonal-scale relative error | Bias relative error |
+|---|---:|---:|---:|---:|
+| Plain ZipIt | 0.000 | 0.482 | 0.482 | 0.597 |
+| Fitted scalar | 0.048 | 0.482 | 0.480 | 0.530 |
+| Regular equal mean | 0.000 | 0.563 | 0.563 | 1.077 |
+| Regular full fit | 0.125 | 0.916 | 0.915 | 1.119 |
+
+Matrix norms are Frobenius; diagonal/bias norms are Euclidean relative to
+their transported targets. The larger regular-full mismatch is mostly in
+the diagonal coefficients, so a claim that missing cross-channel terms alone
+explain the gap would overstate the evidence. Both fitted methods have dense
+maps; the chosen partitions, fitted coefficients and normalization differ.
+Correcting only the transported diagonal and bias is therefore an informative
+first control, alongside the full affine transport. Neither guarantees task
+recovery or ReLU compatibility. A regular-intertwining transported affine
+map has orbit-tied diagonal/bias, so this correction can retain the canonical
+group action. Files are `component_controls_cpu/bn_affine_audit.json` and
+`bn_affine_audit.md` under the localization result directory.
+
 The user authorized locating the first major equivariant loss after the
 completed first-pair comparison. The `localize` command reuses its **exact
 nine full-backbone maps**, source checkpoints and training calibration indices;
