@@ -280,6 +280,12 @@ invariance; full regular sharing is substantially worse on this first pair.
 See the CIFAR protocol for all numbers. No remaining
 source pairs or second-pair merging submitted.
 
+The follow-up stages `check-localize` and `localize` reuse
+`CIFAR_REFERENCE_TAG=20261106T134015Z` for pair zero. They freeze all maps,
+extend sharing through blocks 3/4/5/6, isolate final shared BN/ReLU and save
+training-only component reconstruction diagnostics. See the CIFAR protocol;
+these stages never submit follow-up jobs themselves.
+
 ## Separate-task small CNN
 
 Completed source training array `28821419` and merge job `28821625`. See

@@ -45,6 +45,23 @@ original source baselines. Existing raw scientific artifacts remain intact.
 
 ## CIFAR-10: first two source pairs submitted
 
+The next authorized diagnostic locates the first large regular-merge loss.
+Implemented `residual_merging localize`: use the first pair's exact nine saved
+full-depth maps, compare prefixes through blocks 2/3/4/5/6, then isolate shared
+final BN/ReLU against retained source final BN/ReLU. No matching or fitting
+repeated. The two-block anchor must reproduce saved validation predictions;
+the six-block readout comparison holds backbone weights/running moments
+exactly fixed. At blocks 3/5, projection transport and a new frozen stage map
+are introduced together, so the prefix curve does not isolate shortcut cause.
+For fitted scalar/regular, compare propagated versus source-forced single-block
+versus map-only source reconstruction around every block operation on 128
+training images/four C4 actions. Candidate methods, labels, calibration and
+BN reset remain fixed. Twenty new measured rows plus six cached source/full
+rows; validation only. All 26 residual tests and a real-CIFAR tiny-source
+preflight pass. Source recovery covers all 15 uncompressed/oracle prefix
+fixtures, including both projection boundaries and the final normalization.
+[Detailed construction and interpretation](docs/cifar10-residual.md#frozen-map-loss-localization).
+
 First-pair depth results (5,000-example development validation, four C4
 actions; one pair, no SD): GPU gate **28944366** and comparison **28944367**
 both completed 0:0, in 2:28/2:54. Source means remain 93.14% over their own

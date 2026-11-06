@@ -42,6 +42,11 @@ from experiments.mnist.residual_merging import (
     benchmark_model,
     benchmark_study,
     summarize_benchmark,
+    ResidualStagePrefixMerge,
+    stage_prefix_checks,
+    tensor_block_trace,
+    component_reconstruction,
+    localize_study,
 )
 from experiments.mnist.zipit import recalibrate_batch_norm
 from experiments.mnist.study import canonical_state
@@ -109,9 +114,19 @@ class ResidualMergingTests(unittest.TestCase):
             supplied = (native, sources, loader, loader, list(range(8)), source_records)
             with patch("experiments.mnist.residual_merging.inputs", return_value=supplied):
                 benchmark_study(config, root, root/"validation", root, torch.device("cpu"))
+                localize_study(config, root, root/"localize", root, torch.device("cpu"), root/"validation")
                 with patch("experiments.mnist.data.test_data", return_value=data):
                     benchmark_study(config, root, root/"test", root, torch.device("cpu"),
                                     evaluation_split="test", reference=root/"validation")
+            localized = json.loads((root/"localize/complete.json").read_text())
+            self.assertTrue(localized["maps_frozen"])
+            self.assertEqual(localized["rows"],26)
+            for method in ("official_scalar","scalar_fit_full","regular_equal","regular_full"):
+                actual = torch.load(root/f"localize/block6/{method}.pt",weights_only=True)["state_dict"]
+                original = torch.load(root/f"validation/block6/{method}.pt",weights_only=True)["state_dict"]
+                for key,value in original.items():
+                    if key.startswith(("stem.","blocks.")):
+                        torch.testing.assert_close(actual[key],value,atol=0,rtol=0)
             for depth in (1,2,6):
                 before = torch.load(root/f"validation/block{depth}/maps.pt", weights_only=True)
                 after = torch.load(root/f"test/block{depth}/maps.pt", weights_only=True)
@@ -128,6 +143,29 @@ class ResidualMergingTests(unittest.TestCase):
                 summarize_benchmark(config,[],root/"missing")
             with self.assertRaisesRegex(ValueError,"completed validation"):
                 benchmark_study(config,root,root/"badtest",root,torch.device("cpu"),evaluation_split="test")
+
+    def test_stage_prefixes_recover_sources_at_projection_boundaries_and_final_norm(self):
+        checks = stage_prefix_checks(self.sources,self.images[:2])
+        self.assertEqual(len(checks),15)
+        self.assertTrue(all(checks.values()))
+        maps=backbone_control_maps(self.sources[0],True)
+        actions=[quotient_actions(m.unmerge,"C4") for m in maps]
+        model=ResidualStagePrefixMerge(self.sources,maps,6,actions).eval()
+        self.assertFalse(hasattr(model,"final_bn"))
+        self.assertTrue(all(len(tail.blocks)==0 for tail in model.suffixes))
+        loader=DataLoader(TensorDataset(self.images,torch.arange(8)%5),batch_size=4)
+        diagnostic=component_reconstruction(model,self.sources,maps,loader,torch.device("cpu"),8)
+        self.assertEqual(len(diagnostic["rows"]),55)
+        for row in diagnostic["rows"]:
+            self.assertLess(row["propagated_reconstruction_mse_ratio"],1e-10)
+            self.assertLess(row["single_block_reconstruction_mse_ratio"],1e-10)
+            self.assertLess(row["map_only_reconstruction_mse_ratio"],1e-10)
+        with torch.no_grad():
+            block=self.sources[0].blocks[2]
+            value=torch.randn(2,block.conv1.in_channels,29,29)
+            trace=tensor_block_trace(block,value)
+            torch.testing.assert_close(trace["output"],block(value),atol=0,rtol=0)
+            torch.testing.assert_close(trace["skip"],block.shortcut(trace["preactivation"]),atol=0,rtol=0)
 
     def test_rgb_scalar_and_regular_fits_share_transport_and_norm_initializers(self):
         native = [build_residual_model(dict(fields=[1, 2, 4], blocks_per_stage=[2]*3,

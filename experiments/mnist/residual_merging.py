@@ -246,6 +246,147 @@ def backbone_control_maps(source, uncompressed=False):
     return [control_maps(width, uncompressed, interfaces=1)[0] for width in widths]
 
 
+class ResidualStagePrefixMerge(ResidualBackboneMerge):
+    """Frozen stage maps through any block; decode before retained source BN/ReLU.
+
+    At six blocks only each source's final BN/ReLU/pooling/head remains.
+    This isolates the final shared normalization from backbone compression.
+    """
+
+    def __init__(self, sources, maps, blocks, actions=None, normalization_maps=None):
+        if blocks not in range(2, 7):
+            raise ValueError("Stage-prefix diagnostic supports two through six blocks")
+        super().__init__(sources, maps, actions, normalization_maps)
+        self.shared_blocks = blocks
+        self.blocks = self.blocks[:blocks]
+        del self.final_bn, self.final_relu, self.heads
+        stage = (blocks - 1) // 2
+        if actions is not None:
+            self.stream_actions = actions[stage].detach().clone()
+            for unused in range(stage + 1, 3):
+                delattr(self, f"stage_actions_{unused}")
+        self.suffixes = nn.ModuleList()
+        for origin, source in enumerate(sources):
+            tail = copy.deepcopy(source)
+            del tail.stem, tail.mask
+            tail.blocks = tail.blocks[blocks:]
+            tail.decoder = ChannelMap(maps[stage].unmerge.chunk(2, 0)[origin].to(source.stem.weight))
+            self.suffixes.append(tail)
+
+    def shared_features(self, images):
+        value = self.stem(images * self.mask)
+        for block in self.blocks:
+            value = block(value)
+        return value
+
+    def forward(self, images, task=None):
+        shared = self.shared_features(images)
+        outputs = []
+        for index in range(2) if task is None else [{"a": 0, "b": 1}[task]]:
+            tail = self.suffixes[index]
+            value = tail.decoder(shared)
+            for block in tail.blocks:
+                value = block(value)
+            outputs.append(tail.readout(value))
+        return torch.cat(outputs, 1) if task is None else outputs[0]
+
+
+@torch.inference_mode()
+def stage_prefix_checks(sources, images):
+    checks = {}
+    fixtures = [("uncompressed", sources, True)] + [
+        (f"oracle_source_{i}", [source, source], False) for i, source in enumerate(sources)]
+    for name, pair, uncompressed in fixtures:
+        maps = backbone_control_maps(pair[0], uncompressed)
+        actions = [quotient_actions(m.unmerge, "C4") for m in maps]
+        for blocks in range(2, 7):
+            model = ResidualStagePrefixMerge(pair, maps, blocks, actions).to(images.device).eval()
+            for _, action in symmetry_actions("C4"):
+                torch.testing.assert_close(model(action(images)), torch.cat([s(action(images)) for s in pair], 1),
+                                           atol=5e-5, rtol=5e-4)
+            checks[f"{name}_block{blocks}_passed"] = True
+    return checks
+
+
+def tensor_block_trace(block, incoming):
+    bn1 = block.bn1(incoming)
+    preactivation = block.relu1(bn1)
+    conv1 = block.conv1(preactivation)
+    bn2 = block.bn2(conv1)
+    hidden = block.relu2(bn2)
+    main = block.conv2(hidden)
+    skip = block.shortcut(preactivation if block.preactivated_skip else incoming)
+    return dict(incoming=incoming, bn1=bn1, preactivation=preactivation, conv1=conv1,
+                bn2=bn2, hidden=hidden, main=main, skip=skip, output=main + skip)
+
+
+@torch.inference_mode()
+def component_reconstruction(model, sources, maps, loader, device, examples=128):
+    """Source reconstruction at each operation, with/without propagated errors.
+
+    Teacher forcing uses M_in [x_A;x_B] as this block's input, while retaining
+    its actual transported weights and calibrated BN. Map-only error is U M x.
+    These are representation diagnostics, not task-loss attribution proofs.
+    """
+    if len(model.blocks) != 6:
+        raise ValueError("Component audit requires all six shared blocks")
+    model.eval()
+    for source in sources:
+        source.eval()
+    totals, seen = {}, 0
+
+    def apply(matrix, value):
+        return F.conv2d(value, matrix.to(value)[:, :, None, None])
+
+    def add(block, component, reference, propagated, local, mapping):
+        key = (block, component)
+        row = totals.setdefault(key, dict(target_energy=0., propagated_sse=0., single_block_sse=0.,
+                                           map_only_sse=0., coordinates=0))
+        decoded = apply(mapping.unmerge, propagated)
+        teacher = apply(mapping.unmerge, local)
+        projected = apply(mapping.unmerge, apply(mapping.merge, reference))
+        row["target_energy"] += float(reference.double().square().sum())
+        row["propagated_sse"] += float((decoded.double() - reference.double()).square().sum())
+        row["single_block_sse"] += float((teacher.double() - reference.double()).square().sum())
+        row["map_only_sse"] += float((projected.double() - reference.double()).square().sum())
+        row["coordinates"] += reference.numel()
+
+    for images, _ in loader:
+        if seen == examples:
+            break
+        images = images[:examples-seen].to(device)
+        for _, action in symmetry_actions("C4"):
+            image = action(images)
+            natural = [source.stem(image * source.mask) for source in sources]
+            actual = model.stem(image * model.mask)
+            reference = torch.cat(natural, 1)
+            add(0, "stem", reference, actual, apply(maps[0].merge, reference), maps[0])
+            for index, block in enumerate(model.blocks):
+                stage = index // 2
+                incoming_stage = stage - 1 if index in (2, 4) else stage
+                source_traces = [tensor_block_trace(source.blocks[index], value)
+                                 for source, value in zip(sources, natural)]
+                propagated = tensor_block_trace(block, actual)
+                reference_input = torch.cat([trace["incoming"] for trace in source_traces], 1)
+                local = tensor_block_trace(block, apply(maps[incoming_stage].merge, reference_input))
+                assignments = dict(incoming=incoming_stage, bn1=incoming_stage, preactivation=incoming_stage,
+                                   conv1=3+index, bn2=3+index, hidden=3+index, main=stage, skip=stage, output=stage)
+                for component, map_index in assignments.items():
+                    target = torch.cat([trace[component] for trace in source_traces], 1)
+                    add(index+1, component, target, propagated[component], local[component], maps[map_index])
+                natural = [trace["output"] for trace in source_traces]
+                actual = propagated["output"]
+        seen += len(images)
+    if seen != examples:
+        raise ValueError("Insufficient training images for component diagnostics")
+    return dict(examples=seen, actions=4, labels_used=False, rows=[dict(
+        block=block, component=component, **values,
+        propagated_reconstruction_mse_ratio=values["propagated_sse"] / max(values["target_energy"], 1e-30),
+        single_block_reconstruction_mse_ratio=values["single_block_sse"] / max(values["target_energy"], 1e-30),
+        map_only_reconstruction_mse_ratio=values["map_only_sse"] / max(values["target_energy"], 1e-30),
+    ) for (block, component), values in totals.items()])
+
+
 @torch.inference_mode()
 def backbone_equivariance(model, images):
     values, handles = {}, []
@@ -1606,6 +1747,151 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
     (output / "report.md").write_text("\n".join(lines) + "\n")
 
 
+def localize_study(config, source, output, root, device, reference, replicate=0, check_only=False):
+    """Freeze completed maps; locate loss at blocks 3/4/5/6 and final BN/ReLU."""
+    if output.exists():
+        raise FileExistsError(output)
+    torch.set_num_threads(config["training"]["threads"])
+    seed_everything(0)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    previous = json.loads((reference / "protocol.json").read_text())
+    complete = json.loads((reference / "complete.json").read_text())
+    if not complete["all_passed"] or complete["check_only"] or previous["evaluation_split"] != "validation":
+        raise ValueError("Localization requires a completed validation benchmark")
+    _, sources, cal, val, indices, source_records = inputs(config, source, root, device, replicate)
+    if (previous["config"] != config or previous["sources"] != source_records
+            or previous["calibration_indices"] != indices or previous["replicate"] != replicate):
+        raise ValueError("Localization reference has different sources/config/calibration")
+    saved = load_orbit_maps(reference / "block6/maps.pt")
+    variants = {method: [ZipMap(m["merge"], m["unmerge"], m["metadata"]) for m in saved[method]]
+                for method in BENCHMARK_METHODS}
+    actions = [quotient_actions(m.unmerge, "C4") for m in variants["regular_equal"]]
+    for method in ("regular_equal", "regular_full"):
+        for mapping in variants[method]:
+            regular_map_audit(mapping)
+    earlier = load_orbit_maps(reference / "block2/maps.pt")
+    for method in BENCHMARK_METHODS:
+        for current, index in enumerate((0, 3, 4)):
+            for key in ("merge", "unmerge"):
+                torch.testing.assert_close(getattr(variants[method][index], key), earlier[method][current][key], atol=0, rtol=0)
+    output.mkdir(parents=True)
+    torch.save(saved, output / "frozen_maps.pt")
+    images = next(iter(cal))[0][:config["merging"]["probe_examples"]].to(device)
+    checks = stage_prefix_checks(sources, images)
+    write_json(output / "checks.json", checks)
+    write_json(output / "protocol.json", dict(
+        config=config, replicate=replicate, sources=source_records, calibration_indices=indices,
+        reference=str(reference.resolve()), frozen_maps_sha256=checkpoint_sha256(reference / "block6/maps.pt"),
+        shared_blocks=[2, 3, 4, 5, 6], methods=list(BENCHMARK_METHODS), check_only=check_only,
+        maps_refitted=False, matching_repeated=False, source_training=False, head_refitting=False, test_evaluated=False,
+        normalization="original scalar or regular-equal affine initialization; same training-only BN reset",
+        final_readout_control="six shared blocks decoded before each source final BN/ReLU versus cached shared final BN/ReLU",
+        component_diagnostics="training-only actual versus source-forced block input versus map-only reconstruction",
+        cautions="projection steps also introduce the next frozen stream map; component errors are not causal task-loss attribution",
+        implementation_sha256={str(p.relative_to(ROOT)): checkpoint_sha256(p) for p in (
+            Path(__file__).resolve(), ROOT / "common/reconstruction.py", ROOT / "experiments/mnist/zipit.py")},
+    ))
+    loader = (make_loader(Subset(val.dataset, range(min(32, len(val.dataset)))), config["training"], device, 0)
+              if check_only else val)
+    old_rows = json.loads((reference / "results.json").read_text())
+    rows = [dict(r, reused_reference=True) for r in old_rows if r["shared_blocks"] is None] if not check_only else []
+    for blocks in range(2, 7):
+        path = output / f"block{blocks}"
+        path.mkdir()
+        for method in BENCHMARK_METHODS:
+            structured = method.startswith("regular_")
+            norm = variants["regular_equal"] if structured else variants["official_scalar"]
+            def build():
+                return ResidualStagePrefixMerge(sources, variants[method], blocks,
+                                                 actions if structured else None, norm).to(device)
+            model = build()
+            seen = recalibrate_batch_norm(model, cal, device,
+                min(128, config["merging"]["recalibration_examples"]) if check_only else config["merging"]["recalibration_examples"])
+            model.eval()
+            prefix_error = None
+            if blocks == 6:
+                full_state = torch.load(reference / f"block6/{method}.pt", map_location=device, weights_only=True)["state_dict"]
+                own = model.state_dict()
+                prefix = {key: value for key, value in full_state.items() if key.startswith(("stem.", "blocks."))}
+                prefix_error = max(float((own[key].double()-value.double()).abs().max()) for key, value in prefix.items())
+                if not check_only:
+                    for key, value in prefix.items():
+                        torch.testing.assert_close(own[key], value, atol=5e-5, rtol=5e-4)
+                # Hold backbone parameters AND running moments exactly fixed in
+                # the paired readout comparison. Retained final BNs were reset.
+                model.load_state_dict(dict(own, **prefix), strict=True)
+                checks[f"{method}_readout_control_prefix_exact"] = True
+            checkpoint = path / f"{method}.pt"
+            save_checkpoint(checkpoint, model, dict(method=method, shared_blocks=blocks,
+                            readout="decoded source final normalization", config=config))
+            restored = build()
+            restored.load_state_dict(torch.load(checkpoint, map_location=device, weights_only=True)["state_dict"], strict=True)
+            restored.eval()
+            with torch.inference_mode():
+                torch.testing.assert_close(restored(images), model(images), atol=3e-5, rtol=3e-4)
+                hidden = hidden_equivariance(restored, images)
+            metrics, predictions = study.evaluate(restored, loader, device)
+            if structured and (hidden["relative_rms"] > 2e-5 or metrics["mean_invariance_error"] > 1e-8):
+                raise AssertionError("Localization equivariance check failed")
+            if blocks == 2 and not check_only:
+                old = torch.load(reference / f"block2/{method}_predictions.pt", weights_only=True)
+                torch.testing.assert_close(predictions["labels"], old["labels"], atol=0, rtol=0)
+                torch.testing.assert_close(predictions["logits"], old["logits"], atol=6e-5, rtol=5e-4)
+                old_row = next(r for r in old_rows if r["method"] == method and r["shared_blocks"] == 2)
+                for key in ("task_a_accuracy", "task_b_accuracy", "mean_task_accuracy", "joint_accuracy"):
+                    if abs(metrics[key]-old_row[key]) > 1e-8:
+                        raise AssertionError("Frozen two-block anchor failed to reproduce")
+                checks[f"{method}_two_block_reference_reproduced"] = True
+            row = dict(label=f"{method}_block{blocks}_decoded", method=method, shared_blocks=blocks,
+                       readout_policy="source_suffix", replicate=replicate, strict_reload_passed=True,
+                       retained_source_convolution_blocks=6-blocks, retained_source_final_bn_relu=True,
+                       bn_reset_examples=seen, prefix_difference_before_reference_copy=prefix_error,
+                       hidden_equivariance=hidden, artifact_directory=str(path.resolve()),
+                       **metrics, **study.resources(restored), inference_flops=inference_flops(restored, images[:1]))
+            torch.save(predictions, path / f"{method}_predictions.pt")
+            rows.append(row)
+            write_json(output / "results.json", rows)
+            if blocks == 6 and method in ("scalar_fit_full", "regular_full"):
+                diagnostic = component_reconstruction(restored, sources, variants[method], cal, device,
+                    examples=8 if check_only else min(128, config["merging"]["recalibration_examples"]))
+                write_json(path / f"{method}_component_reconstruction.json", diagnostic)
+            print(f"block{blocks}/{method}: mean={metrics['mean_task_accuracy']:.2%} joint={metrics['joint_accuracy']:.2%}", flush=True)
+    if not check_only:
+        rows += [dict(r, readout_policy="shared_final_bn_relu", reused_reference=True)
+                 for r in old_rows if r["shared_blocks"] == 6]
+    write_json(output / "results.json", rows)
+    write_json(output / "checks.json", checks)
+    transitions = []
+    for method in BENCHMARK_METHODS:
+        curve = sorted([r for r in rows if r["method"] == method and r.get("readout_policy") == "source_suffix"],
+                       key=lambda r: r["shared_blocks"])
+        if not check_only:
+            curve += [r for r in rows if r["method"] == method and r.get("readout_policy") == "shared_final_bn_relu"]
+        for a, b in zip(curve, curve[1:]):
+            transitions.append(dict(method=method, from_blocks=a["shared_blocks"], to_blocks=b["shared_blocks"],
+                from_readout=a["readout_policy"], to_readout=b["readout_policy"],
+                task_mean_delta_pp=100*(b["mean_task_accuracy"]-a["mean_task_accuracy"]),
+                joint_delta_pp=100*(b["joint_accuracy"]-a["joint_accuracy"])))
+    write_json(output / "transitions.json", transitions)
+    write_json(output / "complete.json", dict(rows=len(rows), all_passed=True, check_only=check_only,
+               test_evaluated=False, maps_frozen=True, shared_blocks=[2, 3, 4, 5, 6], final_readout_control=True))
+    lines = ["# Frozen-map residual loss localization", "",
+             "Same source pair, all nine maps frozen from the completed benchmark; no fitting or matching repeated.",
+             "Projection boundaries are blocks 3 and 5; adding them also activates the next frozen stage map.",
+             "At six blocks, source final BN/ReLU is compared with the cached shared final BN/ReLU using identical backbone state.",
+             "Component diagnostics are training-only representation errors, not a proof of task-loss causality.",
+             "Original source rows have no other-task head; their starred zeros indicate absent label coverage.",
+             "Tiny integration metrics are not performance estimates." if check_only else "Full development validation; no test evaluation or head refitting.", "",
+             "| Blocks | Readout | Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |",
+             "|---|---|---|---:|---:|---:|---:|---:|---:|"]
+    for row in rows:
+        a = f"{100*row['task_a_accuracy']:.2f}" + ("*" if row["method"] == "model_b" else "")
+        b = f"{100*row['task_b_accuracy']:.2f}" + ("*" if row["method"] == "model_a" else "")
+        lines.append(f"| {row['shared_blocks']} | {row.get('readout_policy','original')} | {BENCHMARK_NAMES[row['method']]} | {row['inference_flops']['total']/1e9:.3f} | {100*row['joint_accuracy']:.2f} | {a} | {b} | {100*row['mean_task_accuracy']:.2f} | {row['mean_invariance_error']:.2e} |")
+    (output / "report.md").write_text("\n".join(lines) + "\n")
+
+
 def summarize_benchmark(config, directories, output):
     """Require the complete prescribed cohort; report paired means/sample SD."""
     import statistics
@@ -1672,7 +1958,7 @@ def summarize_benchmark(config, directories, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary"))
+    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "localize"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -1684,6 +1970,12 @@ def main():
     parser.add_argument("--evaluation-split", choices=("validation", "test"), default="validation")
     parser.add_argument("--input-dirs", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.command == "localize":
+        if args.reference_dir is None:
+            parser.error("localize requires the completed frozen benchmark reference")
+        localize_study(load_config(args.config), args.source_dir, args.output_dir, args.data_root,
+                       torch.device(args.device), args.reference_dir, args.replicate, args.check_only)
+        return
     if args.command == "benchmark-summary":
         if not args.input_dirs:
             parser.error("benchmark-summary requires --input-dirs for all prescribed pairs")

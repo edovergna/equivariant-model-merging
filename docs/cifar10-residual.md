@@ -141,7 +141,69 @@ The full five-row tables, predictions, checkpoints and independent audit are
 under `results/stage3/residual_cifar10_c4/merge_20261106T134015Z/seed_0/`
 (`report.md`, `results.json`, `verification.json`).
 
-### Fixed reporting protocol
+### Frozen-map loss localization
+
+The user authorized locating the first major equivariant loss after the
+completed first-pair comparison. The `localize` command reuses its **exact
+nine full-backbone maps**, source checkpoints and training calibration indices;
+it performs no matching, coefficient fitting, source training or head fitting.
+Unfitted and fitted scalar, regular equal and regular full remain paired controls.
+
+| Shared blocks | New operation relative to previous depth | Remaining source computation |
+|---|---|---|
+| 2 | Reproduce the saved two-block anchor | Blocks 3–6 and final readout |
+| 3 | First width-changing projection block; stage-2 map becomes active | Blocks 4–6 and final readout |
+| 4 | Second stage-2 identity block | Blocks 5–6 and final readout |
+| 5 | Second width-changing projection block; stage-3 map becomes active | Block 6 and final readout |
+| 6, decoded readout | Last identity block | Two source final BN/ReLU/pool/head readouts |
+| 6, shared readout | Final BN/ReLU shared; decoder absorbed in head | Two transported linear heads only (cached baseline) |
+
+For each prefix, delete all consumed source convolutions and decode into each
+retained suffix **before** its first BN/ReLU. Reuse the full-backbone adapter's
+literal transported identity/projection shortcuts; projections consume the
+shared preactivation. Blocks 3/5 also introduce the next frozen stream map,
+so a drop there alone cannot identify the shortcut as its cause.
+
+The final-readout comparison holds all stem/block weights and BN running
+moments exactly equal to the completed fully shared checkpoint. The decoded
+six-block model retains source final BN/ReLU and resets those statistics on
+training data. The fully shared result is cached from the verified reference.
+This isolates the final readout construction from changes to backbone state.
+With the full calibration budget, re-estimated prefix moments must already
+agree with the reference before the exact copy. Two-block predictions must
+reproduce the saved full-validation anchor for every method.
+
+For fitted scalar and fitted regular candidates, training-only diagnostics
+use 128 images and four C4 actions. At the stem and each block's incoming
+stream, first BN, first ReLU, first convolution, second BN, second ReLU, main branch, shortcut
+and residual sum, record three source-reconstruction errors:
+
+1. **Propagated:** decode the actual merged feature with its frozen `U`.
+2. **Single-block:** supply this block with `M [source_A_input; source_B_input]`,
+   then run its existing transported weights/calibrated BN and decode its
+   output. This removes distortion inherited from earlier merged blocks.
+3. **Map-only:** reconstruct the corresponding natural source feature as
+   `U M x`, without running merged operators.
+
+Errors are summed squared differences divided by target feature energy,
+with raw sums/counts also saved. A large propagated error and small
+single-block error points toward accumulation; a large single-block error
+identifies a local representation mismatch to investigate. These are feature
+diagnostics, not proof that a component causes a particular accuracy drop.
+
+CPU validation: 26 residual tests pass, including all 15 uncompressed/oracle
+prefix controls, both projection boundaries, a zero-error uncompressed
+component trace, exact readout-control backbone state and synthetic end-to-end
+localization. Real CIFAR tiny-source preflight also passes at
+`results/stage3/residual_cifar10_c4/cpu_localize_preflight_20261106_v2/`, including
+reproduction of the previous two-block logits. Tiny metrics are not findings.
+The full run adds twenty measured candidate rows and reuses two source and
+four fully shared rows, with transitions and component diagnostics alongside.
+
+Prepared dispatcher stages: `check-localize` and `localize`, each requiring
+`CIFAR_REFERENCE_TAG=20261106T134015Z` and array index zero for this first pair.
+
+### Reporting convention
 
 Primary tables now have five rows: **Model A, Model B, ZipIt,
 ZipIt + reconstruction fit, Equivariant ZipIt**. Keep columns **FLOPs (G),

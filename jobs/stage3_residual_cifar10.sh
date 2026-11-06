@@ -39,14 +39,20 @@ case "${STAGE}" in
             --data-root "${DATA_ROOT}" --output-dir "${RESULT_ROOT}/sources" --device cuda \
             --task "${TASK}" --replicates "${REPLICATE}"
         ;;
-    check-merge|merge|test)
+    check-merge|merge|test|check-localize|localize)
         if (( INDEX < 0 || INDEX > 4 )); then echo "Merge requires indices 0..4" >&2; exit 2; fi
         EXTRA=()
         if [[ "${STAGE}" == check-merge ]]; then EXTRA+=(--check-only); fi
+        COMMAND=benchmark
+        if [[ "${STAGE}" == check-localize || "${STAGE}" == localize ]]; then
+            COMMAND=localize
+            EXTRA+=(--reference-dir "${RESULT_ROOT}/merge_${CIFAR_REFERENCE_TAG:?Set the completed benchmark tag}/seed_${INDEX}")
+            if [[ "${STAGE}" == check-localize ]]; then EXTRA+=(--check-only); fi
+        fi
         if [[ "${STAGE}" == test ]]; then
             EXTRA+=(--evaluation-split test --reference-dir "${RESULT_ROOT}/merge_${CIFAR_REFERENCE_TAG:?Set the completed validation run tag}/seed_${INDEX}")
         fi
-        python -m experiments.mnist.residual_merging benchmark --config "${CONFIG}" \
+        python -m experiments.mnist.residual_merging "${COMMAND}" --config "${CONFIG}" \
             --source-dir "${RESULT_ROOT}/sources" --data-root "${DATA_ROOT}" \
             --output-dir "${RESULT_ROOT}/${STAGE}_${TAG}/seed_${INDEX}" --device cuda \
             --replicate "${INDEX}" "${EXTRA[@]}"
