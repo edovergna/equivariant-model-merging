@@ -189,6 +189,27 @@ rows checked. All paired six-block backbone state matches exactly (1,622,640
 tensor entries across the four methods). The run's `verification.json` records
 this; verification did not perform new model inference.
 
+Plain-ZipIt follow-up: plain scalar accuracy was measured at all depths, but
+the initial component probes covered only the two fitted methods. The
+0.427 BN1 error above belongs to fitted scalar. Added the missing plain
+probe from the saved checkpoint and recomputed both fitted controls on CPU,
+with the identical 128 training examples/four actions and no BN reset/fitting:
+
+| Method | Block-6 BN1 map-only | BN1 single-block | First ReLU single-block | Residual-sum single-block |
+|---|---:|---:|---:|---:|
+| Plain ZipIt | 0.333 | 0.438 | 0.601 | 0.472 |
+| Fitted scalar ZipIt | 0.256 | 0.427 | 0.883 | 0.347 |
+| Equivariant ZipIt | 0.270 | 2.053 | 3.772 | 0.784 |
+
+Both fitted CPU probes agree with their earlier GPU values to maximum
+absolute ratio differences 1.18e-7/8.46e-7. Files, report and verification
+are in the localization run's `component_controls_cpu/`. Plain ZipIt loses
+12.13 pp at block 3, more than our 7.32 pp; at block 6 it loses only 3.37 pp,
+compared with our 23.86 pp. Thus the distinctive failure to target is the
+additional block-6 collapse, rather than treating every depth loss as specific
+to equivariant merging. The BN/ReLU source-forcing mismatch persists against
+both scalar controls. No GPU job or training was submitted for this probe.
+
 The user authorized locating the first major equivariant loss after the
 completed first-pair comparison. The `localize` command reuses its **exact
 nine full-backbone maps**, source checkpoints and training calibration indices;

@@ -92,6 +92,26 @@ error rows. The paired readout-control prefixes match exactly across 1,622,640
 stored tensor entries. See the run's `verification.json`; no new inference
 was performed for this artifact verification.
 
+On the user's baseline-comparison follow-up, clarify that the depth curve
+already included plain official scalar ZipIt, but the original 55-site
+component probes covered only fitted scalar and regular methods. The prior
+0.427 first-BN error was fitted scalar, not plain ZipIt. Plain ZipIt's block-3
+mean drop is 12.13 pp versus regular 7.32 pp, so that first projection/stage
+step is a shared merging difficulty. At block 6 the plain drop is only
+3.37 pp versus regular 23.86 pp: this is the additional regular-method failure.
+
+The missing plain component control is now computed from its existing saved
+six-block checkpoint on CPU, along with both fitted controls on the same
+128 training images/four C4 actions, no fitting or BN reset. Block-6 single-
+block BN1/ReLU/output errors are plain **0.438/0.601/0.472**, fitted scalar
+**0.427/0.883/0.347**, regular **2.053/3.772/0.784**. BN1 map-only errors are
+0.333/0.256/0.270 respectively. Both fitted CPU probes reproduce the earlier
+GPU ratios (max absolute differences 1.18e-7/8.46e-7). This strengthens the
+local normalization/activation-transport lead relative to plain ZipIt too;
+a causal repair still needs an intervention. Common-device diagnostics and
+verification: the localization run's `component_controls_cpu/` directory.
+No GPU job or source training was submitted for this read-only checkpoint probe.
+
 The next authorized diagnostic locates the first large regular-merge loss.
 Implemented `residual_merging localize`: use the first pair's exact nine saved
 full-depth maps, compare prefixes through blocks 2/3/4/5/6, then isolate shared
