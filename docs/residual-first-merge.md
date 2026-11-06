@@ -535,7 +535,66 @@ Slurm accepted both arrays with its existing low-budget warning. Full outputs
 go to `residual_<dataset>_c4/merge-depth_<tag>/seed_<r>/` and contain 46
 depth-curve rows (32 cached, fourteen new non-control rows), plus eighteen
 new depth-two/control rows in `depth2_results.json`. Both GPU checks succeeded
-and the full array started; metrics pending.
+and all ten full comparisons subsequently completed; see results below.
+
+#### Complete-first-stage results — verified 2026-11-06
+
+Both GPU gates and all ten full comparisons completed with exit code zero.
+Full tasks took 2:12–2:26 each. This adds two-block results to the frozen
+zero/one-block depth curve on the same five pairs per dataset. Values below
+are percent, task means +/- sample standard deviation; joint columns are
+five-pair means. All use output matching at the new shared boundary.
+
+| Method | MNIST task mean | Fashion task mean | MNIST joint | Fashion joint |
+|---|---:|---:|---:|---:|
+| Scalar matcher + adapter | 47.93 +/- 7.84 | 47.77 +/- 15.55 | 31.65 | 30.78 |
+| Mixed equal mean | 51.91 +/- 7.93 | 47.00 +/- 18.95 | 35.05 | 30.28 |
+| Mixed half fit | 59.91 +/- 5.57 | 52.29 +/- 20.41 | 41.91 | 36.37 |
+| Mixed full fit | 63.67 +/- 4.84 | 55.26 +/- 17.08 | 45.57 | 38.74 |
+| Regular equal mean | 52.12 +/- 4.48 | 46.87 +/- 14.45 | 35.82 | 30.30 |
+| Regular half fit | 60.87 +/- 4.54 | 54.69 +/- 14.01 | 43.74 | 37.50 |
+| Regular full fit | 66.11 +/- 6.92 | 57.86 +/- 12.38 | 47.88 | 40.21 |
+
+Regular full fit has a higher task mean than scalar on all ten pairs. Its
+joint sample standard deviations are 7.07 pp MNIST / 11.51 pp Fashion.
+Relative to one output-matched block, regular full-fit means fall
+73.96->66.11% MNIST and 66.04->57.86% Fashion (7.86/8.18 pp). Joint means
+fall 57.04->47.88% and 46.71->40.21%. Scalar also degrades with the added
+depth. The stream map is rematched at each output boundary, so this is a
+comparison of complete depth-specific constructions rather than an isolated
+effect of adding one block with every map frozen.
+
+Under input matching the original stream and first-hidden maps/moments are
+exactly fixed, yet regular full-fit task means also decrease from one to two
+blocks: 49.53->37.74% MNIST and 56.38->40.99% Fashion. Thus loss persists
+when earlier maps are held fixed. It remains unresolved how much is due to
+the tied stream subspace, new branch compression, normalization or compounded
+nonlinear approximation. Passing symmetry/recovery controls establishes
+structural correctness rather than preservation of independent source functions.
+
+All methods at two blocks use 233,870,352 convolution/matrix-product FLOPs
+per image, including two transported skips and two explicit boundary decoders:
+12.04% below the unmerged pair, versus 5.85% at one block. Pointwise BN/ReLU
+are excluded; no runtime latency measured. Four native blocks and each task
+head remain separate. Both source stems and first-stage blocks are removed
+from the suffixes; the shared first stage executes once.
+
+All 180 newly compared prediction rows independently verify class counts,
+task/joint/raw-joint accuracy and invariance. All 320 cached curve rows are
+unchanged. Twenty source hashes and 180 regular interface maps verify;
+regular/mixed moments are identical, both branch-hidden maps/moments stay
+fixed across sites, old input interfaces reproduce exactly and source
+predictions reproduce. Six canonical regular fields remain at all three
+interfaces. Regular hidden relative RMS <=1.56e-6, output probability
+invariance MSE <=5.72e-12. Native export, uncompressed/oracle/automatic
+duplicate recovery, strict reload and full graph audit gates pass.
+
+Full depth curves, per-task/joint means and standard deviations, and each
+pair are saved under `results/stage2/residual_depth_launch_20261106T093708Z/`
+in `summary.json` (all 460 curve rows), `report.md` and `verification.json`.
+Verification reuses saved predictions without fresh model forward inference.
+Five pairs per dataset, validation only. No source training or new jobs
+submitted during this results check.
 
 ### Possible later extension — untied output map, not submitted
 

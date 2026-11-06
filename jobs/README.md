@@ -104,6 +104,13 @@ success dependency and invalid-dependency cancellation. Tag `20261106T093708Z`;
 at most two A100s per active stage, twenty-minute limits. Receipt:
 `results/stage2/residual_depth_launch_20261106T093708Z/submission.json`.
 Slurm accepted both arrays with the existing low-budget warning.
+Both gates and all ten comparisons completed successfully; full tasks took
+2:12–2:26 each. All 180 new compared prediction rows verify; 320 cached rows
+remain unchanged. Five-pair output-matched regular full-fit task means:
+66.11% MNIST / 57.86% Fashion; joint 47.88% / 40.21%. Full depth tables,
+grouped means/sample standard deviations and verification are saved as
+`report.md`, `summary.json`, `verification.json` beside this depth receipt.
+No source training or new jobs submitted during the results check.
 
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 
