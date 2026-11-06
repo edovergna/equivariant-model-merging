@@ -40,10 +40,42 @@ original source baselines. Existing raw scientific artifacts remain intact.
 | 1D: noncommutative group | D4 Fashion-MNIST, matched scalar widths and current reconstruction rule | Completed 15 pairs: depth-two mixed 72.70%, official scalar 72.53%, scalar Ward 75.16%; symmetry retained |
 | 1E: fitted equivariant maps | Same mixed output actions; raw-moment dense reconstruction; 15 pairs at depth two | Completed: full fit 83.59%, half 80.97%, equal means 72.70%; both improve all 15 pairs and retain symmetry |
 | 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Five pairs completed: output-matched regular full-fit block means 73.96 +/- 8.02% MNIST / 66.04 +/- 8.46% Fashion; scalar 62.44 +/- 9.10% / 52.43 +/- 11.09%; regular full fit higher on all ten pairs, symmetry retained |
-| 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | First source pair trained; one/two/six-block comparison submitted; second pair training launched; five-pair protocol remains configured |
+| 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | First pair depth comparison complete: regular full Avg 91.92/90.28/43.58%, scalar 89.93/87.08/58.67%, fitted scalar 92.13/90.98/69.34%; equivariance retained; second pair training launched |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
 ## CIFAR-10: first two source pairs submitted
+
+First-pair depth results (5,000-example development validation, four C4
+actions; one pair, no SD): GPU gate **28944366** and comparison **28944367**
+both completed 0:0, in 2:28/2:54. Source means remain 93.14% over their own
+tasks. No head refitting or test evaluation was performed.
+
+| Shared residual blocks | Scalar Avg / Joint (%) | Fitted scalar Avg / Joint (%) | Equivariant regular full Avg / Joint (%) | Eq invariance MSE | FLOPs (G) |
+|---|---:|---:|---:|---:|---:|
+| 1 | 89.93 / 72.38 | 92.13 / 76.49 | 91.92 / 76.66 | 3.88e-13 | 0.324 |
+| 2 | 87.08 / 69.33 | 90.98 / 74.67 | 90.28 / 74.84 | 3.65e-13 | 0.303 |
+| 6 (full) | 58.67 / 36.91 | 69.34 / 46.04 | 43.58 / 25.66 | 1.53e-12 | 0.179 |
+
+At partial depths the equivariant task mean is 0.21/0.70 pp below fitted
+scalar, with joint 0.17 pp higher at both, and symmetry retained. Full sharing
+is substantially worse for the regular construction on this pair, including
+against unfitted scalar; this is not evidence of full-depth comparability on
+CIFAR. Equal-mean regular ablation scores Avg 89.20/84.04/45.88%, so the
+full fit slightly worsens the fully shared equivariant candidate despite
+improving local reconstruction. Source individual cost is 0.173G; savings
+versus two sources are 6.56/12.71/48.46%, with equal candidate FLOPs per depth.
+
+All fourteen saved prediction rows independently reproduce (5,000 examples,
+four actions, 500 examples/class). Both original source hashes verify; all
+fourteen scalar fits reproduce within floating-point tolerance, twenty-eight regular maps pass their
+intertwiner/canonical-action audits, automatic duplicate fixtures pass and
+branch maps remain fixed across depths. Full models contain no source tails
+or runtime decoder. Uncompressed logits recover sources to 1.15e-5; structured
+hidden RMS is at most 1.21e-6, full-head intertwiner error at most 4.77e-7.
+Reports and independent `verification.json`:
+`results/stage3/residual_cifar10_c4/merge_20261106T134015Z/seed_0/`.
+No follow-up job submitted during this check. The second pair was still
+training at inspection; its interim metrics are not final results.
 
 First pair completed all 200 epochs: A0 job `28943800_0` took 21:38,
 B10000 job `28943800_1` took 23:04. Selected minimum-validation-CE checkpoints

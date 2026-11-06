@@ -116,6 +116,33 @@ not isolate the causal contribution of symmetry alone.
 
 ## Evaluation and artifacts
 
+### First-pair results
+
+GPU gate `28944366` and comparison `28944367` completed successfully in
+2:28 and 2:54. All 14 saved prediction rows, source hashes, 14 fitted scalar
+maps and 28 regular maps independently verify. Validation has 5,000 images,
+four C4 actions and 500 examples per class. No test evaluation or head
+refitting. The first source pair is A0/B10000; there is no seed SD yet.
+
+| Shared blocks | ZipIt Avg / Joint (%) | Fitted ZipIt Avg / Joint (%) | Equivariant ZipIt Avg / Joint (%) | Eq invariance MSE | FLOPs (G) |
+|---|---:|---:|---:|---:|---:|
+| 1 | 89.93 / 72.38 | 92.13 / 76.49 | 91.92 / 76.66 | 3.88e-13 | 0.324 |
+| 2 | 87.08 / 69.33 | 90.98 / 74.67 | 90.28 / 74.84 | 3.65e-13 | 0.303 |
+| 6 | 58.67 / 36.91 | 69.34 / 46.04 | 43.58 / 25.66 | 1.53e-12 | 0.179 |
+
+Partial regular merging is close to the fitted scalar control (0.21/0.70 pp
+lower task mean; 0.17 pp higher joint) while retaining symmetry. Fully shared
+regular merging is substantially below both scalar controls on this pair.
+The regular equal-mean ablation scores 89.20/84.04/45.88% Avg across depths;
+fitting improves partial merging but does not recover full-sharing performance.
+Individual source cost is 0.173G and the pair 0.347G; candidate cost is equal
+across methods at each depth, saving 6.56/12.71/48.46% versus both sources.
+The full five-row tables, predictions, checkpoints and independent audit are
+under `results/stage3/residual_cifar10_c4/merge_20261106T134015Z/seed_0/`
+(`report.md`, `results.json`, `verification.json`).
+
+### Fixed reporting protocol
+
 Primary tables now have five rows: **Model A, Model B, ZipIt,
 ZipIt + reconstruction fit, Equivariant ZipIt**. Keep columns **FLOPs (G),
 Joint (%), Task A (%), Task B (%), Avg (%), Invariance error**. Aggregate all

@@ -13,7 +13,12 @@ equivariant method. [Configuration, training choices and job stages](docs/cifar1
 The first two pairs (four specialists) are submitted: checks `28943796`,
 timing `28943797`, training `28943800` after both gates. The first pair is now
 trained (own-task validation 91.32%/94.96%); merging at one/two/six blocks is
-submitted as GPU gate `28944366` then comparison `28944367`. Sources for
+complete: GPU gate `28944366` then comparison `28944367` both passed.
+One-pair regular full task means are **91.92/90.28/43.58%** at one/two/six
+blocks, versus scalar **89.93/87.08/58.67%** and fitted scalar
+**92.13/90.98/69.34%**. Partial sharing is close to fitted scalar while
+retaining invariance (~1e-13); full sharing is worse on this CIFAR pair.
+These are development-validation results, not a seed aggregate. Sources for
 replicates 2–4 and second-pair merging remain unsubmitted.
 
 The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
