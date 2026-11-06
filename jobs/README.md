@@ -287,6 +287,9 @@ training-only component reconstruction diagnostics. See the CIFAR protocol;
 these stages never submit follow-up jobs themselves.
 Submitted first-pair localization: GPU gate `28944907`, then full `28944908`
 after success; tag `20261106T141351Z`, one A100 at a time for this chain.
+Both completed 0:0 in 0:38/1:15. First regular accuracy drop at block 3;
+largest at block 6. Separate final BN/ReLU does not restore performance;
+block-6 first-BN/ReLU source reconstruction is the main local lead.
 
 ## Separate-task small CNN
 

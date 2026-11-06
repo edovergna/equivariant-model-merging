@@ -20,6 +20,12 @@ blocks, versus scalar **89.93/87.08/58.67%** and fitted scalar
 retaining invariance (~1e-13); full sharing is worse on this CIFAR pair.
 These are development-validation results, not a seed aggregate. Sources for
 replicates 2–4 and second-pair merging remain unsubmitted.
+Frozen-map loss localization also completed (`28944907/28944908`): the
+first large regular drop is block 3 (90.28→82.96%), while the largest is
+block 6 (67.08→43.22%). Keeping separate final BN/ReLU gives 43.22% versus
+43.58% shared, so final-readout sharing does not explain the collapse.
+Source-forced feature diagnostics point to block 6 first BN/ReLU as a local
+mismatch to investigate; causal repair remains untested.
 
 The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
 each. Unmerged task-aware validation means are **97.96% on MNIST** and

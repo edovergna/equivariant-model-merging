@@ -143,6 +143,52 @@ under `results/stage3/residual_cifar10_c4/merge_20261106T134015Z/seed_0/`
 
 ### Frozen-map loss localization
 
+Completed jobs `28944907`/`28944908` (0:0, 0:38/1:15). One first source
+pair, full development validation; maps and matching frozen. Results:
+
+| Blocks / final readout | ZipIt Avg (%) | Fitted ZipIt Avg (%) | EqZipIt Avg (%) | EqZipIt Joint (%) |
+|---|---:|---:|---:|---:|
+| 2 / source suffix | 87.08 | 90.98 | 90.28 | 74.84 |
+| 3 / source suffix | 74.95 | 86.53 | 82.96 | 64.28 |
+| 4 / source suffix | 71.64 | 84.65 | 80.42 | 61.12 |
+| 5 / source suffix | 62.36 | 74.24 | 67.08 | 45.38 |
+| 6 / source BN/ReLU | 58.99 | 69.35 | 43.22 | 25.22 |
+| 6 / shared BN/ReLU | 58.67 | 69.34 | 43.58 | 25.66 |
+
+The first substantial regular drop is block 3 (-7.32 pp), the first projection
+and stage-map change. The largest drop is block 6 (-23.86 pp), which has an
+identity shortcut. Holding backbone weights/running moments exactly fixed,
+retaining both source final BNs/ReLUs does not recover accuracy; sharing
+that final readout changes mean by only +0.36 pp. Invariance stays numerical.
+
+Training-only component errors identify block 6 first BN/ReLU as a stronger
+local lead than the final readout. Errors below are source-reconstruction
+SSE divided by source feature energy, on 128 images/four C4 actions:
+
+| Block-6 feature | Regular map-only | Regular single-block | Regular propagated | Fitted-scalar single-block |
+|---|---:|---:|---:|---:|
+| Incoming stream | 0.273 | 0.273 | 0.548 | 0.226 |
+| First BN | 0.270 | 2.053 | 2.768 | 0.427 |
+| First ReLU | 0.347 | 3.772 | 4.088 | 0.883 |
+| Residual sum | 0.136 | 0.784 | 0.955 | 0.347 |
+
+Even source-forced input leaves a large local normalization/nonlinearity
+mismatch. The map-only BN-output errors are close across methods (regular
+0.270, scalar 0.256), while actual transported normalization is much worse
+for regular fit. These diagnostics do not prove BN alone causes the task
+loss: denominators differ across feature sites and ReLU/linear transport
+also interact. They motivate a focused block-6 first-BN intervention with
+fixed maps/convolutions, rather than changing matching again. A full
+transported equivariant affine evaluation-normalization map and an
+orbit-tied affine reconstruction fit are candidate controls, not completed
+experiments. No new job submitted during this results check.
+Independent saved-artifact audit passes: twenty prediction rows recomputed,
+six cached rows unchanged, both source hashes verified, maps bitwise frozen,
+four two-block anchors reproduced, twenty transitions and 110 component-error
+rows checked. All paired six-block backbone state matches exactly (1,622,640
+tensor entries across the four methods). The run's `verification.json` records
+this; verification did not perform new model inference.
+
 The user authorized locating the first major equivariant loss after the
 completed first-pair comparison. The `localize` command reuses its **exact
 nine full-backbone maps**, source checkpoints and training calibration indices;

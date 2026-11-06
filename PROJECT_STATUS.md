@@ -45,6 +45,53 @@ original source baselines. Existing raw scientific artifacts remain intact.
 
 ## CIFAR-10: first two source pairs submitted
 
+Frozen-map localization completed: GPU gate **28944907** and full run
+**28944908** both 0:0 in 0:38/1:15. First-pair task means below retain source
+suffixes (at six blocks only source final BN/ReLU/pool/heads remain):
+
+| Shared blocks / readout | Scalar Avg (%) | Fitted scalar Avg (%) | Regular full Avg (%) | Regular full Joint (%) |
+|---|---:|---:|---:|---:|
+| 2 / source suffix | 87.08 | 90.98 | 90.28 | 74.84 |
+| 3 / source suffix | 74.95 | 86.53 | 82.96 | 64.28 |
+| 4 / source suffix | 71.64 | 84.65 | 80.42 | 61.12 |
+| 5 / source suffix | 62.36 | 74.24 | 67.08 | 45.38 |
+| 6 / source final BN/ReLU | 58.99 | 69.35 | 43.22 | 25.22 |
+| 6 / shared final BN/ReLU (cached) | 58.67 | 69.34 | 43.58 | 25.66 |
+
+The first >5 pp regular-mean drop is block 3 (-7.32 pp, first projection
+and stage-2 map). Block 5 loses 13.34 pp; the largest loss is block 6
+(-23.86 pp), an identity block. The final shared BN/ReLU switch changes mean
+only +0.36 pp with an exactly identical backbone, so retaining separate final
+normalization does not recover the collapse. Regular invariance remains
+~1e-12. All four two-block anchors reproduce; all readout-control backbone
+weights/running moments agree with the reference even before the exact copy.
+
+Component diagnostics give a specific local suspect in block 6. With fresh
+compressed source input (removing upstream propagation), first-BN normalized
+source-reconstruction MSE is **2.053** for regular fit versus **0.427** for
+fitted scalar; map-only errors at that BN output are **0.270/0.256**. After
+the first ReLU, single-block errors are **3.772/0.883**. At block output,
+regular single-block/propagated/map-only errors are **0.784/0.955/0.136**.
+Thus map-only reconstructability and symmetry checks are insufficient to
+predict the actual normalization/nonlinearity transfer. This is evidence of
+a local mismatch to investigate, not a causal proof that BN alone causes
+the accuracy loss. The block-3 step also changes a stage map, so it does not
+isolate projection-shortcut causality.
+
+Next suggested controlled test (not submitted): change only block 6 first-BN
+transport, keeping maps/convolutions fixed; compare its current diagonal
+normalization with the full transported equivariant affine operator and/or
+training-only orbit-tied affine reconstruction. ReLU compatibility remains
+a separate issue. Results, transitions and component reports are under
+`results/stage3/residual_cifar10_c4/localize_20261106T141351Z/seed_0/`.
+No new jobs submitted during this check; validation only, one pair.
+Independent verification reproduces all twenty new prediction rows, keeps
+six cached rows unchanged, checks both source hashes and bitwise-frozen maps,
+and verifies all four two-block anchors, twenty transitions and 110 component
+error rows. The paired readout-control prefixes match exactly across 1,622,640
+stored tensor entries. See the run's `verification.json`; no new inference
+was performed for this artifact verification.
+
 The next authorized diagnostic locates the first large regular-merge loss.
 Implemented `residual_merging localize`: use the first pair's exact nine saved
 full-depth maps, compare prefixes through blocks 2/3/4/5/6, then isolate shared
