@@ -25,6 +25,35 @@ and actual compactness are separate checks.
 | 3: residual CIFAR-scale study | Larger data and mixed field types after the grayscale residual pilot | Later; original CIFAR WRN plan remains unexecuted |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## Complete-first-stage depth comparison submitted
+
+Add shared stem plus BOTH first-stage identity blocks (five shared convolutions),
+reusing the five trained pairs on each dataset and cached zero/one-block results.
+The same stream map is tied through both sums, with one hidden map per branch.
+Regular variants retain six canonical C4 fields at all three interfaces, with
+the existing dense circulant coefficient family. Four native blocks and each
+task head remain per suffix, starting at the first width-changing projection.
+No source training, width change or merging hyperparameter search introduced.
+
+Compare scalar and mixed/regular equal/half/full at input/output matching;
+the new output site is the BN/ReLU after the second residual sum. Both hidden
+maps/statistics stay fixed across locations. Original input interfaces must
+reproduce earlier maps/moments; scalar/source controls reproduce predictions.
+Evaluate task-aware and joint accuracy, symmetry, seed variability and FLOPs.
+
+Seventeen CPU tests and the trained-MNIST integration pass, including two-block
+uncompressed/duplicate recovery, projection-boundary decoding, symmetry, strict
+reload and explicit skip/decoder FLOPs. GPU integration **28939294** (indices
+0,5) gates full comparison **28939295** (indices 0–9), at most two A100s,
+twenty-minute limits and invalid-dependency cancellation. Submitted 2026-11-06,
+tag `20261106T093708Z`; implementation `82daea7`. Receipt and frozen source hashes:
+`results/stage2/residual_depth_launch_20261106T093708Z/submission.json`.
+Outputs: `residual_<dataset>_c4/merge-depth_<tag>/seed_<r>/`, 46 full depth-curve
+rows per pair, including cached earlier depths. Both submissions accepted with
+the existing low-budget warning. Both GPU gates succeeded and full comparisons
+started. Metrics pending; shared projections remain
+a later extension. [Depth protocol](docs/residual-first-merge.md#next-depth-the-complete-first-stage).
+
 ## Five-pair residual replication completed
 
 On the user's request, extend the frozen residual comparison to five prescribed

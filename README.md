@@ -32,6 +32,11 @@ at **73.96 +/- 8.02% MNIST / 66.04 +/- 8.46% Fashion**, versus scalar
 pairs and equivariance retained. Input-matched stem-only regular full fit
 scores 96.36% / 91.24%. Five pairs, validation only; full tables below.
 [First residual merge protocol](docs/residual-first-merge.md).
+The next depth extends sharing through both identity blocks of stage 1,
+retaining six regular C4 fields at the stream and both branch interfaces.
+It reuses the ten trained pairs and earlier depths; source training stays fixed.
+GPU checks **28939294** gate ten-pair comparison **28939295**, tag
+`20261106T093708Z`; seventeen CPU tests and trained-MNIST integration pass.
 See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
 
 The frozen fitted-map transfer to existing C4 MNIST, C4 Fashion-MNIST and

@@ -469,6 +469,74 @@ blocks and both task heads remain separate. First-block FLOPs stay 250.34M/image
 (-5.85% versus unmerged), stem-only 266.81M (+0.35%). No latency measurement
 or test-set evaluation. No new jobs submitted during this check.
 
+### Next depth: the complete first stage
+
+Extend the existing partial-merge depth curve from a shared stem (zero blocks)
+and stem plus one block to **stem plus both first-stage identity blocks**.
+This is five shared convolutions instead of one or three. Stop immediately
+before the first width-changing projection, retaining four later blocks and
+each original task head. Reuse all twenty trained specialists, five pairs on
+each dataset. The source recipe and checkpoints are unchanged.
+
+Keep one tied stream map M_s,U_s through the stem and both residual sums.
+Each shared block j=1,2 has its own branch-hidden map M_hj,U_hj. Transport
+
+\[
+ W_{j,1}^*=M_{h_j}W_{j,1}^{\oplus}U_s,\qquad
+ W_{j,2}^*=M_sW_{j,2}^{\oplus}U_{h_j},\qquad
+ K_j^*=M_sU_s.
+\]
+
+Each skip acts on the raw block input. Keep both explicit K_j and decode with
+the appropriate source slice of U_s before the first retained projection
+block's BN/ReLU. The projection block itself remains a native source suffix;
+its main and shortcut paths receive the same decoded source coordinates.
+The first two source blocks are physically removed from each suffix.
+The regular variants keep six canonical C4 fields at all THREE interfaces
+(stream and two branch-hidden sites), allowing the existing dense circulant
+coefficients. Matching actions, normalization sets, additions and decoders then
+meet the same theorem conditions as the one-block construction.
+
+Compare the same scalar, mixed equal/half/full and regular equal/half/full
+methods at both stream matching sites. Input remains `blocks.0.relu1`;
+output becomes `blocks.2.relu1`, the next BN/ReLU after the complete stage.
+Branch observations are `blocks.0.relu2` and `blocks.1.relu2`; both hidden
+maps/statistics are frozen between input/output comparisons. At input matching,
+the old stream and first-hidden statistics and all corresponding maps must
+reproduce the earlier depth experiment exactly. Regular and mixed variants
+reuse identical cached moments. Source controls reproduce saved predictions.
+
+Reuse the completed zero/one-block results and append only the newly evaluated
+two-block rows. Report the depth curve for task-aware and joint accuracy,
+per-task results, seed mean/sample standard deviation, symmetry and actual
+FLOPs, including both skip matrices and boundary decoders. All four C4 actions,
+1,024 training calibration images, 4,096 BN-reset images and full 5,000-image
+validation union remain fixed. No source training or hyperparameter search.
+
+Before independent comparisons, gate native export and uncompressed/oracle
+duplicate recovery through TWO blocks, automatic duplicate matching at all
+three interfaces, group action/weight sharing, projection-boundary ordering,
+strict checkpoint reload and FLOP accounting. Seventeen CPU tests pass;
+trained-checkpoint integration is checked separately. No new shared projection
+or width-changing interface is introduced at this depth.
+
+The trained-MNIST CPU integration passes both locations, all fourteen execution
+rows, automatic matching recovery at all three interfaces, fixed hidden
+maps/statistics and regular action checks. Tiny integration accuracies are
+not estimates. Full earlier-input reproduction and full-validation source
+prediction controls are additionally gated by the full runs.
+Submitted 2026-11-06: GPU integration **28939294**, indices 0,5 for pilot
+MNIST/Fashion, then full **28939295**, indices 0–9 for all ten pairs, after
+both checks succeed. At most two A100s, twenty-minute limits,
+invalid-dependency cancellation. Tag `20261106T093708Z`, implementation
+`82daea7`. Receipt/source hashes:
+`results/stage2/residual_depth_launch_20261106T093708Z/submission.json`.
+Slurm accepted both arrays with its existing low-budget warning. Full outputs
+go to `residual_<dataset>_c4/merge-depth_<tag>/seed_<r>/` and contain 46
+depth-curve rows (32 cached, fourteen new non-control rows), plus eighteen
+new depth-two/control rows in `depth2_results.json`. Both GPU checks succeeded
+and the full array started; metrics pending.
+
 ### Possible later extension — untied output map, not submitted
 
 Both tested conditions reuse one stream map at the stem and residual sum,

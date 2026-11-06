@@ -78,6 +78,33 @@ rows independently verify. Five-pair summaries, full tables and verification
 are saved as `summary.json`, `report.md`, `verification.json` beside the receipt.
 No new jobs submitted during the 2026-11-06 check.
 
+## Residual depth curve through stage 1
+
+`RESIDUAL_STAGE=check-depth` / `merge-depth` reuse the trained five pairs and
+append a shared stem plus both first-stage identity blocks. Both source tails
+lose those blocks, retaining four native blocks starting at the first projection.
+Arrays use dataset=index/5, replicate=index%5: indices 0–9 cover all ten pairs.
+Use check array 0,5 for the two datasets' pilot sources, and success-gate the
+full 0–9%2 array on both checks with invalid-dependency cancellation.
+Set a fresh `RESIDUAL_RUN_TAG` and `RESIDUAL_REFERENCE_TAG=20261105T165418Z`.
+Pair 0 references its original `merge-regular_20261105T155155Z`; pairs 1–4
+reference `merge-pairs_<reference-tag>/seed_<r>/regular`.
+
+Each pair compares scalar, mixed and regular equal/half/full at both matching
+locations. Output matching is after the second residual sum; both branch-hidden
+maps stay frozen. The old input interfaces must reproduce exactly. Regular
+outputs have six C4 fields at all three interfaces. Full runs write eighteen
+new depth-two/control rows, then join fourteen non-control rows to the cached
+32-row earlier comparison, yielding 46 depth-curve rows per pair. Gates use
+small subsets and write fourteen execution rows; those accuracies are not
+performance estimates. Seventeen CPU tests pass; no source training is needed.
+Trained-MNIST CPU integration passes both sites. Submitted 2026-11-06:
+GPU checks **28939294** (0,5), full comparisons **28939295** (0–9), with
+success dependency and invalid-dependency cancellation. Tag `20261106T093708Z`;
+at most two A100s per active stage, twenty-minute limits. Receipt:
+`results/stage2/residual_depth_launch_20261106T093708Z/submission.json`.
+Slurm accepted both arrays with the existing low-budget warning.
+
 ## Fitted-map transfer to existing C4 and spherical checkpoints
 
 See [the frozen protocol](../docs/fitted-map-transfer.md). For C4, reuse stages
