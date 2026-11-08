@@ -82,6 +82,15 @@ of diagonal/full copy-map controls and exact non-target state. Each condition
 has nine finite block-6 component diagnostic rows. Artifact:
 `results/stage3/residual_cifar10_c4/cpu_norm_trained_check_20261108/`.
 Its 32-image scores are execution checks, not benchmark findings.
+Submitted 2026-11-08: trained GPU gate **28997522**, then full validation
+comparison **28997523** on success. Tag `20261108T140034Z`, implementation
+`ec9a657`; one A100 at a time for this chain, 20/30-minute limits and
+invalid-dependency cancellation. Both accepted with the low-budget warning.
+Receipt/config/code hashes and original checkpoint/map hashes:
+`results/stage3/cifar10_normalization_launch_20261108T140034Z/submission.json`.
+Full output:
+`results/stage3/residual_cifar10_c4/normalization_20261108T140034Z/seed_0/`.
+No idle monitoring; no additional source training or second-pair experiments.
 
 ## CIFAR-10: first two source pairs submitted
 

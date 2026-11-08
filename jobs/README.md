@@ -298,6 +298,8 @@ baseline, corrected diagonal affine and full affine transport for all four
 methods. Maps, convolutions, heads and other normalization state stay fixed;
 no BN reset or source/head training. Full affine FLOPs are counted. These
 stages do not submit follow-ups themselves.
+Submitted 2026-11-08: gate `28997522`, full comparison `28997523` after
+success; tag `20261108T140034Z`, one A100 at a time for the chain.
 
 ## Separate-task small CNN
 

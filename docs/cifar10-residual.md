@@ -375,6 +375,13 @@ nine component sites per condition. These small scores are not performance
 estimates and do not select a correction variant.
 Prepared job stages `check-normalization` and `normalization` use
 `CIFAR_REFERENCE_TAG=20261106T141351Z` and first-pair array index zero.
+Submitted 2026-11-08 after CPU validation: gate **28997522**, then full
+**28997523** on success; tag `20261108T140034Z`, code `ec9a657`. One A100
+at a time, 20/30-minute limits and invalid-dependency cancellation. Both
+accepted with the scheduler's low-budget warning. Receipt:
+`results/stage3/cifar10_normalization_launch_20261108T140034Z/submission.json`.
+Full result path:
+`results/stage3/residual_cifar10_c4/normalization_20261108T140034Z/seed_0/`.
 
 ### Reporting convention
 
