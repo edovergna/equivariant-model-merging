@@ -313,6 +313,9 @@ on the same 4,096 training images/four rotations. Baselines receive the
 identical estimator; affine coefficients, heads, maps, earlier statistics
 and convolution weights stay fixed. No fitting or test evaluation. The
 full job depends on successful GPU integration; no automatic follow-ups.
+Submitted: gate `29000062`, full `29000063` after gate success, tag
+`20261108T163125Z`. One A100 at a time; 20/30-minute limits. Results pending.
+Receipt: `results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.json`.
 
 ## Separate-task small CNN
 

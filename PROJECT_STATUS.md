@@ -82,6 +82,12 @@ not the earlier simultaneous training-mode BN reset. Gamma/beta, maps,
 convolutions, heads and every upstream tensor remain exact. No gradients,
 matching, head fitting or test evaluation. See the downstream-calibration
 section of `docs/cifar10-residual.md` for checks and submission status.
+Submitted: GPU gate **29000062**, full comparison **29000063** after gate
+success; tag `20261108T163125Z`, implementation `e0258ea`. All 29 residual
+tests pass, including the final integration replay. One A100 at a time,
+20/30-minute limits. Receipt:
+`results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.json`.
+Results are pending; no performance claim for selective recalibration yet.
 All twelve prediction rows independently verify on 5,000 examples/four
 actions, source hashes/maps match, four baselines reproduce, eight affine
 targets and two copy-map equivalences pass. 5,405,948 frozen-state entries

@@ -36,6 +36,7 @@ The next authorized control selectively recalibrates block-six BN2 and final
 BN moments, sequentially on training images/four rotations, for every saved
 condition and matched baseline. Learned coefficients and upstream state stay
 fixed. [Protocol](docs/cifar10-residual.md#selective-downstream-calibration).
+Submitted gate/full jobs **29000062/29000063**; results pending.
 
 The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
 each. Unmerged task-aware validation means are **97.96% on MNIST** and

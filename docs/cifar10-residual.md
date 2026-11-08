@@ -468,6 +468,16 @@ downstream-calibration integration was also rerun after the final provenance
 checks. Shell syntax and whitespace checks pass. Tiny synthetic scores are
 execution checks only and do not select variants.
 
+Submitted after validation: GPU gate **29000062**, full comparison
+**29000063** with `afterok:29000062` and invalid-dependency cancellation.
+Tag `20261108T163125Z`, implementation commit `e0258ea`; one A100 at a
+time, 20/30-minute limits. Both accepted with the low-budget scheduler
+warning. Receipt, exact commands and source/condition/code hashes:
+`results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.json`.
+Full output:
+`results/stage3/residual_cifar10_c4/downstream_20261108T163125Z/seed_0/`.
+Results pending; this submission makes no predictive improvement claim.
+
 ### Reporting convention
 
 Primary tables now have five rows: **Model A, Model B, ZipIt,
