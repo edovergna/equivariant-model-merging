@@ -291,6 +291,14 @@ Both completed 0:0 in 0:38/1:15. First regular accuracy drop at block 3;
 largest at block 6. Separate final BN/ReLU does not restore performance;
 block-6 first-BN/ReLU source reconstruction is the main local lead.
 
+Prepared normalization intervention stages: `check-normalization` then
+`normalization`, with `CIFAR_REFERENCE_TAG=20261106T141351Z`, array zero.
+They change only block-6 BN1 in the saved fully shared model, comparing
+baseline, corrected diagonal affine and full affine transport for all four
+methods. Maps, convolutions, heads and other normalization state stay fixed;
+no BN reset or source/head training. Full affine FLOPs are counted. These
+stages do not submit follow-ups themselves.
+
 ## Separate-task small CNN
 
 Completed source training array `28821419` and merge job `28821625`. See

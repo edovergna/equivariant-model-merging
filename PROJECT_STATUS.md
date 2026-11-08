@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-11-06. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
+Updated 2026-11-08. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
 Detailed stage gates and qualifications: [research plan](docs/research-plan.md).
 
 ## Current objective
@@ -42,6 +42,46 @@ original source baselines. Existing raw scientific artifacts remain intact.
 | 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Five pairs completed: output-matched regular full-fit block means 73.96 +/- 8.02% MNIST / 66.04 +/- 8.46% Fashion; scalar 62.44 +/- 9.10% / 52.43 +/- 11.09%; regular full fit higher on all ten pairs, symmetry retained |
 | 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | First pair depth comparison complete: regular full Avg 91.92/90.28/43.58%, scalar 89.93/87.08/58.67%, fitted scalar 92.13/90.98/69.34%; equivariance retained; second pair training launched |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
+
+## CIFAR-10: normalization transport intervention
+
+On 2026-11-08 the user authorized tackling the measured normalization mismatch.
+Implemented `residual_merging normalization`, a controlled first-pair
+intervention on **block 6 BN1 only** in the existing fully shared models.
+All maps, convolutions, heads, other normalization coefficients and running
+moments remain bitwise fixed. No BN reset, rematching, regression or gradients.
+
+For each of plain scalar, fitted scalar, regular equal (ablation) and regular
+full, compare three predeclared conditions: cached baseline; corrected
+diagonal affine transport; full affine transport. For source evaluation BN
+D x+b, target T=M D U, t=M b. Diagonal correction retains the actual cached
+running mean/variance and sets gamma=diag(T)*sqrt(var+eps),
+beta=t+diag(T)*mean. Full transport replaces that BN with a frozen 1x1 affine
+operator T z+t. It has evaluation semantics, not training-mode BN semantics,
+and its extra matrix multiplication is counted in FLOPs. No source nonlinear
+suffix is retained in any condition.
+
+For regular maps, T commutes with the assigned action and t is invariant;
+their diagonal/bias obey the existing orbit tying. Roundoff-only group
+projection is checked and recorded. ReLU and field representation stay fixed.
+The target is an approximation based on source reconstruction x≈U z, not
+a promise of source-function or predictive preservation. Downstream moments
+are deliberately frozen for the first intervention; adaptation is separate.
+
+Twelve candidate rows, full validation/four C4 actions, source rows reused
+unchanged, requested five-row tables per normalization condition, and block-6
+training-only feature reconstruction probes. Baselines must reproduce saved
+predictions; non-target state must be exact; mean/copy diagonal and full
+transport must agree numerically. Corrected models must meet their affine
+targets and retain symmetry. Performance improvements are not pass criteria.
+All 28 residual tests and the real-CIFAR tiny-model preflight pass. Details:
+[normalization intervention](docs/cifar10-residual.md#normalization-intervention).
+The actual trained full-width CPU gate also passes all twelve conditions and
+eighteen controls, including cached baseline predictions, numerical agreement
+of diagonal/full copy-map controls and exact non-target state. Each condition
+has nine finite block-6 component diagnostic rows. Artifact:
+`results/stage3/residual_cifar10_c4/cpu_norm_trained_check_20261108/`.
+Its 32-image scores are execution checks, not benchmark findings.
 
 ## CIFAR-10: first two source pairs submitted
 

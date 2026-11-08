@@ -304,6 +304,78 @@ Full output: `results/stage3/residual_cifar10_c4/localize_20261106T141351Z/seed_
 Each fitted-method component report has 55 sites (BN and ReLU measured
 separately), with raw energies/counts and all three error definitions.
 
+### Normalization intervention
+
+Authorized 2026-11-08. The `normalization` command targets **block 6 first BN**
+in each saved fully shared candidate from the first-pair benchmark. It uses
+the completed localization reference to verify source hashes, config,
+calibration and frozen map identity. This tests the compact single-backbone
+model; no source nonlinear suffix is retained.
+
+Four method controls (plain scalar, fitted scalar, regular equal and regular
+full) each receive three predeclared conditions, twelve candidate rows total:
+
+| Condition | Targeted operation | State retained |
+|---|---|---|
+| `baseline` | Original calibrated BN | Entire saved model |
+| `transported_diagonal` | Correct gamma/beta to implement diag(T) z+t | Cached BN mean, variance, counter; every non-target tensor |
+| `transported_full` | Frozen 1x1 affine operation T z+t | Every non-target tensor |
+
+For source evaluation BN, concatenate diagonal scales
+`a=gamma/sqrt(var+eps)` and offsets `b=beta-a*mean` across both sources.
+With the saved maps, `T=(M*a[None,:])@U`, `t=M@b`. For diagonal correction:
+
+```text
+gamma_new = diag(T) * sqrt(cached_var + eps)
+beta_new  = t + diag(T) * cached_mean
+```
+
+Running moments are unchanged. This realizes the selected diagonal affine
+target; it does not estimate new variances or fit labels. The full condition
+stores T and t as fixed buffers and counts the additional 1x1 matrix operation
+in FLOPs. It represents frozen evaluation-BN transport, not training-mode BN.
+
+The source affine scales commute with their source action and source offsets
+are invariant. Intertwining M/U therefore make T commute with the merged
+action and t invariant. With permutation actions, diag(T) also commutes and
+its coefficients are orbit-tied. A roundoff-only Reynolds projection is checked
+before storing regular targets. Source regular fields, ReLU, convolutions,
+residual maps, final BN and task heads stay unchanged. No parameter outside
+`blocks.5.bn1` may change. Diagonal intervention additionally preserves every
+target BN buffer. There is no downstream recalibration in this first test.
+
+Both transported conditions rely on the approximation `source_x ≈ U z`;
+better coefficient agreement alone does not guarantee better feature errors
+or accuracy. A negative result would not by itself rule out downstream
+distribution adaptation or nonlinear compatibility as additional problems.
+
+Every baseline must reproduce its stored predictions. Mean/copy maps give
+diagonal T, so full and diagonal conditions must agree numerically for plain
+scalar and regular equal controls. Check affine targets, exact frozen state,
+strict reload and hidden/output symmetry. Report all declared conditions,
+including regressions; predictive gain is not a validity gate.
+
+Evaluation uses the same 5,000 validation images/four C4 actions. Each
+condition gets the requested Model A/B, ZipIt, fitted ZipIt and Equivariant
+ZipIt table; equal-mean controls remain JSON ablations. Nine feature sites
+inside block 6 are probed on 128 training images/four actions using the same
+map-only, source-forced and propagated reconstruction definitions. Coefficient
+construction uses only source BN state and saved maps; no matching or fitting
+is repeated and test data is untouched.
+
+CPU validation: 28 residual tests pass, including nonzero source affine
+scales/offsets, orbit tying, unchanged running moments, full affine symmetry,
+unequal copy clusters, source/oracle recovery, reload and end-to-end frozen
+comparison. Real CIFAR tiny-source preflight:
+`results/stage3/residual_cifar10_c4/cpu_norm_preflight_20261108/`.
+Full-width trained-source CPU gate also passes twelve conditions/eighteen
+controls at `results/stage3/residual_cifar10_c4/cpu_norm_trained_check_20261108/`.
+It reproduces cached baseline logits on 32 validation images and checks all
+nine component sites per condition. These small scores are not performance
+estimates and do not select a correction variant.
+Prepared job stages `check-normalization` and `normalization` use
+`CIFAR_REFERENCE_TAG=20261106T141351Z` and first-pair array index zero.
+
 ### Reporting convention
 
 Primary tables now have five rows: **Model A, Model B, ZipIt,

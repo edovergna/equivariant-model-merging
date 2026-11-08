@@ -89,6 +89,105 @@ class ChannelMap(nn.Module):
         return F.conv2d(value, self.matrix[:, :, None, None])
 
 
+class FixedAffineNorm(ChannelMap):
+    """Frozen evaluation-BN transport, including cross-channel coefficients.
+
+    This has fixed affine semantics in either module mode. It does not claim
+    to reproduce a training-mode BatchNorm operation.
+    """
+
+    def __init__(self, matrix, bias):
+        super().__init__(matrix)
+        self.register_buffer("bias", bias.detach().clone())
+
+    def forward(self, value):
+        return F.conv2d(value, self.matrix[:, :, None, None], self.bias)
+
+
+def bn_evaluation_affine(source):
+    """Expand source evaluation BN as diagonal scales and offsets, in FP64."""
+    bank = scalar_norm(source)
+    scale = bank.weight.detach().double().cpu() / (bank.running_var.detach().double().cpu() + bank.eps).sqrt()
+    bias = bank.bias.detach().double().cpu() - scale * bank.running_mean.detach().double().cpu()
+    return scale, bias
+
+
+def transported_bn_affine(sources, mapping, actions=None):
+    """M D_source U, M b_source; roundoff-only group projection if assigned."""
+    vectors = [bn_evaluation_affine(source) for source in sources]
+    scale, bias = (torch.cat([row[i] for row in vectors]) for i in (0, 1))
+    m, u = mapping.merge.detach().double().cpu(), mapping.unmerge.detach().double().cpu()
+    matrix, offset = (m * scale[None, :]) @ u, m @ bias
+    symmetry_change = 0.
+    if actions is not None:
+        rho = actions.double().cpu()
+        symmetric = sum(g @ matrix @ g.T for g in rho) / len(rho)
+        invariant = sum(g @ offset for g in rho) / len(rho)
+        symmetry_change = max(float((symmetric-matrix).norm()/matrix.norm().clamp_min(1e-30)),
+                              float((invariant-offset).norm()/offset.norm().clamp_min(1e-30)))
+        if symmetry_change > 2e-6:
+            raise AssertionError("Affine transport needs more than roundoff group correction")
+        matrix, offset = symmetric, invariant
+    if not torch.isfinite(matrix).all() or not torch.isfinite(offset).all():
+        raise AssertionError("Nonfinite transported normalization")
+    metadata = dict(group_projection_relative_change=symmetry_change,
+                    off_diagonal_relative_norm=float((matrix-torch.diag(matrix.diag())).norm()/matrix.norm().clamp_min(1e-30)),
+                    source_operation="evaluation BN D x+b", target_operation="M D U z+M b",
+                    labels_used=False, fitted=False)
+    return matrix.float(), offset.float(), metadata
+
+
+@torch.no_grad()
+def set_bn_evaluation_affine(module, scale, bias):
+    """Change gamma/beta only, retaining running moments and orbit tying."""
+    scalar = scalar_norm(module)
+    a, b = scale.double().cpu(), bias.double().cpu()
+    weight = a * (scalar.running_var.detach().double().cpu() + scalar.eps).sqrt()
+    offset = b + a * scalar.running_mean.detach().double().cpu()
+    if isinstance(module, nn.BatchNorm2d):
+        module.weight.copy_(weight.to(module.weight))
+        module.bias.copy_(offset.to(module.bias))
+    elif isinstance(module, OrbitBatchNorm):
+        for size, bank in module.banks.items():
+            indices = getattr(module, f"indices_{size}").cpu()
+            for name, values in (("weight", weight), ("bias", offset)):
+                grouped = values[indices].reshape(bank.num_features, int(size))
+                tied = grouped.mean(1)
+                torch.testing.assert_close(grouped, tied[:, None].expand_as(grouped), atol=2e-5, rtol=2e-5)
+                getattr(bank, name).copy_(tied.to(getattr(bank, name)))
+    else:
+        raise ValueError("Expected exported scalar or orbit BatchNorm")
+    actual_a, actual_b = bn_evaluation_affine(module)
+    torch.testing.assert_close(actual_a, a, atol=2e-5, rtol=2e-5)
+    torch.testing.assert_close(actual_b, b, atol=2e-5, rtol=2e-5)
+
+
+def correct_block6_bn1(model, sources, mapping, mode, actions=None):
+    """One-site intervention. No calibration, other parameter changes or fitting."""
+    if mode not in ("baseline", "transported_diagonal", "transported_full"):
+        raise ValueError("Unknown normalization intervention")
+    matrix, bias, metadata = transported_bn_affine([s.blocks[5].bn1 for s in sources], mapping, actions)
+    current = model.blocks[5].bn1
+    if mode == "transported_diagonal":
+        set_bn_evaluation_affine(current, matrix.diag(), bias)
+    elif mode == "transported_full":
+        template = scalar_norm(current).weight
+        model.blocks[5].bn1 = FixedAffineNorm(matrix.to(template), bias.to(template))
+    if mode == "transported_full":
+        actual_matrix = model.blocks[5].bn1.matrix.detach().double().cpu()
+        actual_bias = model.blocks[5].bn1.bias.detach().double().cpu()
+    else:
+        a, b = bn_evaluation_affine(current)
+        actual_matrix, actual_bias = torch.diag(a), b
+    target_matrix = torch.diag(matrix.diag()) if mode == "transported_diagonal" else matrix
+    metadata.update(mode=mode,
+        target_matrix_relative_error=float((actual_matrix-target_matrix.double()).norm()/target_matrix.double().norm().clamp_min(1e-30)),
+        target_bias_max_absolute_error=float((actual_bias-bias.double()).abs().max()),
+        target_bias_relative_error=(float((actual_bias-bias.double()).norm()/bias.double().norm())
+                                    if bias.double().norm() > 1e-10 else None))
+    return matrix, bias, metadata
+
+
 class TensorBlock(nn.Module):
     def __init__(self, source):
         super().__init__()
@@ -321,7 +420,7 @@ def tensor_block_trace(block, incoming):
 
 
 @torch.inference_mode()
-def component_reconstruction(model, sources, maps, loader, device, examples=128):
+def component_reconstruction(model, sources, maps, loader, device, examples=128, reported_blocks=None):
     """Source reconstruction at each operation, with/without propagated errors.
 
     Teacher forcing uses M_in [x_A;x_B] as this block's input, while retaining
@@ -334,6 +433,9 @@ def component_reconstruction(model, sources, maps, loader, device, examples=128)
     for source in sources:
         source.eval()
     totals, seen = {}, 0
+    selected = set(range(7)) if reported_blocks is None else set(reported_blocks)
+    if not selected or not selected <= set(range(7)):
+        raise ValueError("Component report blocks must be selected from 0..6")
 
     def apply(matrix, value):
         return F.conv2d(value, matrix.to(value)[:, :, None, None])
@@ -360,7 +462,8 @@ def component_reconstruction(model, sources, maps, loader, device, examples=128)
             natural = [source.stem(image * source.mask) for source in sources]
             actual = model.stem(image * model.mask)
             reference = torch.cat(natural, 1)
-            add(0, "stem", reference, actual, apply(maps[0].merge, reference), maps[0])
+            if 0 in selected:
+                add(0, "stem", reference, actual, apply(maps[0].merge, reference), maps[0])
             for index, block in enumerate(model.blocks):
                 stage = index // 2
                 incoming_stage = stage - 1 if index in (2, 4) else stage
@@ -371,9 +474,10 @@ def component_reconstruction(model, sources, maps, loader, device, examples=128)
                 local = tensor_block_trace(block, apply(maps[incoming_stage].merge, reference_input))
                 assignments = dict(incoming=incoming_stage, bn1=incoming_stage, preactivation=incoming_stage,
                                    conv1=3+index, bn2=3+index, hidden=3+index, main=stage, skip=stage, output=stage)
-                for component, map_index in assignments.items():
-                    target = torch.cat([trace[component] for trace in source_traces], 1)
-                    add(index+1, component, target, propagated[component], local[component], maps[map_index])
+                if index+1 in selected:
+                    for component, map_index in assignments.items():
+                        target = torch.cat([trace[component] for trace in source_traces], 1)
+                        add(index+1, component, target, propagated[component], local[component], maps[map_index])
                 natural = [trace["output"] for trace in source_traces]
                 actual = propagated["output"]
         seen += len(images)
@@ -1892,6 +1996,145 @@ def localize_study(config, source, output, root, device, reference, replicate=0,
     (output / "report.md").write_text("\n".join(lines) + "\n")
 
 
+NORM_VARIANTS = ("baseline", "transported_diagonal", "transported_full")
+
+
+def normalization_study(config, source, output, root, device, reference, replicate=0, check_only=False):
+    """Correct block-six BN1 only in saved fully shared candidates."""
+    if output.exists():
+        raise FileExistsError(output)
+    torch.set_num_threads(config["training"]["threads"])
+    seed_everything(0)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    previous = json.loads((reference / "protocol.json").read_text())
+    complete = json.loads((reference / "complete.json").read_text())
+    if not complete["all_passed"] or complete["check_only"] or complete["test_evaluated"]:
+        raise ValueError("Normalization correction requires a completed validation localization")
+    _, sources, cal, val, indices, source_records = inputs(config, source, root, device, replicate)
+    if (previous["config"] != config or previous["sources"] != source_records
+            or previous["calibration_indices"] != indices or previous["replicate"] != replicate):
+        raise ValueError("Normalization reference has different sources/config/calibration")
+    original = Path(previous["reference"])
+    frozen = load_orbit_maps(reference / "frozen_maps.pt")
+    variants = {method: [ZipMap(m["merge"], m["unmerge"], m["metadata"]) for m in frozen[method]]
+                for method in BENCHMARK_METHODS}
+    actions = [quotient_actions(m.unmerge, "C4") for m in variants["regular_equal"]]
+    original_maps = load_orbit_maps(original / "block6/maps.pt")
+    for method in BENCHMARK_METHODS:
+        for a, b in zip(frozen[method], original_maps[method]):
+            for key in ("merge", "unmerge"):
+                torch.testing.assert_close(a[key], b[key], atol=0, rtol=0)
+    output.mkdir(parents=True)
+    torch.save(frozen, output / "frozen_maps.pt")
+    protocol = dict(config=config, replicate=replicate, sources=source_records, calibration_indices=indices,
+                    reference=str(reference.resolve()), original_benchmark=str(original.resolve()),
+                    frozen_maps_sha256=checkpoint_sha256(reference / "frozen_maps.pt"),
+                    intervention="blocks.5.bn1 only", methods=list(BENCHMARK_METHODS), variants=list(NORM_VARIANTS),
+                    shared_blocks=6, readout="original fully shared final BN/ReLU and transported heads",
+                    source_training=False, head_refitting=False, maps_refitted=False, matching_repeated=False,
+                    bn_recalibrated=False, downstream_parameters_and_statistics_frozen=True,
+                    coefficient_target="source evaluation BN transported as M D U and M b; diagonal versus full",
+                    evaluation_only=True, test_evaluated=False, check_only=check_only,
+                    implementation_sha256={str(p.relative_to(ROOT)): checkpoint_sha256(p) for p in (
+                        Path(__file__).resolve(), ROOT / "experiments/mnist/orbit_merging.py", ROOT / "experiments/mnist/zipit.py")})
+    write_json(output / "protocol.json", protocol)
+    images = next(iter(cal))[0][:config["merging"]["probe_examples"]].to(device)
+    loader = (make_loader(Subset(val.dataset, range(min(32, len(val.dataset)))), config["training"], device, 0)
+              if check_only else val)
+    old_rows = json.loads((original / "results.json").read_text())
+    rows, checks = [], {}
+    target_prefix = "blocks.5.bn1."
+    for method in BENCHMARK_METHODS:
+        structured = method.startswith("regular_")
+        assigned = actions if structured else None
+        norm_maps = variants["regular_equal"] if structured else variants["official_scalar"]
+        checkpoint = original / f"block6/{method}.pt"
+        state = torch.load(checkpoint, map_location=device, weights_only=True)["state_dict"]
+        old = next(r for r in old_rows if r["method"] == method and r["shared_blocks"] == 6)
+        def build(mode):
+            model = ResidualBackboneMerge(sources, variants[method], assigned, norm_maps).to(device)
+            model.load_state_dict(state, strict=True)
+            matrix, bias, audit = correct_block6_bn1(model, sources, variants[method][2], mode,
+                                                    actions[2] if structured else None)
+            return model.eval(), matrix, bias, audit
+        condition_predictions = {}
+        for mode in NORM_VARIANTS:
+            path = output / method / mode
+            path.mkdir(parents=True)
+            model, matrix, bias, audit = build(mode)
+            current = model.state_dict()
+            if {k for k in current if not k.startswith(target_prefix)} != {k for k in state if not k.startswith(target_prefix)}:
+                raise AssertionError("Normalization intervention changed non-target state schema")
+            for key, value in state.items():
+                if not key.startswith(target_prefix) or mode == "baseline" or (
+                        mode == "transported_diagonal" and not key.endswith((".weight", ".bias"))):
+                    torch.testing.assert_close(current[key], value, atol=0, rtol=0)
+            checks[f"{method}_{mode}_non_target_state_exact"] = True
+            if mode != "baseline":
+                if (audit["target_matrix_relative_error"] > 2e-5
+                        or audit["target_bias_max_absolute_error"] > 2e-5 + 2e-5*float(bias.abs().max())):
+                    raise AssertionError("Normalization correction failed its affine target")
+            torch.save(dict(matrix=matrix, bias=bias, audit=audit), path / "affine_target.pt")
+            save_checkpoint(path / "model.pt", model, dict(method=method, normalization_variant=mode, config=config,
+                            reference_checkpoint=str(checkpoint.resolve())))
+            restored, _, _, _ = build(mode)
+            restored.load_state_dict(torch.load(path / "model.pt", map_location=device, weights_only=True)["state_dict"], strict=True)
+            restored.eval()
+            with torch.inference_mode():
+                torch.testing.assert_close(restored(images), model(images), atol=3e-5, rtol=3e-4)
+                hidden = backbone_equivariance(restored, images)
+            metrics, predictions = study.evaluate(restored, loader, device)
+            if structured and (hidden["relative_rms"] > 2e-5 or metrics["mean_invariance_error"] > 1e-8):
+                raise AssertionError("Normalization intervention broke equivariance")
+            if mode == "baseline":
+                before = torch.load(original / f"block6/{method}_predictions.pt", weights_only=True)
+                n = len(predictions["labels"])
+                torch.testing.assert_close(predictions["labels"], before["labels"][:n], atol=0, rtol=0)
+                torch.testing.assert_close(predictions["logits"], before["logits"][:n], atol=6e-5, rtol=5e-4)
+                if not check_only:
+                    for key in ("task_a_accuracy", "task_b_accuracy", "mean_task_accuracy", "joint_accuracy"):
+                        if abs(metrics[key]-old[key]) > 1e-8:
+                            raise AssertionError("Normalization baseline failed to reproduce cached metrics")
+                checks[f"{method}_baseline_predictions_reproduced"] = True
+            if method in ("official_scalar", "regular_equal") and mode == "transported_full":
+                torch.testing.assert_close(predictions["logits"], condition_predictions["transported_diagonal"],
+                                           atol=1e-4, rtol=1e-4)
+                checks[f"{method}_diagonal_full_equivalent"] = True
+            condition_predictions[mode] = predictions["logits"]
+            row = dict(method=method, normalization_variant=mode, shared_blocks=6, replicate=replicate,
+                       changed_module="blocks.5.bn1", non_target_state_exact=True, strict_reload_passed=True,
+                       hidden_equivariance=hidden, affine_audit=audit, source_training=False, bn_recalibrated=False,
+                       artifact_directory=str(path.resolve()), **metrics, **study.resources(restored),
+                       inference_flops=inference_flops(restored, images[:1]))
+            rows.append(row)
+            torch.save(predictions, path / "predictions.pt")
+            diagnostic = component_reconstruction(restored, sources, variants[method], cal, device,
+                examples=8 if check_only else min(128, config["merging"]["recalibration_examples"]), reported_blocks=(6,))
+            write_json(path / "component_reconstruction.json", diagnostic)
+            write_json(output / "results.json", rows)
+            print(f"{method}/{mode}: mean={metrics['mean_task_accuracy']:.2%} joint={metrics['joint_accuracy']:.2%}", flush=True)
+    write_json(output / "checks.json", checks)
+    write_json(output / "complete.json", dict(all_passed=True, rows=len(rows), check_only=check_only,
+               test_evaluated=False, one_shared_backbone=True, target="blocks.5.bn1 only", non_target_state_exact=True))
+    lines = ["# Block-six normalization transport intervention", "",
+             "All maps, convolutions, heads and other normalization parameters/statistics are frozen. No BN reset, gradients, or labels used to construct coefficients.",
+             "Diagonal correction changes only gamma/beta; full transport replaces this evaluation BN with a fixed 1x1 affine operator.",
+             "Tiny integration metrics are execution checks only." if check_only else "First pair; full validation; all four C4 actions. No performance improvement is assumed.", ""]
+    for mode in NORM_VARIANTS:
+        lines += [f"## {mode}", "", "| Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |",
+                  "|---|---:|---:|---:|---:|---:|---:|"]
+        display_rows = [r for r in old_rows if r["shared_blocks"] is None] if not check_only else []
+        display_rows += [r for r in rows if r["normalization_variant"] == mode and r["method"] != "regular_equal"]
+        for r in display_rows:
+            a = f"{100*r['task_a_accuracy']:.2f}" + ("*" if r["method"] == "model_b" else "")
+            b = f"{100*r['task_b_accuracy']:.2f}" + ("*" if r["method"] == "model_a" else "")
+            lines.append(f"| {BENCHMARK_NAMES[r['method']]} | {r['inference_flops']['total']/1e9:.3f} | {100*r['joint_accuracy']:.2f} | {a} | {b} | {100*r['mean_task_accuracy']:.2f} | {r['mean_invariance_error']:.2e} |")
+        lines.append("")
+    lines += ["Source starred zeros indicate an absent other-task head. Equal-mean ablations and block-six component errors are saved separately in JSON.", ""]
+    (output / "report.md").write_text("\n".join(lines))
+
+
 def summarize_benchmark(config, directories, output):
     """Require the complete prescribed cohort; report paired means/sample SD."""
     import statistics
@@ -1958,7 +2201,7 @@ def summarize_benchmark(config, directories, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "localize"))
+    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "localize", "normalization"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -1970,6 +2213,12 @@ def main():
     parser.add_argument("--evaluation-split", choices=("validation", "test"), default="validation")
     parser.add_argument("--input-dirs", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.command == "normalization":
+        if args.reference_dir is None:
+            parser.error("normalization requires the completed localization reference")
+        normalization_study(load_config(args.config), args.source_dir, args.output_dir, args.data_root,
+                            torch.device(args.device), args.reference_dir, args.replicate, args.check_only)
+        return
     if args.command == "localize":
         if args.reference_dir is None:
             parser.error("localize requires the completed frozen benchmark reference")

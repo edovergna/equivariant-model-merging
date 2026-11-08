@@ -47,6 +47,13 @@ from experiments.mnist.residual_merging import (
     tensor_block_trace,
     component_reconstruction,
     localize_study,
+    FixedAffineNorm,
+    bn_evaluation_affine,
+    transported_bn_affine,
+    set_bn_evaluation_affine,
+    correct_block6_bn1,
+    normalization_study,
+    orbit_norm,
 )
 from experiments.mnist.zipit import recalibrate_batch_norm
 from experiments.mnist.study import canonical_state
@@ -115,9 +122,13 @@ class ResidualMergingTests(unittest.TestCase):
             with patch("experiments.mnist.residual_merging.inputs", return_value=supplied):
                 benchmark_study(config, root, root/"validation", root, torch.device("cpu"))
                 localize_study(config, root, root/"localize", root, torch.device("cpu"), root/"validation")
+                normalization_study(config, root, root/"normalization", root, torch.device("cpu"), root/"localize")
                 with patch("experiments.mnist.data.test_data", return_value=data):
                     benchmark_study(config, root, root/"test", root, torch.device("cpu"),
                                     evaluation_split="test", reference=root/"validation")
+            corrected = json.loads((root/"normalization/complete.json").read_text())
+            self.assertTrue(corrected["non_target_state_exact"])
+            self.assertEqual(corrected["rows"],12)
             localized = json.loads((root/"localize/complete.json").read_text())
             self.assertTrue(localized["maps_frozen"])
             self.assertEqual(localized["rows"],26)
@@ -143,6 +154,79 @@ class ResidualMergingTests(unittest.TestCase):
                 summarize_benchmark(config,[],root/"missing")
             with self.assertRaisesRegex(ValueError,"completed validation"):
                 benchmark_study(config,root,root/"badtest",root,torch.device("cpu"),evaluation_split="test")
+
+    def test_bn_affine_corrections_preserve_moments_and_group_action(self):
+        from experiments.mnist.orbit_merging import fit_equivariant_decoder
+        torch.manual_seed(20261108)
+        banks = [nn.BatchNorm2d(4).eval() for _ in range(2)]
+        with torch.no_grad():
+            for i, bank in enumerate(banks):
+                bank.weight.fill_(.7+.7*i)
+                bank.bias.fill_(-.3+.5*i)
+                bank.running_mean.fill_(.2-i)
+                bank.running_var.fill_(.4+1.7*i)
+        values = torch.randn(64,8).double() @ torch.randn(8,8).double()
+        record = dict(sum=values.sum(0), product=values.T@values, count=64)
+        reference = control_maps(4,interfaces=1)[0]
+        fitted = fit_equivariant_decoder(record,reference,"C4",1.,1e-4)
+        actions = regular_actions(4)
+        matrix,bias,audit = transported_bn_affine(banks,fitted,actions)
+        source_a,source_b = zip(*(bn_evaluation_affine(bank) for bank in banks))
+        m,u=fitted.merge.double(),fitted.unmerge.double()
+        torch.testing.assert_close(matrix.double(),(m*torch.cat(source_a)[None,:])@u,atol=2e-6,rtol=2e-6)
+        torch.testing.assert_close(bias.double(),m@torch.cat(source_b),atol=2e-6,rtol=2e-6)
+        full=FixedAffineNorm(matrix,bias).eval()
+        current=orbit_norm(nn.BatchNorm2d(4)).eval()
+        with torch.no_grad():
+            current.banks['4'].running_mean.fill_(.8)
+            current.banks['4'].running_var.fill_(1.7)
+        before={k:v.clone() for k,v in current.state_dict().items()}
+        set_bn_evaluation_affine(current,matrix.diag(),bias)
+        for key,value in before.items():
+            if not key.endswith(('.weight','.bias')):
+                torch.testing.assert_close(current.state_dict()[key],value,atol=0,rtol=0)
+        image=torch.randn(3,4,9,9)
+        with torch.no_grad():
+            torch.testing.assert_close(current(image),torch.einsum('c,bchw->bchw',matrix.diag(),image)+bias[None,:,None,None])
+            torch.testing.assert_close(full(image),torch.einsum('ij,bjhw->bihw',matrix,image)+bias[None,:,None,None])
+            for action in actions:
+                for model in (current,full):
+                    torch.testing.assert_close(model(torch.einsum('ij,bjhw->bihw',action,image)),
+                                               torch.einsum('ij,bjhw->bihw',action,model(image)),atol=2e-5,rtol=2e-5)
+        # Mean/copy supports yield diagonal transport, including unequal cluster sizes.
+        u0=torch.tensor([[1.,0.],[1.,0.],[0.,1.],[0.,1.],[1.,0.],[0.,1.],[0.,1.],[0.,1.]])
+        mapping=ZipMap((u0/u0.sum(0)).T,u0,{})
+        diagonal,offset,_=transported_bn_affine(banks,mapping)
+        torch.testing.assert_close(diagonal,torch.diag(diagonal.diag()),atol=0,rtol=0)
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint=Path(directory)/'affine.pt'
+            save_checkpoint(checkpoint,full,{})
+            restored=FixedAffineNorm(torch.zeros_like(matrix),torch.zeros_like(bias))
+            restored.load_state_dict(torch.load(checkpoint,weights_only=True)['state_dict'],strict=True)
+            torch.testing.assert_close(restored(image),full(image),atol=0,rtol=0)
+
+    def test_bn_interventions_recover_uncompressed_and_duplicate_sources(self):
+        sources=copy.deepcopy(self.sources)
+        with torch.no_grad():
+            for index,source in enumerate(sources):
+                bank=source.blocks[5].bn1.banks['4']
+                bank.weight.fill_(.7+index)
+                bank.bias.fill_(.2-index)
+                bank.running_mean.fill_(.4-index)
+                bank.running_var.fill_(.3+index)
+        for pair,uncompressed in ((sources,True),([sources[0],sources[0]],False)):
+            maps=backbone_control_maps(pair[0],uncompressed)
+            actions=[quotient_actions(m.unmerge,'C4') for m in maps]
+            for mode in ('transported_diagonal','transported_full'):
+                model=ResidualBackboneMerge(pair,maps,actions).eval()
+                state={k:v.clone() for k,v in model.state_dict().items()}
+                correct_block6_bn1(model,pair,maps[2],mode,actions[2])
+                for key,value in state.items():
+                    if not key.startswith('blocks.5.bn1.'):
+                        torch.testing.assert_close(model.state_dict()[key],value,atol=0,rtol=0)
+                with torch.no_grad():
+                    for _,action in symmetry_actions('C4'):
+                        torch.testing.assert_close(model(action(self.images[:2])),torch.cat([s(action(self.images[:2])) for s in pair],1),atol=5e-5,rtol=5e-4)
 
     def test_stage_prefixes_recover_sources_at_projection_boundaries_and_final_norm(self):
         checks = stage_prefix_checks(self.sources,self.images[:2])
