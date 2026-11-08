@@ -36,7 +36,11 @@ The next authorized control selectively recalibrates block-six BN2 and final
 BN moments, sequentially on training images/four rotations, for every saved
 condition and matched baseline. Learned coefficients and upstream state stay
 fixed. [Protocol](docs/cifar10-residual.md#selective-downstream-calibration).
-Submitted gate/full jobs **29000062/29000063**; results pending.
+Gate/full jobs **29000062/29000063** completed: full transport plus selective
+calibration raises regular-full Avg to **53.02%**, versus **43.56%** for the
+matched recalibrated baseline; invariance **1.19e-12**. Plain/fitted scalar
+controls with that same correction score **57.88/70.78%**. One validation
+pair; all twelve rows and frozen-state checks independently verify.
 
 The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
 each. Unmerged task-aware validation means are **97.96% on MNIST** and

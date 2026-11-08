@@ -43,6 +43,36 @@ original source baselines. Existing raw scientific artifacts remain intact.
 | 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | First pair depth comparison complete: regular full Avg 91.92/90.28/43.58%, scalar 89.93/87.08/58.67%, fitted scalar 92.13/90.98/69.34%; equivariance retained; second pair training launched |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## CIFAR-10: downstream calibration result
+
+Completed 2026-11-08: gate **29000062**, full **29000063**, both 0:0
+(0:38/0:48). Selective downstream recalibration makes the fixed BN1
+correction useful on this first pair. All twelve conditions verify:
+
+| Method | Recalibrated baseline Avg / Joint (%) | Diagonal + recalibration Avg / Joint (%) | Full affine + recalibration Avg / Joint (%) |
+|---|---:|---:|---:|
+| ZipIt | 58.77 / 36.94 | 57.88 / 36.01 | 57.88 / 36.01 |
+| ZipIt + reconstruction fit | 69.23 / 46.01 | 70.74 / 46.03 | 70.78 / 46.37 |
+| Regular equal mean (ablation) | 45.90 / 26.20 | 48.70 / 28.34 | 48.70 / 28.34 |
+| Equivariant ZipIt | 43.56 / 25.74 | 52.70 / 32.54 | 53.02 / 33.92 |
+
+Regular full-affine gains **9.46 percentage points Avg and 8.18 Joint**
+over its identically recalibrated baseline; invariance **1.19e-12**.
+Recalibration alone barely changes the original regular baseline
+(43.58→43.56%), but changes the fixed full-affine correction from
+37.16→53.02%. This supports the *combination* of coefficient transport
+and downstream distribution adaptation; neither alone recovered performance.
+It does not identify BN2 versus final BN as the cause, resolve the remaining
+scalar gap, or establish seed generality. One pair, fully shared network,
+5,000 validation images/four actions; test untouched.
+
+All twelve saved-score rows independently reproduce metrics. Parent/source/
+implementation hashes, maps, all affine targets, 5,440,772 frozen tensor
+entries, 72 allowed statistics tensors, calibration counts, 108 component
+rows, two copy-map equivalences and FLOPs verify. No new forward pass or
+jobs during this check. Requested five-row tables and `verification.json`:
+`results/stage3/residual_cifar10_c4/downstream_20261108T163125Z/seed_0/`.
+
 ## CIFAR-10: normalization transport intervention
 
 Completed 2026-11-08: GPU gate **28997522** and full comparison **28997523**
@@ -87,7 +117,7 @@ success; tag `20261108T163125Z`, implementation `e0258ea`. All 29 residual
 tests pass, including the final integration replay. One A100 at a time,
 20/30-minute limits. Receipt:
 `results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.json`.
-Results are pending; no performance claim for selective recalibration yet.
+Both completed; see the downstream-calibration result above.
 All twelve prediction rows independently verify on 5,000 examples/four
 actions, source hashes/maps match, four baselines reproduce, eight affine
 targets and two copy-map equivalences pass. 5,405,948 frozen-state entries

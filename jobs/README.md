@@ -314,7 +314,10 @@ identical estimator; affine coefficients, heads, maps, earlier statistics
 and convolution weights stay fixed. No fitting or test evaluation. The
 full job depends on successful GPU integration; no automatic follow-ups.
 Submitted: gate `29000062`, full `29000063` after gate success, tag
-`20261108T163125Z`. One A100 at a time; 20/30-minute limits. Results pending.
+`20261108T163125Z`. One A100 at a time; 20/30-minute limits.
+Both completed 0:0 (0:38/0:48). Regular-full Avg is 43.56% baseline versus
+52.70/53.02% diagonal/full transport, all with matched recalibration;
+symmetry retained. All twelve rows independently verify; no follow-up jobs.
 Receipt: `results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.json`.
 
 ## Separate-task small CNN

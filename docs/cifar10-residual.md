@@ -476,7 +476,56 @@ warning. Receipt, exact commands and source/condition/code hashes:
 `results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.json`.
 Full output:
 `results/stage3/residual_cifar10_c4/downstream_20261108T163125Z/seed_0/`.
-Results pending; this submission makes no predictive improvement claim.
+Both jobs completed 0:0 (gate 0:38, full 0:48). First-pair full validation
+over four C4 actions:
+
+| Method | Recalibrated baseline Avg / Joint (%) | Diagonal + recalibration Avg / Joint (%) | Full affine + recalibration Avg / Joint (%) |
+|---|---:|---:|---:|
+| ZipIt | 58.77 / 36.94 | 57.88 / 36.01 | 57.88 / 36.01 |
+| ZipIt + reconstruction fit | 69.23 / 46.01 | 70.74 / 46.03 | 70.78 / 46.37 |
+| Regular equal mean (ablation) | 45.90 / 26.20 | 48.70 / 28.34 | 48.70 / 28.34 |
+| Equivariant ZipIt | 43.56 / 25.74 | 52.70 / 32.54 | 53.02 / 33.92 |
+
+Full-affine transport plus downstream calibration, with original sources:
+
+| Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |
+|---|---:|---:|---:|---:|---:|---:|
+| Model A | 0.173 | 45.66 | 91.32 | 0.00* | 45.66 | 2.71e-13 |
+| Model B | 0.173 | 47.48 | 0.00* | 94.96 | 47.48 | 1.89e-13 |
+| ZipIt | 0.180 | 36.01 | 51.56 | 64.21 | 57.88 | 3.25e-01 |
+| ZipIt + reconstruction fit | 0.180 | 46.37 | 66.62 | 74.94 | 70.78 | 1.77e-01 |
+| Equivariant ZipIt | 0.180 | 33.92 | 54.60 | 51.44 | 53.02 | 1.19e-12 |
+
+Starred zeros mean absent other-task heads. The same full-affine/downstream
+procedure is applied to all three merged rows. Full affine costs 180,143,760
+FLOPs; baseline/diagonal costs 178,650,768. These counts exclude pointwise
+operations and are not latency measurements.
+
+Regular full gains **9.46 pp task Avg / 8.18 pp Joint** over the matched
+recalibrated baseline. Its full-affine condition rises **37.16→53.02%**
+when downstream moments are adapted, while baseline recalibration alone
+changes **43.58→43.56%**. Thus the previously negative correction becomes
+useful in combination with downstream calibration. Scalar controls still
+perform better, and this is one development-validation source pair. The
+two downstream sites were updated together; the experiment does not isolate
+their individual contributions. No conclusion about other seeds or test
+performance follows.
+
+Feature MSE is still not a predictive proxy: regular full's source-forced
+block-output error improves 0.594→0.581 with downstream recalibration, while
+the propagated error worsens 0.800→0.857, despite the classification gain.
+BN1/source-forced error stays 0.273 because its coefficients and inputs
+are fixed. This prevents attributing the accuracy recovery to uniform
+feature reconstruction improvement.
+
+Independent saved-artifact audit passes all twelve prediction rows (5,000
+images, four actions, 500 examples per class), source/parent/implementation
+hashes, map identity, unchanged affine targets, 5,440,772 frozen tensor
+entries and 72 allowed statistics tensors. Calibration counters and pooled
+sample counts match 4,096 images/four actions at both sites. All 108 component
+ratios, two copy-map equivalences, structured symmetry checks and FLOPs
+verify. No fresh forward pass, test evaluation or new jobs during this check.
+See the full run's `verification.json` and `report.md`.
 
 ### Reporting convention
 
