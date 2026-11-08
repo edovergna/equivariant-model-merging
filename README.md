@@ -26,6 +26,12 @@ block 6 (67.08→43.22%). Keeping separate final BN/ReLU gives 43.22% versus
 43.58% shared, so final-readout sharing does not explain the collapse.
 Source-forced feature diagnostics point to block 6 first BN/ReLU as a local
 mismatch to investigate; causal repair remains untested.
+The isolated BN1 intervention has now completed (`28997522/28997523`):
+diagonal/full affine transport improves local feature reconstruction but
+reduces regular-full task mean from **43.58% to 37.90/37.16%**. Both scalar
+controls also worsen. Thus this is not a standalone accuracy fix; downstream
+adaptation and nonlinear compatibility remain open. All frozen-state,
+affine-target, prediction and symmetry checks pass.
 
 The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
 each. Unmerged task-aware validation means are **97.96% on MNIST** and

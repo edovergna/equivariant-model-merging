@@ -306,6 +306,45 @@ separately), with raw energies/counts and all three error definitions.
 
 ### Normalization intervention
 
+Completed first-pair result: jobs `28997522`/`28997523` both completed 0:0
+(0:37/0:34). Neither correction recovers predictive performance:
+
+| Method | Baseline Avg / Joint (%) | Diagonal Avg / Joint (%) | Full affine Avg / Joint (%) |
+|---|---:|---:|---:|
+| ZipIt | 58.67 / 36.91 | 44.22 / 26.12 | 44.22 / 26.12 |
+| ZipIt + reconstruction fit | 69.34 / 46.04 | 61.97 / 38.10 | 63.04 / 38.80 |
+| Regular equal mean | 45.88 / 26.20 | 31.30 / 12.98 | 31.30 / 12.98 |
+| Equivariant ZipIt | 43.58 / 25.66 | 37.90 / 22.24 | 37.16 / 22.62 |
+
+The expected affine targets are implemented and all non-target state is
+unchanged. Regular symmetry remains numerical. Feature approximation does
+improve, including at the actual propagated block output:
+
+| Regular-full feature error | Baseline | Diagonal | Full affine |
+|---|---:|---:|---:|
+| BN1, source-forced | 2.053 | 0.280 | 0.273 |
+| First ReLU, source-forced | 3.772 | 1.372 | 1.315 |
+| Block output, source-forced | 0.784 | 0.603 | 0.594 |
+| Block output, propagated | 0.955 | 0.807 | 0.800 |
+
+These are source-reconstruction SSE/source feature energy on 128 training
+images/four actions; task accuracies use 5,000 validation images. Better
+reconstruction of these features is insufficient to recover classification.
+Do not describe the coefficient audit as proving the source of the accuracy
+gap or T=M D U as an exact predictive correction under compression. This
+single-site intervention leaves downstream normalization calibrated to the
+previous network. A matched selective downstream-statistics reset is a
+possible next control, and ReLU/map compatibility remains unresolved.
+
+Independent artifact verification passes twelve prediction rows, four
+baseline reproductions, eight affine targets, two copy-map equivalences,
+5,405,948 unchanged tensor entries and 108 component-error rows. Source hashes
+and frozen maps match. Full affine adds 1,492,992 FLOPs (180,143,760 total),
+while diagonal stays at baseline 178,650,768. Source rows are unchanged.
+All requested five-row tables and diagnostic files are in
+`results/stage3/residual_cifar10_c4/normalization_20261108T140034Z/seed_0/`.
+No test evaluation or follow-up job submission during this check.
+
 Authorized 2026-11-08. The `normalization` command targets **block 6 first BN**
 in each saved fully shared candidate from the first-pair benchmark. It uses
 the completed localization reference to verify source hashes, config,

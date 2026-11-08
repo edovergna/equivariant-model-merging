@@ -300,6 +300,10 @@ no BN reset or source/head training. Full affine FLOPs are counted. These
 stages do not submit follow-ups themselves.
 Submitted 2026-11-08: gate `28997522`, full comparison `28997523` after
 success; tag `20261108T140034Z`, one A100 at a time for the chain.
+Both completed 0:0 (0:37/0:34). Diagonal/full BN1 transport improves feature
+reconstruction but worsens accuracy for all methods; regular-full Avg
+43.58→37.90/37.16%. Baselines, frozen state and symmetry verify. No further
+job submitted during the results check; see the CIFAR protocol for all tables.
 
 ## Separate-task small CNN
 

@@ -45,6 +45,45 @@ original source baselines. Existing raw scientific artifacts remain intact.
 
 ## CIFAR-10: normalization transport intervention
 
+Completed 2026-11-08: GPU gate **28997522** and full comparison **28997523**
+both 0:0 (0:37/0:34). The intervention **does not recover accuracy** on this
+first pair; every method's task mean worsens. Full validation/four C4 actions:
+
+| Method | Baseline Avg / Joint (%) | Diagonal transport Avg / Joint (%) | Full transport Avg / Joint (%) |
+|---|---:|---:|---:|
+| Plain ZipIt | 58.67 / 36.91 | 44.22 / 26.12 | 44.22 / 26.12 |
+| Fitted scalar ZipIt | 69.34 / 46.04 | 61.97 / 38.10 | 63.04 / 38.80 |
+| Regular equal mean | 45.88 / 26.20 | 31.30 / 12.98 | 31.30 / 12.98 |
+| Equivariant ZipIt (regular full) | 43.58 / 25.66 | 37.90 / 22.24 | 37.16 / 22.62 |
+
+Regular invariance remains numerical (1.53e-12 baseline, 6.68e-13 diagonal,
+6.27e-13 full). Baseline/diagonal cost is 178,650,768 FLOPs; full affine costs
+180,143,760, with its explicit 1x1 operation counted.
+
+The affine coefficients reach their prescribed targets and local feature
+reconstruction improves strongly. For regular full, source-forced BN1 MSE
+falls **2.053→0.280/0.273**, first-ReLU MSE **3.772→1.372/1.315**, and
+block-output MSE **0.784→0.603/0.594**. Propagated block-output MSE also
+improves **0.955→0.807/0.800**. This rejects the coefficient discrepancy as
+a sufficient explanation or standalone accuracy fix: closer source features
+under this metric do not automatically yield a better classifier. The
+projection-based T=M D U surrogate is not an oracle for predictive quality.
+Downstream BN2/final-BN statistics were deliberately frozen, so distribution
+adaptation and nonlinear compatibility remain separate possibilities; neither
+is established as the cause by this result.
+
+Next suggested controlled test (not submitted): keep the selected correction
+fixed and re-estimate only downstream BN2/final-BN running statistics on the
+same training calibration set; include identically recalibrated baselines.
+Do not select variants or change matching based on test data.
+All twelve prediction rows independently verify on 5,000 examples/four
+actions, source hashes/maps match, four baselines reproduce, eight affine
+targets and two copy-map equivalences pass. 5,405,948 frozen-state entries
+and 108 component-error rows verify. No new inference in the independent
+audit and no new jobs submitted during this check. Full tables/checkpoints/
+diagnostics/`verification.json`:
+`results/stage3/residual_cifar10_c4/normalization_20261108T140034Z/seed_0/`.
+
 On 2026-11-08 the user authorized tackling the measured normalization mismatch.
 Implemented `residual_merging normalization`, a controlled first-pair
 intervention on **block 6 BN1 only** in the existing fully shared models.
