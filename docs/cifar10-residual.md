@@ -422,6 +422,52 @@ accepted with the scheduler's low-budget warning. Receipt:
 Full result path:
 `results/stage3/residual_cifar10_c4/normalization_20261108T140034Z/seed_0/`.
 
+### Selective downstream calibration
+
+Authorized 2026-11-08 after the negative single-site intervention. The next
+test loads all twelve saved conditions from
+`normalization_20261108T140034Z/seed_0` and updates only the running mean,
+variance and batch counter in **block 6 BN2, then final BN**. Each of plain
+ZipIt, fitted scalar, regular equal and regular full has baseline/diagonal/
+full-affine conditions. Baselines receive exactly the same recalibration;
+compare corrections against that matched baseline as well as their own
+frozen-statistics result. Do not infer benefit from only one of these contrasts.
+
+Use the unchanged balanced 4,096 training images, deterministic transforms
+and all four C4 rotations. Keep the entire network in evaluation mode while
+collecting each site's input sums/squares in FP64. Pool images and spatial
+positions, plus orientation coordinates within each regular field for the
+orbit-tied banks. Set the pooled mean and unbiased pooled variance
+`(sum_sq - sum*mean)/(count-1)`; counters record forward calls. Update BN2
+before a second pass estimates final-BN moments on the updated network.
+This differs explicitly from the original simultaneous training-mode BN
+reset, avoiding batch-mode upstream normalization during this intervention.
+The estimator change applies equally to baselines and corrections.
+
+All learned affine coefficients, including the block-six BN1 correction,
+all earlier statistics, maps, convolutions, residual paths and task heads
+stay bitwise fixed. No optimization, rematching, decoder fitting or labels
+enter the moments. Orbit tying and the canonical regular action are retained.
+Test data stays untouched. The full 5,000-image validation/four-action
+comparison reports the requested five-row tables for each condition, the
+equal-mean ablation, before/after accuracy, invariance, actual FLOPs and nine
+block-six feature errors on 128 training images. No accuracy improvement is
+required for a validity pass.
+
+The existing `normalization` command now accepts `--recalibrate-downstream`;
+its reference must then be a completed frozen-statistics normalization study.
+Job stages `check-downstream` and `downstream`, array index zero, use
+`CIFAR_REFERENCE_TAG=20261108T140034Z`. The small GPU gate uses 128 training
+images and 32 validation images, then the full comparison runs only on
+successful gate completion. Jobs never submit additional follow-ups.
+Unit/integration checks cover exact pooled moments, sequential evaluation
+semantics, uneven calibration batches, frozen affine/upstream state, source
+and map identity, strict reload, symmetry and all twelve conditions.
+All 29 residual tests pass; the end-to-end benchmark/localization/correction/
+downstream-calibration integration was also rerun after the final provenance
+checks. Shell syntax and whitespace checks pass. Tiny synthetic scores are
+execution checks only and do not select variants.
+
 ### Reporting convention
 
 Primary tables now have five rows: **Model A, Model B, ZipIt,

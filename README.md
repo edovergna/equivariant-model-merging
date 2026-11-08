@@ -32,6 +32,10 @@ reduces regular-full task mean from **43.58% to 37.90/37.16%**. Both scalar
 controls also worsen. Thus this is not a standalone accuracy fix; downstream
 adaptation and nonlinear compatibility remain open. All frozen-state,
 affine-target, prediction and symmetry checks pass.
+The next authorized control selectively recalibrates block-six BN2 and final
+BN moments, sequentially on training images/four rotations, for every saved
+condition and matched baseline. Learned coefficients and upstream state stay
+fixed. [Protocol](docs/cifar10-residual.md#selective-downstream-calibration).
 
 The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
 each. Unmerged task-aware validation means are **97.96% on MNIST** and

@@ -53,6 +53,7 @@ from experiments.mnist.residual_merging import (
     set_bn_evaluation_affine,
     correct_block6_bn1,
     normalization_study,
+    recalibrate_downstream_norms,
     orbit_norm,
 )
 from experiments.mnist.zipit import recalibrate_batch_norm
@@ -123,12 +124,17 @@ class ResidualMergingTests(unittest.TestCase):
                 benchmark_study(config, root, root/"validation", root, torch.device("cpu"))
                 localize_study(config, root, root/"localize", root, torch.device("cpu"), root/"validation")
                 normalization_study(config, root, root/"normalization", root, torch.device("cpu"), root/"localize")
+                normalization_study(config, root, root/"downstream", root, torch.device("cpu"),
+                                    root/"normalization", recalibrate_downstream=True)
                 with patch("experiments.mnist.data.test_data", return_value=data):
                     benchmark_study(config, root, root/"test", root, torch.device("cpu"),
                                     evaluation_split="test", reference=root/"validation")
             corrected = json.loads((root/"normalization/complete.json").read_text())
             self.assertTrue(corrected["non_target_state_exact"])
             self.assertEqual(corrected["rows"],12)
+            downstream = json.loads((root/"downstream/complete.json").read_text())
+            self.assertTrue(downstream["downstream_statistics_only"])
+            self.assertEqual(downstream["rows"],12)
             localized = json.loads((root/"localize/complete.json").read_text())
             self.assertTrue(localized["maps_frozen"])
             self.assertEqual(localized["rows"],26)
@@ -154,6 +160,46 @@ class ResidualMergingTests(unittest.TestCase):
                 summarize_benchmark(config,[],root/"missing")
             with self.assertRaisesRegex(ValueError,"completed validation"):
                 benchmark_study(config,root,root/"badtest",root,torch.device("cpu"),evaluation_split="test")
+
+    def test_downstream_moments_use_eval_inputs_sequentially_and_freeze_affines(self):
+        class Toy(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.upstream = nn.BatchNorm2d(4)
+                self.blocks = nn.ModuleList([nn.Identity() for _ in range(5)] + [nn.Module()])
+                self.blocks[5].bn2 = orbit_norm(nn.BatchNorm2d(4))
+                self.final_bn = nn.BatchNorm2d(4)
+            def forward(self, images):
+                x = self.upstream(images)
+                return self.final_bn(self.blocks[5].bn2(x).relu())
+        model = Toy().eval()
+        images = torch.arange(5*4*3*3).float().reshape(5,4,3,3)/50 + 2
+        loader = DataLoader(TensorDataset(images, torch.zeros(5)), batch_size=2)
+        before = {key: value.clone() for key,value in model.state_dict().items()}
+        with torch.no_grad():
+            x = model.upstream(images)
+            expected_mean = x.double().mean()
+            # Four rotations repeat the same complete set of scalar values.
+            expected_var = x.double().var(unbiased=False)* (4*x.numel())/(4*x.numel()-1)
+        report = recalibrate_downstream_norms(model,loader,torch.device("cpu"),5)
+        bank = model.blocks[5].bn2.banks['4']
+        torch.testing.assert_close(bank.running_mean,expected_mean.float().reshape(1))
+        torch.testing.assert_close(bank.running_var,expected_var.float().reshape(1))
+        with torch.no_grad():
+            final_inputs = model.blocks[5].bn2(model.upstream(images)).relu().double()
+        count = final_inputs.numel()//4*4
+        torch.testing.assert_close(model.final_bn.running_mean,final_inputs.mean((0,2,3)).float())
+        torch.testing.assert_close(model.final_bn.running_var,
+            (final_inputs.var((0,2,3),unbiased=False)*count/(count-1)).float())
+        for key,value in model.state_dict().items():
+            if not (key.startswith(('blocks.5.bn2.','final_bn.')) and key.endswith(
+                    ('.running_mean','.running_var','.num_batches_tracked'))):
+                torch.testing.assert_close(value,before[key],atol=0,rtol=0)
+        self.assertTrue(all(not m.training for m in model.modules()))
+        self.assertEqual(report['final_bn']['examples'],5)
+        self.assertEqual(report['final_bn']['banks']['']['forward_calls'],12)
+        with self.assertRaisesRegex(ValueError,"found 5"):
+            recalibrate_downstream_norms(model,loader,torch.device("cpu"),6)
 
     def test_bn_affine_corrections_preserve_moments_and_group_action(self):
         from experiments.mnist.orbit_merging import fit_equivariant_decoder

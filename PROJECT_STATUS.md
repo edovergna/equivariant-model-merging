@@ -72,10 +72,16 @@ Downstream BN2/final-BN statistics were deliberately frozen, so distribution
 adaptation and nonlinear compatibility remain separate possibilities; neither
 is established as the cause by this result.
 
-Next suggested controlled test (not submitted): keep the selected correction
-fixed and re-estimate only downstream BN2/final-BN running statistics on the
-same training calibration set; include identically recalibrated baselines.
-Do not select variants or change matching based on test data.
+Next controlled test authorized 2026-11-08: keep each saved correction fixed
+and re-estimate only downstream block-six BN2/final-BN running statistics.
+All twelve conditions include identically recalibrated baselines. Use the
+same 4,096 training images/four C4 actions, sequential pooled FP64 moments
+with modules in evaluation mode; final BN sees the updated BN2. This is an
+explicit alternative statistics estimator, applied equally to every method,
+not the earlier simultaneous training-mode BN reset. Gamma/beta, maps,
+convolutions, heads and every upstream tensor remain exact. No gradients,
+matching, head fitting or test evaluation. See the downstream-calibration
+section of `docs/cifar10-residual.md` for checks and submission status.
 All twelve prediction rows independently verify on 5,000 examples/four
 actions, source hashes/maps match, four baselines reproduce, eight affine
 targets and two copy-map equivalences pass. 5,405,948 frozen-state entries

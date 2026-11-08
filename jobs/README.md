@@ -305,6 +305,15 @@ reconstruction but worsens accuracy for all methods; regular-full Avg
 43.58→37.90/37.16%. Baselines, frozen state and symmetry verify. No further
 job submitted during the results check; see the CIFAR protocol for all tables.
 
+The subsequent authorized control uses `check-downstream` then `downstream`,
+array zero and `CIFAR_REFERENCE_TAG=20261108T140034Z`. It loads the twelve
+saved correction conditions and estimates only block-six BN2/final-BN
+running moments, sequentially in evaluation mode with pooled FP64 moments
+on the same 4,096 training images/four rotations. Baselines receive the
+identical estimator; affine coefficients, heads, maps, earlier statistics
+and convolution weights stay fixed. No fitting or test evaluation. The
+full job depends on successful GPU integration; no automatic follow-ups.
+
 ## Separate-task small CNN
 
 Completed source training array `28821419` and merge job `28821625`. See

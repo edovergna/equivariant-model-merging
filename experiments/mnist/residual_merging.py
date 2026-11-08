@@ -1999,7 +1999,73 @@ def localize_study(config, source, output, root, device, reference, replicate=0,
 NORM_VARIANTS = ("baseline", "transported_diagonal", "transported_full")
 
 
-def normalization_study(config, source, output, root, device, reference, replicate=0, check_only=False):
+@torch.inference_mode()
+def recalibrate_downstream_norms(model, loader, device, max_examples):
+    """Sequential, pooled evaluation-input moments at block-six BN2/final BN.
+
+    All modules remain in evaluation mode. Each site's moments are estimated
+    after the preceding site's update, pooling all images, C4 actions, space
+    and (for OrbitBatchNorm) group coordinates. Use unbiased pooled variance,
+    as in PyTorch running_var; gamma/beta and all upstream state stay fixed.
+    """
+    if max_examples < 2:
+        raise ValueError("At least two calibration images required")
+    model.eval()
+    audit = {}
+    for name in ("blocks.5.bn2", "final_bn"):
+        module = model.get_submodule(name)
+        banks = {key: bank for key, bank in module.named_modules()
+                 if isinstance(bank, nn.modules.batchnorm._BatchNorm)}
+        if not banks:
+            raise ValueError(f"No BatchNorm banks at {name}")
+        moments = {}
+        def capture(key):
+            def hook(bank, arguments):
+                value = arguments[0].double()
+                axes = (0, *range(2, value.ndim))
+                total, square = value.sum(axes), value.square().sum(axes)
+                count = value.numel() // value.shape[1]
+                if key not in moments:
+                    moments[key] = [total, square, count, 1]
+                else:
+                    record = moments[key]
+                    record[0] += total
+                    record[1] += square
+                    record[2] += count
+                    record[3] += 1
+            return hook
+        hooks = [bank.register_forward_pre_hook(capture(key)) for key, bank in banks.items()]
+        seen = 0
+        try:
+            for images, _ in loader:
+                if seen == max_examples:
+                    break
+                images = images[:max_examples-seen].to(device)
+                for turn in range(4):
+                    model(torch.rot90(images, turn, (-2, -1)))
+                seen += len(images)
+        finally:
+            for hook in hooks:
+                hook.remove()
+        if seen != max_examples:
+            raise ValueError(f"Requested {max_examples} calibration images, found {seen}")
+        records = {}
+        for key, bank in banks.items():
+            total, square, count, calls = moments[key]
+            mean = total / count
+            variance = ((square-total*mean)/(count-1)).clamp_min(0)
+            if not torch.isfinite(mean).all() or not torch.isfinite(variance).all():
+                raise AssertionError("Nonfinite calibration moments")
+            bank.running_mean.copy_(mean.to(bank.running_mean))
+            bank.running_var.copy_(variance.to(bank.running_var))
+            bank.num_batches_tracked.fill_(calls)
+            records[key] = dict(elements_per_channel=count, forward_calls=calls)
+        audit[name] = dict(examples=seen, actions=4, banks=records)
+    return audit
+
+
+def normalization_study(config, source, output, root, device, reference, replicate=0, check_only=False,
+                        recalibrate_downstream=False):
     """Correct block-six BN1 only in saved fully shared candidates."""
     if output.exists():
         raise FileExistsError(output)
@@ -2007,6 +2073,14 @@ def normalization_study(config, source, output, root, device, reference, replica
     seed_everything(0)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
+    correction_reference = reference if recalibrate_downstream else None
+    if correction_reference is not None:
+        correction_complete = json.loads((reference / "complete.json").read_text())
+        correction_protocol = json.loads((reference / "protocol.json").read_text())
+        if (not correction_complete["all_passed"] or correction_complete["check_only"]
+                or correction_complete["test_evaluated"] or correction_protocol["bn_recalibrated"]):
+            raise ValueError("Downstream calibration requires the completed frozen-statistics correction")
+        reference = Path(correction_protocol["reference"])
     previous = json.loads((reference / "protocol.json").read_text())
     complete = json.loads((reference / "complete.json").read_text())
     if not complete["all_passed"] or complete["check_only"] or complete["test_evaluated"]:
@@ -2015,25 +2089,40 @@ def normalization_study(config, source, output, root, device, reference, replica
     if (previous["config"] != config or previous["sources"] != source_records
             or previous["calibration_indices"] != indices or previous["replicate"] != replicate):
         raise ValueError("Normalization reference has different sources/config/calibration")
+    if correction_reference is not None:
+        for key in ("config", "sources", "calibration_indices", "replicate"):
+            if correction_protocol[key] != previous[key]:
+                raise ValueError("Correction reference changed source/config/calibration")
     original = Path(previous["reference"])
     frozen = load_orbit_maps(reference / "frozen_maps.pt")
     variants = {method: [ZipMap(m["merge"], m["unmerge"], m["metadata"]) for m in frozen[method]]
                 for method in BENCHMARK_METHODS}
     actions = [quotient_actions(m.unmerge, "C4") for m in variants["regular_equal"]]
     original_maps = load_orbit_maps(original / "block6/maps.pt")
+    correction_maps = load_orbit_maps(correction_reference / "frozen_maps.pt") if correction_reference else None
     for method in BENCHMARK_METHODS:
         for a, b in zip(frozen[method], original_maps[method]):
             for key in ("merge", "unmerge"):
                 torch.testing.assert_close(a[key], b[key], atol=0, rtol=0)
+        if correction_maps is not None:
+            for a, b in zip(frozen[method], correction_maps[method]):
+                for key in ("merge", "unmerge"):
+                    torch.testing.assert_close(a[key], b[key], atol=0, rtol=0)
     output.mkdir(parents=True)
     torch.save(frozen, output / "frozen_maps.pt")
     protocol = dict(config=config, replicate=replicate, sources=source_records, calibration_indices=indices,
                     reference=str(reference.resolve()), original_benchmark=str(original.resolve()),
                     frozen_maps_sha256=checkpoint_sha256(reference / "frozen_maps.pt"),
-                    intervention="blocks.5.bn1 only", methods=list(BENCHMARK_METHODS), variants=list(NORM_VARIANTS),
+                    intervention="fixed BN1 correction plus downstream BN moments" if recalibrate_downstream else "blocks.5.bn1 only",
+                    methods=list(BENCHMARK_METHODS), variants=list(NORM_VARIANTS),
                     shared_blocks=6, readout="original fully shared final BN/ReLU and transported heads",
                     source_training=False, head_refitting=False, maps_refitted=False, matching_repeated=False,
-                    bn_recalibrated=False, downstream_parameters_and_statistics_frozen=True,
+                    bn_recalibrated=recalibrate_downstream,
+                    downstream_parameters_and_statistics_frozen=not recalibrate_downstream,
+                    downstream_statistics_only=recalibrate_downstream,
+                    downstream_sites=["blocks.5.bn2", "final_bn"] if recalibrate_downstream else [],
+                    statistics_rule="sequential eval-input pooled unbiased FP64 moments over training images and C4 actions" if recalibrate_downstream else None,
+                    correction_reference=str(correction_reference.resolve()) if correction_reference else None,
                     coefficient_target="source evaluation BN transported as M D U and M b; diagonal versus full",
                     evaluation_only=True, test_evaluated=False, check_only=check_only,
                     implementation_sha256={str(p.relative_to(ROOT)): checkpoint_sha256(p) for p in (
@@ -2057,6 +2146,12 @@ def normalization_study(config, source, output, root, device, reference, replica
             model.load_state_dict(state, strict=True)
             matrix, bias, audit = correct_block6_bn1(model, sources, variants[method][2], mode,
                                                     actions[2] if structured else None)
+            if correction_reference is not None:
+                saved = torch.load(correction_reference / method / mode / "model.pt", map_location=device,
+                                   weights_only=True)["state_dict"]
+                for key, value in model.state_dict().items():
+                    torch.testing.assert_close(value, saved[key], atol=0, rtol=0)
+                model.load_state_dict(saved, strict=True)
             return model.eval(), matrix, bias, audit
         condition_predictions = {}
         for mode in NORM_VARIANTS:
@@ -2075,6 +2170,18 @@ def normalization_study(config, source, output, root, device, reference, replica
                 if (audit["target_matrix_relative_error"] > 2e-5
                         or audit["target_bias_max_absolute_error"] > 2e-5 + 2e-5*float(bias.abs().max())):
                     raise AssertionError("Normalization correction failed its affine target")
+            calibration = None
+            if recalibrate_downstream:
+                frozen_state = {key: value.clone() for key, value in model.state_dict().items()}
+                calibration = recalibrate_downstream_norms(model, cal, device,
+                    min(128, config["merging"]["recalibration_examples"]) if check_only
+                    else config["merging"]["recalibration_examples"])
+                for key, value in model.state_dict().items():
+                    allowed = key.startswith(("blocks.5.bn2.", "final_bn.")) and key.endswith(
+                        (".running_mean", ".running_var", ".num_batches_tracked"))
+                    if not allowed:
+                        torch.testing.assert_close(value, frozen_state[key], atol=0, rtol=0)
+                checks[f"{method}_{mode}_only_downstream_moments_changed"] = True
             torch.save(dict(matrix=matrix, bias=bias, audit=audit), path / "affine_target.pt")
             save_checkpoint(path / "model.pt", model, dict(method=method, normalization_variant=mode, config=config,
                             reference_checkpoint=str(checkpoint.resolve())))
@@ -2087,7 +2194,7 @@ def normalization_study(config, source, output, root, device, reference, replica
             metrics, predictions = study.evaluate(restored, loader, device)
             if structured and (hidden["relative_rms"] > 2e-5 or metrics["mean_invariance_error"] > 1e-8):
                 raise AssertionError("Normalization intervention broke equivariance")
-            if mode == "baseline":
+            if mode == "baseline" and not recalibrate_downstream:
                 before = torch.load(original / f"block6/{method}_predictions.pt", weights_only=True)
                 n = len(predictions["labels"])
                 torch.testing.assert_close(predictions["labels"], before["labels"][:n], atol=0, rtol=0)
@@ -2103,8 +2210,11 @@ def normalization_study(config, source, output, root, device, reference, replica
                 checks[f"{method}_diagonal_full_equivalent"] = True
             condition_predictions[mode] = predictions["logits"]
             row = dict(method=method, normalization_variant=mode, shared_blocks=6, replicate=replicate,
-                       changed_module="blocks.5.bn1", non_target_state_exact=True, strict_reload_passed=True,
-                       hidden_equivariance=hidden, affine_audit=audit, source_training=False, bn_recalibrated=False,
+                       changed_module="blocks.5.bn2/final_bn running moments" if recalibrate_downstream else "blocks.5.bn1",
+                       non_target_state_exact=True, strict_reload_passed=True,
+                       reference_checkpoint_sha256=checkpoint_sha256(correction_reference / method / mode / "model.pt") if correction_reference else checkpoint_sha256(checkpoint),
+                       hidden_equivariance=hidden, affine_audit=audit, source_training=False,
+                       bn_recalibrated=recalibrate_downstream, downstream_calibration=calibration,
                        artifact_directory=str(path.resolve()), **metrics, **study.resources(restored),
                        inference_flops=inference_flops(restored, images[:1]))
             rows.append(row)
@@ -2116,9 +2226,12 @@ def normalization_study(config, source, output, root, device, reference, replica
             print(f"{method}/{mode}: mean={metrics['mean_task_accuracy']:.2%} joint={metrics['joint_accuracy']:.2%}", flush=True)
     write_json(output / "checks.json", checks)
     write_json(output / "complete.json", dict(all_passed=True, rows=len(rows), check_only=check_only,
-               test_evaluated=False, one_shared_backbone=True, target="blocks.5.bn1 only", non_target_state_exact=True))
+               test_evaluated=False, one_shared_backbone=True,
+               target="blocks.5.bn1 plus downstream running moments" if recalibrate_downstream else "blocks.5.bn1 only",
+               non_target_state_exact=True, downstream_statistics_only=recalibrate_downstream))
     lines = ["# Block-six normalization transport intervention", "",
-             "All maps, convolutions, heads and other normalization parameters/statistics are frozen. No BN reset, gradients, or labels used to construct coefficients.",
+             ("Only block-six BN2 and final-BN running moments recalibrated sequentially on training images/four rotations. Baselines receive the identical procedure. All affine coefficients, maps, convolutions and heads stay fixed."
+              if recalibrate_downstream else "All maps, convolutions, heads and other normalization parameters/statistics are frozen. No BN reset, gradients, or labels used to construct coefficients."),
              "Diagonal correction changes only gamma/beta; full transport replaces this evaluation BN with a fixed 1x1 affine operator.",
              "Tiny integration metrics are execution checks only." if check_only else "First pair; full validation; all four C4 actions. No performance improvement is assumed.", ""]
     for mode in NORM_VARIANTS:
@@ -2131,6 +2244,14 @@ def normalization_study(config, source, output, root, device, reference, replica
             b = f"{100*r['task_b_accuracy']:.2f}" + ("*" if r["method"] == "model_a" else "")
             lines.append(f"| {BENCHMARK_NAMES[r['method']]} | {r['inference_flops']['total']/1e9:.3f} | {100*r['joint_accuracy']:.2f} | {a} | {b} | {100*r['mean_task_accuracy']:.2f} | {r['mean_invariance_error']:.2e} |")
         lines.append("")
+    if correction_reference is not None:
+        before_rows = json.loads((correction_reference / "results.json").read_text())
+        lines += ["## Effect of downstream recalibration", "",
+                  "| Method | Correction | Frozen Avg / Joint (%) | Recalibrated Avg / Joint (%) |", "|---|---|---:|---:|"]
+        for row in rows:
+            before = next(r for r in before_rows if r["method"] == row["method"]
+                          and r["normalization_variant"] == row["normalization_variant"])
+            lines.append(f"| {BENCHMARK_NAMES[row['method']]} | {row['normalization_variant']} | {100*before['mean_task_accuracy']:.2f} / {100*before['joint_accuracy']:.2f} | {100*row['mean_task_accuracy']:.2f} / {100*row['joint_accuracy']:.2f} |")
     lines += ["Source starred zeros indicate an absent other-task head. Equal-mean ablations and block-six component errors are saved separately in JSON.", ""]
     (output / "report.md").write_text("\n".join(lines))
 
@@ -2209,15 +2330,20 @@ def main():
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--reference-dir", type=Path)
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--recalibrate-downstream", action="store_true",
+                        help="normalization only: reference a completed correction and update downstream BN moments")
     parser.add_argument("--replicate", type=int, default=0)
     parser.add_argument("--evaluation-split", choices=("validation", "test"), default="validation")
     parser.add_argument("--input-dirs", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.recalibrate_downstream and args.command != "normalization":
+        parser.error("--recalibrate-downstream requires normalization")
     if args.command == "normalization":
         if args.reference_dir is None:
             parser.error("normalization requires the completed localization reference")
         normalization_study(load_config(args.config), args.source_dir, args.output_dir, args.data_root,
-                            torch.device(args.device), args.reference_dir, args.replicate, args.check_only)
+                            torch.device(args.device), args.reference_dir, args.replicate, args.check_only,
+                            args.recalibrate_downstream)
         return
     if args.command == "localize":
         if args.reference_dir is None:

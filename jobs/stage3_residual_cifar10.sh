@@ -39,7 +39,7 @@ case "${STAGE}" in
             --data-root "${DATA_ROOT}" --output-dir "${RESULT_ROOT}/sources" --device cuda \
             --task "${TASK}" --replicates "${REPLICATE}"
         ;;
-    check-merge|merge|test|check-localize|localize|check-normalization|normalization)
+    check-merge|merge|test|check-localize|localize|check-normalization|normalization|check-downstream|downstream)
         if (( INDEX < 0 || INDEX > 4 )); then echo "Merge requires indices 0..4" >&2; exit 2; fi
         EXTRA=()
         if [[ "${STAGE}" == check-merge ]]; then EXTRA+=(--check-only); fi
@@ -53,6 +53,11 @@ case "${STAGE}" in
             COMMAND=normalization
             EXTRA+=(--reference-dir "${RESULT_ROOT}/localize_${CIFAR_REFERENCE_TAG:?Set the completed localization tag}/seed_${INDEX}")
             if [[ "${STAGE}" == check-normalization ]]; then EXTRA+=(--check-only); fi
+        fi
+        if [[ "${STAGE}" == check-downstream || "${STAGE}" == downstream ]]; then
+            COMMAND=normalization
+            EXTRA+=(--recalibrate-downstream --reference-dir "${RESULT_ROOT}/normalization_${CIFAR_REFERENCE_TAG:?Set the completed correction tag}/seed_${INDEX}")
+            if [[ "${STAGE}" == check-downstream ]]; then EXTRA+=(--check-only); fi
         fi
         if [[ "${STAGE}" == test ]]; then
             EXTRA+=(--evaluation-split test --reference-dir "${RESULT_ROOT}/merge_${CIFAR_REFERENCE_TAG:?Set the completed validation run tag}/seed_${INDEX}")
