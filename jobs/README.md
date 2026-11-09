@@ -322,6 +322,14 @@ Receipt: `results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.j
 
 ## Matched residual matchers: MNIST, Fashion and CIFAR
 
+New-source merging uses `residual_matched.sh` with variant-check,
+variant-study and variant-summary. Indices 0/1 are CLIP pairs 0/1; 2/3
+are wide pairs 0/1. All six depths/four methods; complete-source gates only.
+Queue after training array 29024355 to retain at most two total GPUs.
+One-hour check/two-hour full limits accommodate wider CPU matching.
+Prototype readout and automatic-recovery caveats:
+[variant merging](../docs/cifar10-variant-merging.md).
+
 CIFAR source variants use the existing `stage3_residual_cifar10.sh`:
 `variant-check` and `variant-time` arrays 0–1%2 select CLIP targets/current
 width and ordinary heads/width x2. `variant-train` array 0–7%2 trains four

@@ -52,6 +52,9 @@ tests pass. [Source variant protocol](docs/cifar10-source-variants.md).
 Submitted GPU checks **29024351**, timing **29024354**, then eight-source
 training **29024355** on success; 200 epochs/source, at most two A100s.
 Training/timing results pending.
+The subsequent merge request is implemented for both cohorts at all six
+depths. CLIP sources are complete; wide training is still in progress.
+[Prototype-aware merge protocol](docs/cifar10-variant-merging.md).
 Depth gate/full/summary jobs **29020346/29020347/29020350** are submitted;
 results pending.
 

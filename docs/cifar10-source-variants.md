@@ -72,10 +72,10 @@ task accuracy is measured, not marked as absent-head zero. Save predictions
 and the joint-score definition in `all_tasks_validation*.{json,pt}`.
 Ordinary CE sources retain only their own five-class head, as before.
 
-The existing five-logit merge evaluator is explicitly rejected for text-target
-sources. A prototype-aware embedding/readout adapter must be verified before
-merging these checkpoints; no invalid 512-logit-as-class evaluation is allowed.
-The wide CE sources fit the current six-block merging layout.
+During source preparation the five-logit merge evaluator rejected text-target
+sources. The subsequently authorized [prototype-aware merging adapter](cifar10-variant-merging.md)
+now preserves 512D embedding semantics and scores the fixed prototype bank.
+The wide CE sources fit the existing six-block merging layout.
 
 ## Configs and outputs
 

@@ -388,8 +388,12 @@ def evaluate(model, loader, device, supported=("a", "b"), group_name="C4"):
         targets.append(labels)
     scores, labels = torch.cat(logits), torch.cat(targets)
     probabilities = torch.cat([scores[:, :, :5].softmax(-1), scores[:, :, 5:].softmax(-1)], -1)
-    # Follow the official per-task softmax and +2 convention, including FP32 ties.
-    joint_scores = probabilities + 2
+    # A single shared-prototype output has directly comparable cosine scores.
+    # Retained task-specific suffixes keep the official per-task softmax rule.
+    joint_rule=getattr(model,"joint_score_policy","task_softmax")
+    if joint_rule not in ("task_softmax","shared_prototype_cosine"):
+        raise ValueError("Unknown joint score policy")
+    joint_scores = scores.clone() if joint_rule=="shared_prototype_cosine" else probabilities + 2
     raw = scores.clone()
     tasks, invariant = {}, []
     for index, task in enumerate(TASKS):
@@ -419,6 +423,7 @@ def evaluate(model, loader, device, supported=("a", "b"), group_name="C4"):
         mean_invariance_error=statistics.mean(invariant),
         tasks=tasks,
         examples=len(labels),
+        joint_score_rule=joint_rule,
     )
     return metrics, dict(logits=scores, labels=labels)
 

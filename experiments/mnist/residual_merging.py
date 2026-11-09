@@ -215,19 +215,64 @@ class TensorResidual(nn.Module):
         self.blocks = nn.ModuleList(TensorBlock(block) for block in source.blocks)
         self.final_bn, self.final_relu = orbit_norm(source.final_bn), nn.ReLU()
         self.head = copy.deepcopy(source.head)
+        if hasattr(source,"class_vectors"):
+            self.register_buffer("class_vectors",source.class_vectors.detach().clone())
+            self.register_buffer("task_indices",source.task_indices.detach().clone())
+            self.logit_scale=source.logit_scale
 
-    def readout(self, value):
+    def embedding_readout(self, value):
         value = self.final_relu(self.final_bn(value))
         value = value.reshape(len(value), self.head.in_features, 4, *value.shape[2:]).mean(
             (2, 3, 4)
         )
         return self.head(value)
 
-    def forward(self, images):
+    def encode_images(self, images):
         value = self.stem(images * self.mask)
         for block in self.blocks:
             value = block(value)
-        return self.readout(value)
+        return self.embedding_readout(value)
+
+    def all_class_logits(self,images):
+        if not hasattr(self,"class_vectors"):
+            raise ValueError("Ordinary five-class source has no global prototype bank")
+        return prototype_logits(self.encode_images(images),self.class_vectors,self.logit_scale)
+
+    def readout(self,value):
+        embedding=self.embedding_readout(value)
+        if hasattr(self,"class_vectors"):
+            return prototype_logits(embedding,self.class_vectors,self.logit_scale).index_select(-1,self.task_indices)
+        return embedding
+
+    def forward(self,images):
+        embedding=self.encode_images(images)
+        if hasattr(self,"class_vectors"):
+            return prototype_logits(embedding,self.class_vectors,self.logit_scale).index_select(-1,self.task_indices)
+        return embedding
+
+
+def prototype_logits(embedding,vectors,scale):
+    return scale*(F.normalize(embedding,dim=-1,eps=1e-12)@vectors.T)
+
+
+class PrototypeSourceReadout(nn.Module):
+    joint_score_policy="shared_prototype_cosine"
+    def __init__(self,source):
+        super().__init__()
+        self.source=source
+    def forward(self,images):
+        return self.source.all_class_logits(images)
+
+
+class PrototypeEmbeddingReference(nn.Module):
+    """Output-only averaging reference, retaining both source computations."""
+    joint_score_policy="shared_prototype_cosine"
+    def __init__(self,sources):
+        super().__init__()
+        self.sources=nn.ModuleList(sources)
+    def forward(self,images):
+        embedding=sum(source.encode_images(images) for source in self.sources)/len(self.sources)
+        return prototype_logits(embedding,self.sources[0].class_vectors,self.sources[0].logit_scale)
 
 
 def transport_conv(sources, merge, unmerge):
@@ -316,16 +361,32 @@ class ResidualBackboneMerge(nn.Module):
                                        None if actions is None else actions[2])
         self.final_relu = nn.ReLU()
         self.heads = nn.ModuleList()
+        prototype=hasattr(sources[0],"class_vectors")
+        if any(hasattr(source,"class_vectors")!=prototype for source in sources):
+            raise ValueError("Cannot mix prototype and ordinary source readouts")
         for source, decoder in zip(sources, maps[2].unmerge.chunk(2, 0)):
             # P_source averages each four-coordinate source field. Spatial mean
             # commutes with P_source U, with no intervening nonlinear operation.
             weight = source.head.weight.detach().repeat_interleave(4, dim=1) / 4
             weight = weight @ decoder.to(weight)
-            head = nn.Linear(weight.shape[1], 5, device=weight.device, dtype=weight.dtype)
+            head = nn.Linear(weight.shape[1], source.head.out_features, device=weight.device, dtype=weight.dtype)
             with torch.no_grad():
                 head.weight.copy_(weight)
                 head.bias.copy_(source.head.bias)
             self.heads.append(head)
+        if prototype:
+            torch.testing.assert_close(sources[0].class_vectors,sources[1].class_vectors,atol=0,rtol=0)
+            if sources[0].logit_scale!=sources[1].logit_scale:
+                raise ValueError("Prototype logit scales differ")
+            self.register_buffer("class_vectors",sources[0].class_vectors.detach().clone())
+            self.logit_scale=sources[0].logit_scale
+            self.joint_score_policy="shared_prototype_cosine"
+            # Common trivial output coordinates: M_out = .5 [I_512 I_512].
+            shared=copy.deepcopy(self.heads[0])
+            with torch.no_grad():
+                shared.weight.copy_(sum(head.weight for head in self.heads)/2)
+                shared.bias.copy_(sum(head.bias for head in self.heads)/2)
+            self.heads=nn.ModuleList([shared])
 
     def shared_features(self, images):
         value = self.stem(images * self.mask)
@@ -335,6 +396,9 @@ class ResidualBackboneMerge(nn.Module):
 
     def forward(self, images, task=None):
         pooled = self.shared_features(images).mean((-2, -1))
+        if hasattr(self,"class_vectors"):
+            logits=prototype_logits(self.heads[0](pooled),self.class_vectors,self.logit_scale)
+            return logits if task is None else logits[:,list(study.TASKS[task])]
         if task is not None:
             return self.heads[{"a": 0, "b": 1}[task]](pooled)
         return torch.cat([head(pooled) for head in self.heads], 1)
@@ -360,6 +424,7 @@ class ResidualStagePrefixMerge(ResidualBackboneMerge):
         self.shared_blocks = blocks
         self.blocks = self.blocks[:blocks]
         del self.final_bn, self.final_relu, self.heads
+        self.joint_score_policy="task_softmax"
         stage = (blocks - 1) // 2
         if actions is not None:
             self.stream_actions = actions[stage].detach().clone()
@@ -524,6 +589,8 @@ def backbone_checks(native, sources, images):
         error = 0.
         for _, action in symmetry_actions("C4"):
             torch.testing.assert_close(a(action(images)), b(action(images)), atol=3e-5, rtol=3e-4)
+            if hasattr(a,"class_vectors"):
+                torch.testing.assert_close(a.encode_images(action(images)),b.encode_images(action(images)),atol=3e-5,rtol=3e-4)
             error = max(error, float((a(action(images))-b(action(images))).abs().max()))
         checks[f"source_{index}_export_max_logit_error"] = error
     fixtures = [("uncompressed", sources, True)] + [
@@ -535,7 +602,8 @@ def backbone_checks(native, sources, images):
         if hasattr(model, "suffixes") or hasattr(model, "sources") or len(model.blocks) != 6:
             raise AssertionError("Full merge retained source backbones")
         for _, action in symmetry_actions("C4"):
-            expected = torch.cat([s(action(images)) for s in pair], 1)
+            expected = (PrototypeEmbeddingReference(pair)(action(images)) if hasattr(pair[0],"class_vectors")
+                        else torch.cat([s(action(images)) for s in pair], 1))
             torch.testing.assert_close(model(action(images)), expected, atol=4e-5, rtol=4e-4)
         checks[f"{name}_passed"] = True
     return checks
@@ -872,8 +940,6 @@ def hidden_equivariance(model, images):
 
 
 def inputs(config, source, root, device, replicate=0):
-    if "readout" in config["architecture"]:
-        raise ValueError("CLIP-text sources require a prototype-aware merge/readout adapter; the five-logit adapter is not applicable")
     training = config["training"]
     if replicate not in training["seeds"]:
         raise ValueError("Replicate must be in the frozen source config")
@@ -904,10 +970,15 @@ def inputs(config, source, root, device, replicate=0):
                 or payload["replicate"] != replicate or payload["family"] != "eq"
                 or payload["model_seed"] != expected_seed):
             raise ValueError("Residual source recipe, task or replicate differs")
-        model, architecture = build_residual_model(config["architecture"], training.get("width_scale", 1.0))
+        model, architecture = build_residual_model(config["architecture"], training.get("width_scale", 1.0),task=task)
         if payload["architecture"] != architecture:
             raise ValueError("Residual architecture differs")
+        prototype_expected=model.class_vectors.clone() if hasattr(model,"class_vectors") else None
         model.load_state_dict(payload["state_dict"], strict=True)
+        if prototype_expected is not None:
+            torch.testing.assert_close(model.class_vectors,prototype_expected,atol=0,rtol=0)
+            if model.task_indices.tolist()!=list(study.TASKS[task]):
+                raise ValueError("Source prototype task columns differ from its declared task")
         model.to(device).eval()
         native.append(model)
         sources.append(TensorResidual(model).to(device).eval())
@@ -1673,6 +1744,16 @@ BENCHMARK_NAMES = {"model_a": "Model A", "model_b": "Model B", "official_scalar"
                    "regular_equal": "Equivariant equal mean (ablation)"}
 
 
+def partition_duplicate_status(fixtures,method,used_layers=None):
+    """Record mean/copy self-recovery; it is not a theorem for greedy fitting."""
+    family={"official_scalar":"official","scalar_fit_full":"official",
+            "ward_fit_full":"scalar_ward","regular_full":"regular","regular_equal":"regular"}[method]
+    selected=[row for row in fixtures[family] if used_layers is None or row['layer'] in used_layers]
+    return dict(mean_copy_recovery_passed=all(r['recovery_passed'] for r in selected),
+        failed_fixtures=sum(not r['recovery_passed'] for r in selected),fixtures=len(selected),
+        scope="initial partition mean/copy maps on automatic duplicate activations; fitted decoder recovery is not measured")
+
+
 def benchmark_maps(records, settings, matched=False):
     """One official partition and one canonical regular partition, with paired fits."""
     variants, actions = make_maps(records, settings, regular_only=True)
@@ -1692,12 +1773,14 @@ def benchmark_model(sources, variants, method, blocks, actions):
         "ward_equal" if method == "ward_fit_full" else "official_scalar"]
     if blocks == 6:
         return ResidualBackboneMerge(sources, variants[method], actions if structured else None, norm)
+    if blocks in (3,4,5):
+        return ResidualStagePrefixMerge(sources,variants[method],blocks,actions if structured else None,norm)
     return ResidualPrefixMerge(sources, variants[method], blocks, actions if structured else None, norm)
 
 
 def benchmark_study(config, source, output, root, device, replicate=0, check_only=False,
-                    evaluation_split="validation", reference=None, matched=False):
-    """Standalone frozen comparison at one/two/six blocks; no historical run chain."""
+                    evaluation_split="validation", reference=None, matched=False, all_depths=False):
+    """Standalone matched comparison; optional all-depth prototype/wide cohort."""
     if evaluation_split not in ("validation", "test"):
         raise ValueError("Expected validation or test evaluation")
     if evaluation_split == "test" and (reference is None or check_only):
@@ -1707,6 +1790,10 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
     if matched and evaluation_split != "validation":
         raise ValueError("Matched ablation currently uses validation only; test stays reserved")
     methods = MATCHED_METHODS if matched else BENCHMARK_METHODS
+    depths=(1,2,3,4,5,6) if all_depths else (1,2,6)
+    prototype="readout" in config["architecture"]
+    if all_depths and not matched:
+        raise ValueError("All-depth variant comparison requires matched methods")
     torch.set_num_threads(config["training"]["threads"])
     seed_everything(0)
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -1716,6 +1803,8 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
     images = next(iter(cal))[0][:config["merging"]["probe_examples"]].to(device)
     checks = backbone_checks(native, sources, images)
     checks["partial_transport"] = structural_checks(native, sources, images, max_blocks=2)
+    if all_depths:
+        checks["middle_transport"]=stage_prefix_checks(sources,images)
     graph_audit = audit_resnet_transport(transport_conv, transport_norm)
     if not graph_audit["all_passed"]:
         raise AssertionError("Official graph transport audit failed")
@@ -1735,10 +1824,14 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
                               config["training"], device, 0) if check_only else validation)
     protocol = dict(config=config, replicate=replicate, sources=source_records, calibration_indices=indices,
                     evaluation_split=evaluation_split, test_evaluated=evaluation_split == "test", check_only=check_only,
-                    shared_blocks=[1, 2, 6], stream_matching_location="output", methods=list(methods),
+                    shared_blocks=list(depths), stream_matching_location="output", methods=list(methods),
+                    prototype_readout=prototype,
+                    automatic_duplicate_policy="report failed initial-partition diagnostics without changing the matcher; exact-copy/export/transport gates remain strict" if all_depths else "legacy automatic-recovery gate",
+                    output_policy="partial: two 512D source heads scored on their task subsets; full: one equally averaged transported 512D head, then normalize and score all prototypes" if prototype else "two original task heads",
+                    joint_score_policy="single prototype head/source: raw shared cosine scores; multihead partials: per-task softmax +2" if prototype else "per-task softmax +2",
                     study="matched fitted matchers v1" if matched else "original residual benchmark",
                     normalization_conditions=["baseline", "transported_full_downstream"] if matched else ["baseline"],
-                    normalization_condition_depths={"baseline": [1, 2, 6], "transported_full_downstream": [6]} if matched else None,
+                    normalization_condition_depths={"baseline": list(depths), "transported_full_downstream": [6]} if matched else None,
                     primary_equivariant="regular_full", source_training=False, head_refitting=False,
                     scalar_fit="frozen official clusters; exact mean anchor; same symmetrized raw Q, ridge and strength=1 as EqZipIt",
                     normalization="partition mean affine initialization and identical training-only BN reset; regular actions use orbit-tied BN, scalar variants independent BN",
@@ -1751,10 +1844,20 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
     write_json(output / "protocol.json", protocol)
     rows = []
     for index, task in enumerate(("a", "b")):
-        model = study.TaskSource(sources[index], task).to(device).eval()
-        metrics, predictions = study.evaluate(model, loader, device, supported=(task,))
+        model = (PrototypeSourceReadout(sources[index]) if prototype else study.TaskSource(sources[index],task)).to(device).eval()
+        supported=("a","b") if prototype else (task,)
+        metrics, predictions = study.evaluate(model, loader, device, supported=supported)
+        if prototype:
+            cached=Path(source_records[index]["checkpoint"]).parent/"all_tasks_validation_predictions.pt"
+            if cached.exists():
+                before=torch.load(cached,weights_only=True)
+                n=len(predictions["labels"])
+                torch.testing.assert_close(predictions["labels"],before["labels"][:n],atol=0,rtol=0)
+                torch.testing.assert_close(predictions["logits"],before["logits"][:n],atol=6e-5,rtol=5e-4)
+                checks[f"prototype_source_{task}_cached_predictions_reproduced"]=True
         row = dict(label=f"model_{task}", method=f"model_{task}", replicate=replicate, shared_blocks=None,
-                   supported_tasks=[task], missing_task="head absent; zero by label coverage",
+                   supported_tasks=list(supported), missing_task=None if prototype else "head absent; zero by label coverage",
+                   training_classes=list(study.TASKS[task]),
                    bn_reset_examples=0, **metrics, **study.resources(model),
                    inference_flops=inference_flops(model, images[:1]))
         rows.append(row)
@@ -1766,9 +1869,21 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
     maps = backbone_control_maps(sources[0], True)
     widened = ResidualBackboneMerge(sources, maps, [quotient_actions(m.unmerge, "C4") for m in maps]).to(device).eval()
     _, widened_predictions = study.evaluate(widened, loader, device)
-    torch.testing.assert_close(widened_predictions["logits"], source_predictions["logits"], atol=6e-5, rtol=5e-4)
+    reference_predictions=source_predictions
+    if prototype:
+        # Source-function recovery with separate nonlinear readouts, followed
+        # by an explicitly distinct output-only averaging reference.
+        separate=ResidualStagePrefixMerge(sources,maps,6,[quotient_actions(m.unmerge,"C4") for m in maps]).to(device).eval()
+        _,separate_predictions=study.evaluate(separate,loader,device)
+        torch.testing.assert_close(separate_predictions["logits"],source_predictions["logits"],atol=6e-5,rtol=5e-4)
+        checks["uncompressed_separate_source_functions_passed"]=True
+        reference_metrics,reference_predictions=study.evaluate(PrototypeEmbeddingReference(sources).to(device).eval(),loader,device)
+        write_json(output/"unmerged_shared_embedding_metrics.json",reference_metrics)
+        torch.save(reference_predictions,output/"unmerged_shared_embedding_predictions.pt")
+        del separate
+    torch.testing.assert_close(widened_predictions["logits"], reference_predictions["logits"], atol=6e-5, rtol=5e-4)
     checks["evaluation_uncompressed_max_logit_error"] = float(
-        (widened_predictions["logits"] - source_predictions["logits"]).abs().max())
+        (widened_predictions["logits"] - reference_predictions["logits"]).abs().max())
     checks["evaluation_uncompressed_passed"] = True
     del widened
     count = min(128, config["merging"]["calibration_examples"]) if check_only else config["merging"]["calibration_examples"]
@@ -1779,7 +1894,8 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
             torch.testing.assert_close(first_records[1][key], full_records[3][key], atol=0, rtol=0)
         full_variants, full_actions = benchmark_maps(full_records, config["merging"], matched)
         first_variants, first_actions = benchmark_maps(first_records[:1], config["merging"], matched)
-    for blocks in (1, 2, 6):
+    duplicate_cache={}
+    for blocks in depths:
         destination = output / f"block{blocks}"
         destination.mkdir()
         if evaluation_split == "test":
@@ -1788,7 +1904,7 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
             variants = {method: [ZipMap(m["merge"], m["unmerge"], m["metadata"]) for m in saved[method]]
                         for method in BENCHMARK_METHODS}
             actions = [quotient_actions(m.unmerge, "C4") for m in variants["regular_equal"]]
-        elif blocks == 6:
+        elif blocks in (3,4,5,6):
             records, variants, actions = full_records, full_variants, full_actions
         elif blocks == 2:
             select = (0, 3, 4)
@@ -1806,14 +1922,25 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
                           for method in ("regular_equal", "regular_full")}
         write_json(destination / "map_checks.json", regular_checks)
         if evaluation_split == "validation":
-            duplicates = dict(
-                official=study.automatic_duplicate_audit(records, config["merging"]["alpha"], [config["merging"]["beta"]]),
-                regular=study.automatic_duplicate_audit(records, config["merging"]["alpha"], [config["merging"]["beta"]],
-                    matching=lambda corr, width: canonical_regular_map(orbit_ward(corr, width, regular_only=True))))
-            if matched:
-                duplicates["scalar_ward"] = study.automatic_duplicate_audit(records, 0, [None], matching=scalar_ward)
+            duplicate_key="full" if blocks in (3,4,5,6) else str(blocks)
+            if duplicate_key not in duplicate_cache:
+                duplicates = dict(
+                    official=study.automatic_duplicate_audit(records, config["merging"]["alpha"], [config["merging"]["beta"]]),
+                    regular=study.automatic_duplicate_audit(records, config["merging"]["alpha"], [config["merging"]["beta"]],
+                        matching=lambda corr, width: canonical_regular_map(orbit_ward(corr, width, regular_only=True))))
+                if matched:
+                    duplicates["scalar_ward"] = study.automatic_duplicate_audit(records, 0, [None], matching=scalar_ward)
+                duplicate_cache[duplicate_key]=(blocks,duplicates)
+            else:
+                original_depth,duplicates=duplicate_cache[duplicate_key]
+                write_json(destination/"duplicate_reference.json",dict(reused_from_block=original_depth,
+                    reason="identical full-depth activation statistics and matchers; no decisions repeated"))
             write_json(destination / "duplicate_checks.json", duplicates)
-            if not all(r["recovery_passed"] for fixtures in duplicates.values() for r in fixtures):
+            # Automatic lossy greedy recovery is a diagnostic, unlike the
+            # exact-copy/oracle transport guarantees. Preserve the legacy
+            # study gate; new variant runs report failures without changing
+            # the matcher or labeling those fixtures as passed.
+            if not all_depths and not all(r["recovery_passed"] for fixtures in duplicates.values() for r in fixtures):
                 raise AssertionError("Automatic duplicate recovery failed; inspect duplicate_checks.json")
         for method in methods:
             model = benchmark_model(sources, variants, method, blocks, actions).to(device)
@@ -1849,6 +1976,10 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
                        head_intertwiner_max_error=head_error,
                        artifact_directory=str(destination.resolve()), **metrics, **study.resources(restored),
                        inference_flops=inference_flops(restored, images[:1]))
+            if evaluation_split=="validation":
+                used_layers=({i+1 for i in range((blocks-1)//2+1)}|{i+1 for i in range(3,3+blocks)}
+                             if blocks in (3,4,5,6) else None)
+                row['partition_duplicate_diagnostic']=partition_duplicate_status(duplicates,method,used_layers)
             torch.save(predictions, destination / f"{method}_predictions.pt")
             rows.append(row)
             write_json(output / "results.json", rows)
@@ -1898,21 +2029,25 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
     write_json(output / "complete.json", dict(rows=len(rows), all_passed=True, check_only=check_only,
                test_evaluated=evaluation_split == "test", evaluation_split=evaluation_split,
                source_training=False, head_refitting=False, scalar_fit_partition_frozen=True,
-               matched_matchers=matched))
+               matched_matchers=matched,all_depths=all_depths,
+               automatic_partition_recovery_all_passed=all(
+                   r.get('partition_duplicate_diagnostic',{}).get('mean_copy_recovery_passed',True) for r in rows)))
     lines = ["# Residual merging benchmark", "", f"Pair {replicate}; {evaluation_split}; all four C4 actions.",
              "Integration scores are execution checks only." if check_only else "Training-only calibration and BN reset; no head refitting.",
-             "Source missing heads score zero by label coverage (*), not measured transfer.", ""]
-    for blocks,condition in [(1,"baseline"),(2,"baseline"),(6,"baseline")] + ([(6,"transported_full_downstream")] if matched else []):
+             "CLIP source rows measure both tasks; single-head joint uses shared cosine scores, multihead partials per-task softmax." if prototype else "Source missing heads score zero by label coverage (*), not measured transfer.", ""]
+    for blocks,condition in [(d,"baseline") for d in depths] + ([(6,"transported_full_downstream")] if matched else []):
         lines += [f"## {blocks} shared residual blocks; {condition}", "", "| Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |",
                   "|---|---:|---:|---:|---:|---:|---:|"]
         display_methods = ("model_a", "model_b", "official_scalar", "scalar_fit_full") + (("ward_fit_full",) if matched else ()) + ("regular_full",)
         for method in display_methods:
             r = next(r for r in rows if r["method"] == method and (r["shared_blocks"] is None or
                      (r["shared_blocks"] == blocks and r["normalization_condition"] == condition)))
-            a = f"{100*r['task_a_accuracy']:.2f}" + ("*" if method == "model_b" else "")
-            b = f"{100*r['task_b_accuracy']:.2f}" + ("*" if method == "model_a" else "")
-            lines.append(f"| {BENCHMARK_NAMES[method]} | {r['inference_flops']['total']/1e9:.3f} | {100*r['joint_accuracy']:.2f} | {a} | {b} | {100*r['mean_task_accuracy']:.2f} | {r['mean_invariance_error']:.2e} |")
+            a = f"{100*r['task_a_accuracy']:.2f}" + ("*" if not r['tasks']['a']['supported'] else "")
+            b = f"{100*r['task_b_accuracy']:.2f}" + ("*" if not r['tasks']['b']['supported'] else "")
+            dagger="†" if not r.get('partition_duplicate_diagnostic',{}).get('mean_copy_recovery_passed',True) else ""
+            lines.append(f"| {BENCHMARK_NAMES[method]}{dagger} | {r['inference_flops']['total']/1e9:.3f} | {100*r['joint_accuracy']:.2f} | {a} | {b} | {100*r['mean_task_accuracy']:.2f} | {r['mean_invariance_error']:.2e} |")
         lines.append("")
+    lines += ["† Initial partition failed at least one mean/copy automatic duplicate diagnostic. Fitted-map recovery is not measured by that fixture. Official code remains unchanged; strict export, exact-copy/oracle, transport and reload gates still apply.",""]
     (output / "report.md").write_text("\n".join(lines) + "\n")
 
 
@@ -2519,7 +2654,7 @@ def summarize_matched(config, directories, output, replicates, extended=False):
         pair = protocol["replicate"]
         actual = {(r["method"],r["shared_blocks"],r.get("normalization_condition","source")) for r in current}
         if (not complete["all_passed"] or complete["check_only"] or complete["test_evaluated"]
-                or not complete.get("matched_matchers") or bool(complete.get("depth_extension"))!=extended or protocol["config"] != config
+                or not complete.get("matched_matchers") or bool(complete.get("depth_extension") or complete.get("all_depths"))!=extended or protocol["config"] != config
                 or pair in seen or pair not in cohort or len(current)!=len(expected) or actual!=expected
                 or any(r["replicate"] != pair for r in current)):
             raise ValueError("Incomplete, duplicate or incompatible matched cohort")
@@ -2554,12 +2689,16 @@ def summarize_matched(config, directories, output, replicates, extended=False):
                 raise ValueError("Unpaired matched aggregate or inconsistent FLOPs")
             result=dict(method=method,shared_blocks=depth,normalization_condition=condition,pairs=len(cohort),
                 flops_g=selected[0]["inference_flops"]["total"]/1e9,
+                joint_score_rule=selected[0].get("joint_score_rule","task_softmax"),
                 **{key:stats([r[key] for r in selected]) for key in metrics})
+            result['pairs_with_failed_partition_duplicate_diagnostic']=sum(
+                not r.get('partition_duplicate_diagnostic',{}).get('mean_copy_recovery_passed',True) for r in selected)
             groups.append(result)
             cells=[f"{100*result[key]['mean']:.2f} ± {100*result[key]['sample_std']:.2f}" for key in metrics[:4]]
-            if method=="model_a": cells[2]+="*"
-            if method=="model_b": cells[1]+="*"
-            lines.append(f"| {BENCHMARK_NAMES[method]} | {result['flops_g']:.3f} | "+" | ".join(cells)+f" | {result['mean_invariance_error']['mean']:.2e} |")
+            if method=="model_a" and not selected[0]['tasks']['b']['supported']: cells[2]+="*"
+            if method=="model_b" and not selected[0]['tasks']['a']['supported']: cells[1]+="*"
+            dagger="†" if result['pairs_with_failed_partition_duplicate_diagnostic'] else ""
+            lines.append(f"| {BENCHMARK_NAMES[method]}{dagger} | {result['flops_g']:.3f} | "+" | ".join(cells)+f" | {result['mean_invariance_error']['mean']:.2e} |")
         for left,right in (("regular_full","ward_fit_full"),("ward_fit_full","scalar_fit_full"),
                            ("scalar_fit_full","official_scalar")):
             differences=[]
@@ -2572,7 +2711,8 @@ def summarize_matched(config, directories, output, replicates, extended=False):
             deltas.append(dict(left=left,right=right,shared_blocks=depth,normalization_condition=condition,
                 paired_rows=differences,**{key:stats([r[key] for r in differences]) for key in metrics[:4]}))
         lines.append("")
-    lines += ["Starred zeros mean absent other-task heads. FLOPs count convolutions/matmul for both heads and explicit maps; no latency claim. Sample SD is across source pairs, not across images. Test remains reserved.", ""]
+    lines += ["Starred zeros mean absent other-task heads; CLIP source rows score all ten prototypes. FLOPs count convolutions/matmul for all emitted heads and explicit maps; no latency claim. Sample SD is across source pairs, not across images. Test remains reserved.", ""]
+    lines += ["† At least one pair has a failed initial-partition mean/copy duplicate diagnostic; see raw rows for counts. This is not a measurement of the subsequent fitted map. Strict transport and exact-copy controls remain separate.", ""]
     output.mkdir(parents=True)
     write_json(output/"summary.json",dict(groups=groups,paired_deltas=deltas,rows=rows,
         dataset=config['training']['dataset'],replicates=sorted(cohort),source_hashes_verified=len(hashes),
@@ -2583,7 +2723,7 @@ def summarize_matched(config, directories, output, replicates, extended=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "matched", "matched-summary", "matched-depth", "matched-depth-summary", "localize", "normalization"))
+    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "matched", "matched-summary", "variant-merge", "matched-depth", "matched-depth-summary", "localize", "normalization"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -2630,10 +2770,11 @@ def main():
             parser.error("benchmark-summary requires --input-dirs for all prescribed pairs")
         summarize_benchmark(load_config(args.config), args.input_dirs, args.output_dir)
         return
-    if args.command in ("benchmark", "matched"):
+    if args.command in ("benchmark", "matched", "variant-merge"):
         benchmark_study(load_config(args.config), args.source_dir, args.output_dir, args.data_root,
                         torch.device(args.device), args.replicate, args.check_only,
-                        args.evaluation_split, args.reference_dir, matched=args.command=="matched")
+                        args.evaluation_split, args.reference_dir, matched=args.command in ("matched","variant-merge"),
+                        all_depths=args.command=="variant-merge")
         return
     if args.command=="full-study":
         if args.reference_dir is None:

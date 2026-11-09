@@ -45,6 +45,18 @@ original source baselines. Existing raw scientific artifacts remain intact.
 
 ## CIFAR-10 additional source cohorts
 
+Merging now authorized for both new cohorts. CLIP sources completed all
+200 epochs; wide sources are still training, so GPU merges will depend on
+training array 29024355. Prototype-aware export/readout is implemented:
+partials retain two source embeddings; full models average transported
+heads into one 512D embedding and score the shared bank. All six depths,
+four methods and both full-depth normalization conditions are predeclared.
+All 35 tests and the trained CLIP CPU gate pass required transport checks.
+Official automatic mean/copy duplicate recovery fails on inactive CLIP
+coordinates; its first lossy decision is traced and affected rows will be
+marked, without altering the official algorithm or calling the diagnostic
+passed. [Protocol](docs/cifar10-variant-merging.md).
+
 On 2026-11-09 the user authorized two CIFAR pairs per new setting: current
 width with fixed CLIP text targets, and width x2 with ordinary five-class
 heads. Eight sources, A seeds 0/1 and B 10000/10001. Both keep six blocks,

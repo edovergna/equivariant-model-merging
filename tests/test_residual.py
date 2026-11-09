@@ -40,7 +40,7 @@ class ResidualTests(unittest.TestCase):
         return config,vectors
 
     def test_clip_readout_target_order_invariance_gradient_and_reload(self):
-        from experiments.mnist.residual_merging import inputs
+        from experiments.mnist.residual_merging import TensorResidual
         torch.manual_seed(445)
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);config,vectors=self.prototype_config(root)
@@ -68,8 +68,11 @@ class ResidualTests(unittest.TestCase):
             restored.load_state_dict(torch.load(root/'source.pt',weights_only=True)['state_dict'],strict=True)
             restored.eval()
             with torch.no_grad():torch.testing.assert_close(restored(images),b(images))
-            with self.assertRaisesRegex(ValueError,'prototype-aware'):
-                inputs(config,root,root,torch.device('cpu'))
+            exported=TensorResidual(b).eval()
+            with torch.no_grad():
+                torch.testing.assert_close(exported(images),b(images),atol=3e-5,rtol=3e-4)
+                torch.testing.assert_close(exported.encode_images(images),b.encode_images(images),atol=3e-5,rtol=3e-4)
+                torch.testing.assert_close(exported.all_class_logits(images),b.all_class_logits(images),atol=3e-5,rtol=3e-4)
             config['architecture']['readout']['prototype_sha256']='0'*64
             with self.assertRaisesRegex(ValueError,'checksum'):
                 factory_for(config,'a')('eq',1.,'C4')

@@ -12,13 +12,43 @@ set -euo pipefail
 # Frozen existing cohorts: MNIST/Fashion pairs 0..4, CIFAR pairs 0..1.
 # This dispatcher never submits follow-up jobs or trains source checkpoints.
 cd "${SLURM_SUBMIT_DIR:?Submit from repository root}"
-STAGE="${MATCHED_STAGE:?Set check, study, summary, depth-check, depth or depth-summary}"
+STAGE="${MATCHED_STAGE:?Set a matched, depth or variant stage}"
 TAG="${MATCHED_RUN_TAG:?Set one persistent cohort tag}"
 INDEX="${SLURM_ARRAY_TASK_ID:?}"
 module purge
 module load 2023 Python/3.11.3-GCCcore-12.3.0
 source "${EQUI_MM_ENV:-${HOME}/.venvs/equi-mm}/bin/activate"
 export OMP_NUM_THREADS=4
+
+if [[ "${STAGE}" == variant-summary ]]; then
+    if (( INDEX!=0 )); then echo "Variant summary requires index zero" >&2; exit 2; fi
+    for VARIANT in clip_text wide2; do
+        RESULT_BASE="results/stage3/residual_cifar10_c4_${VARIANT}"
+        python -m experiments.mnist.residual_merging matched-depth-summary \
+            --config "configs/cifar10/stage3_residual_c4_${VARIANT}.json" \
+            --source-dir "${RESULT_BASE}/sources" --replicates 0 1 \
+            --input-dirs "${RESULT_BASE}/variant-merges_${TAG}/seed_0" "${RESULT_BASE}/variant-merges_${TAG}/seed_1" \
+            --output-dir "results/cifar10_source_variant_merges_launch_${TAG}/summary/${VARIANT}"
+    done
+    exit
+fi
+if [[ "${STAGE}" == variant-check || "${STAGE}" == variant-study ]]; then
+    if (( INDEX<0 || INDEX>3 )); then echo "Variant merges require indices 0..3" >&2; exit 2; fi
+    if (( INDEX<2 )); then VARIANT=clip_text; else VARIANT=wide2; fi
+    REPLICATE=$(( INDEX%2 ))
+    RESULT_BASE="results/stage3/residual_cifar10_c4_${VARIANT}"
+    EXTRA=()
+    FAMILY=variant-merges
+    if [[ "${STAGE}" == variant-check ]]; then
+        FAMILY=check-variant-merges
+        EXTRA+=(--check-only)
+    fi
+    python -m experiments.mnist.residual_merging variant-merge \
+        --config "configs/cifar10/stage3_residual_c4_${VARIANT}.json" \
+        --source-dir "${RESULT_BASE}/sources" --replicate "${REPLICATE}" --device cuda \
+        --output-dir "${RESULT_BASE}/${FAMILY}_${TAG}/seed_${REPLICATE}" "${EXTRA[@]}"
+    exit
+fi
 
 if [[ "${STAGE}" == summary || "${STAGE}" == depth-summary ]]; then
     if (( INDEX != 0 )); then echo "Summary requires index zero" >&2; exit 2; fi

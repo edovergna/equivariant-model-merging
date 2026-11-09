@@ -39,6 +39,7 @@ from experiments.mnist.residual_merging import (
     transport_norm,
     fit_scalar_maps,
     benchmark_maps,
+    partition_duplicate_status,
     benchmark_model,
     benchmark_study,
     summarize_benchmark,
@@ -311,6 +312,73 @@ class ResidualMergingTests(unittest.TestCase):
                 summarize_matched(config,[],root/'missing',[0])
             with self.assertRaisesRegex(ValueError,'Incomplete, duplicate'):
                 summarize_matched(config,[root/'matched']*2,root/'duplicate',[0])
+
+    def test_prototype_merges_preserve_embeddings_and_use_one_shared_full_head(self):
+        from experiments.mnist.residual import load_config,CIFAR_CLASSES,CLIP_COMMIT
+        from experiments.mnist.run import checkpoint_sha256
+        torch.manual_seed(447)
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            vectors=torch.nn.functional.normalize(torch.randn(10,512),dim=-1)
+            bank=root/'bank.pt'
+            torch.save(dict(vectors=vectors,class_names=list(CIFAR_CLASSES),model_name='ViT-B/32',clip_commit=CLIP_COMMIT),bank)
+            config=load_config(Path('configs/cifar10/stage3_residual_c4.json'))
+            config['training'].update(seeds=[0],threads=2,num_workers=0,batch_size=8)
+            config['architecture'].update(fields=[1,2,4],readout=dict(kind='clip_text',dimension=512,
+                prototype_bank=str(bank),prototype_sha256=checkpoint_sha256(bank),logit_scale=100.))
+            config['merging'].update(calibration_examples=8,recalibration_examples=8,probe_examples=2,samples_per_batch=64)
+            native=[build_residual_model(config['architecture'],task=task)[0].eval() for task in ('a','b')]
+            sources=[TensorResidual(model).eval() for model in native]
+            images=torch.randn(3,3,33,33)
+            maps=backbone_control_maps(sources[0],True)
+            model=ResidualBackboneMerge(sources,maps,[quotient_actions(m.unmerge,'C4') for m in maps]).eval()
+            self.assertEqual(len(model.heads),1)
+            self.assertEqual(model.heads[0].out_features,512)
+            with torch.no_grad():
+                embedding=(sources[0].encode_images(images)+sources[1].encode_images(images))/2
+                expected=100*torch.nn.functional.normalize(embedding,dim=-1)@vectors.T
+                torch.testing.assert_close(model(images),expected,atol=3e-5,rtol=3e-4)
+                torch.testing.assert_close(model(images,'b'),expected[:,5:],atol=3e-5,rtol=3e-4)
+            data=TensorDataset(torch.randn(20,3,33,33),torch.arange(20)%10)
+            loader=DataLoader(data,batch_size=8)
+            records=[]
+            for i,task in enumerate(('a','b')):
+                path=root/f'source_{task}.pt';save_checkpoint(path,native[i],{})
+                records.append(dict(task=task,seed=i*10000,checkpoint=str(path),sha256=checkpoint_sha256(path)))
+            supplied=(native,sources,loader,loader,list(range(8)),records)
+            with patch('experiments.mnist.residual_merging.inputs',return_value=supplied):
+                benchmark_study(config,root,root/'merges',root,torch.device('cpu'),matched=True,all_depths=True)
+            rows=json.loads((root/'merges/results.json').read_text())
+            self.assertEqual(len(rows),30)
+            for row in rows:
+                if row['method'].startswith('model_') or row['shared_blocks']==6:
+                    self.assertEqual(row['joint_score_rule'],'shared_prototype_cosine')
+                    self.assertEqual(row['joint_accuracy'],row['raw_joint_accuracy'])
+                else:self.assertEqual(row['joint_score_rule'],'task_softmax')
+                if row['shared_blocks'] is None:self.assertEqual(row['supported_tasks'],['a','b'])
+            summarize_matched(config,[root/'merges'],root/'summary',[0],extended=True)
+            for line in (root/'summary/report.md').read_text().splitlines():
+                if line.startswith(('| Model A |','| Model B |')):self.assertNotIn('*',line)
+            self.assertTrue((root/'merges/unmerged_shared_embedding_metrics.json').exists())
+            for method in ('official_scalar','scalar_fit_full','ward_fit_full','regular_full'):
+                state=torch.load(root/f'merges/block6/{method}.pt',weights_only=True)['state_dict']
+                self.assertEqual(len([k for k in state if k.startswith('heads.') and k.endswith('weight')]),1)
+                self.assertFalse(any(k.startswith(('sources.','suffixes.')) for k in state))
+
+    def test_official_duplicate_failure_on_zero_fields_is_reported_separately(self):
+        from experiments.mnist.task_study import automatic_duplicate_audit
+        from experiments.mnist.orbit_merging import scalar_ward
+        # One active regular field, one identically zero field. Perfect copy
+        # recovery is available, but greedy reuse can spend width on zeros.
+        q=torch.block_diag(.8*torch.ones(4,4)+.2*torch.eye(4),torch.zeros(4,4)).double()
+        record=dict(sum=torch.zeros(16).double(),product=100*q.repeat(2,2),count=100)
+        fixtures=dict(official=automatic_duplicate_audit([record],.3,[1.]),
+            scalar_ward=automatic_duplicate_audit([record],0,[None],matching=scalar_ward))
+        status=partition_duplicate_status(fixtures,'official_scalar')
+        self.assertFalse(status['mean_copy_recovery_passed'])
+        self.assertEqual(status['failed_fixtures'],2)
+        self.assertTrue(partition_duplicate_status(fixtures,'ward_fit_full')['mean_copy_recovery_passed'])
+        self.assertEqual(partition_duplicate_status(fixtures,'scalar_fit_full'),status)
 
     def test_bn_affine_corrections_preserve_moments_and_group_action(self):
         from experiments.mnist.orbit_merging import fit_equivariant_decoder
