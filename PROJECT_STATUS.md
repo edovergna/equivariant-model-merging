@@ -45,9 +45,23 @@ original source baselines. Existing raw scientific artifacts remain intact.
 
 ## CIFAR-10 additional source cohorts
 
-Merging now authorized for both new cohorts. CLIP sources completed all
-200 epochs; wide sources are still training, so GPU merges will depend on
-training array 29024355. Prototype-aware export/readout is implemented:
+Both source cohorts and their merge comparisons completed successfully.
+All 120 metric rows were independently reproduced from saved predictions;
+all eight source checkpoint hashes match. Verification:
+`results/cifar10_source_variant_merges_launch_20261109T143347Z/verification.json`.
+Wide equivariant task-average means at depths 1–6 are
+93.89/93.35/90.80/89.53/83.92/76.93%, versus fitted official scalar
+93.81/93.12/90.67/89.45/84.28/81.79%. Width improves deep equivariant
+merging substantially; through five blocks its means are close to fitted
+scalar, while full sharing still trails it. Full BN correction gives
+77.61% equivariant versus 81.98% fitted scalar. Two pairs, validation only.
+CLIP-target equivariant means are 91.34/90.43/87.05/84.17/74.05/61.67%;
+full correction reaches 67.56%. This cohort does not establish an advantage
+over ordinary targets: its source training and output readout differ, and
+full sharing changes the joint scoring policy. Output-only embedding
+averaging retains 91.92% task-average accuracy before hidden compression.
+All equivariant invariance errors remain below 1e-12.
+Prototype-aware export/readout is implemented:
 partials retain two source embeddings; full models average transported
 heads into one 512D embedding and score the shared bank. All six depths,
 four methods and both full-depth normalization conditions are predeclared.
@@ -56,9 +70,9 @@ Official automatic mean/copy duplicate recovery fails on inactive CLIP
 coordinates; its first lossy decision is traced and affected rows will be
 marked, without altering the official algorithm or calling the diagnostic
 passed. [Protocol](docs/cifar10-variant-merging.md).
-Submitted tag **20261109T143347Z**: GPU gates **29031894** after training
-29024355; comparisons **29031895** after gates; summaries **29031896**
-after comparisons. Maximum two total GPUs, complete checkpoints only.
+Completed tag **20261109T143347Z**: training **29024355**, GPU gates
+**29031894**, comparisons **29031895**, summaries **29031896**, all exit 0.
+Maximum two total GPUs, complete checkpoints only.
 Receipt: `results/cifar10_source_variant_merges_launch_20261109T143347Z/submission.json`.
 
 On 2026-11-09 the user authorized two CIFAR pairs per new setting: current

@@ -14,6 +14,48 @@ Identical full-map duplicate audits are cached across middle depths.
 Wide matching may take substantially longer; GPU check/full wall limits are
 one/two hours, conservative limits rather than cost estimates.
 
+## Completed results
+
+All source-training, gate, comparison and summary tasks completed with exit
+zero. Independently recomputed all 120 rows from saved 5,000-image,
+four-action predictions and verified all eight frozen source hashes:
+`results/cifar10_source_variant_merges_launch_20261109T143347Z/verification.json`.
+Full tables with source rows, joint/task scores, FLOPs and invariance:
+
+- [Wide sources](../results/cifar10_source_variant_merges_launch_20261109T143347Z/summary/wide2/report.md)
+- [CLIP targets](../results/cifar10_source_variant_merges_launch_20261109T143347Z/summary/clip_text/report.md)
+
+Task-average accuracy (%), means over two independent source pairs:
+
+| Shared blocks | Wide ZipIt | Wide ZipIt + fit | Wide equivariant | CLIP ZipIt + fit | CLIP equivariant |
+|---|---:|---:|---:|---:|---:|
+| 1 | 92.75 | 93.81 | 93.89 | 91.28 | 91.34 |
+| 2 | 91.58 | 93.12 | 93.35 | 90.44 | 90.43 |
+| 3 | 83.96 | 90.67 | 90.80 | 87.39 | 87.05 |
+| 4 | 79.65 | 89.45 | 89.53 | 84.50 | 84.17 |
+| 5 | 70.19 | 84.28 | 83.92 | 75.82 | 74.05 |
+| 6 | 69.03 | 81.79 | 76.93 | 70.54 | 61.67 |
+| 6, full BN correction | 68.31 | 81.98 | 77.61 | 71.26 | 67.56 |
+
+All equivariant probability-invariance errors are below 1e-12. Wide
+source own-task means are 94.18% (A) and 95.80% (B). At four shared blocks,
+equivariant merging uses .972G FLOPs versus 1.371G for both sources, a
+29.1% arithmetic reduction; latency was not measured. Wide full sharing
+improves markedly over the original narrow equivariant result (50.15%,
+55.81% with correction), but still trails its fitted scalar counterpart.
+Through five blocks the wide fitted methods have close means; two pairs
+do not establish statistical equivalence.
+
+The CLIP-target experiment does not show an overall improvement over
+ordinary targets. Output-only raw-embedding averaging, with both complete
+source backbones retained, reaches 91.92% task-average / 72.51% joint;
+it is a reference, not a bound. CLIP full sharing also changes the joint
+readout policy, so its joint change cannot be attributed solely to hidden
+compression. Official-family automatic initial-partition diagnostics fail
+on 8 of 14 merged rows per method (across both pairs); they remain marked.
+No wide automatic partition diagnostic fails. Required exact-copy,
+transport, reload and symmetry checks pass. Test data remain untouched.
+
 ## CLIP readout contract
 
 Source export preserves the native raw 512D embedding, local five-class
