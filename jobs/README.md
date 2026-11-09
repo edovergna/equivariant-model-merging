@@ -331,6 +331,10 @@ the same CIFAR SGD/data pipeline. One A100/task, at most two total, four-hour
 source limit and invalid-dependency cancellation. Timing checks a buffered
 estimate against that limit; scripts submit nothing automatically. Protocol:
 [CIFAR source variants](../docs/cifar10-source-variants.md).
+Submitted tag `20261109T122554Z`: GPU checks `29024351`, timing `29024354`
+after checks, source array `29024355` after timing. Maximum two A100s;
+training/timing results pending. Receipt:
+`results/stage3/cifar10_source_variants_launch_20261109T122554Z/submission.json`.
 
 The subsequent frozen-map extension uses `MATCHED_STAGE=depth-check|depth|depth-summary`,
 the same 0–11 cohort and `MATCHED_REFERENCE_TAG=20261109T105349Z`. It adds

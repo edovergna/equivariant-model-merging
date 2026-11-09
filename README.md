@@ -49,6 +49,9 @@ targets and two with doubled width**: eight new specialists. Both keep six
 blocks and the current SGD/data recipe; text targets use a 512D invariant
 head, wider models keep five-class logits. CPU checks and all 33 residual
 tests pass. [Source variant protocol](docs/cifar10-source-variants.md).
+Submitted GPU checks **29024351**, timing **29024354**, then eight-source
+training **29024355** on success; 200 epochs/source, at most two A100s.
+Training/timing results pending.
 Depth gate/full/summary jobs **29020346/29020347/29020350** are submitted;
 results pending.
 

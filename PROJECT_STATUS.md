@@ -43,7 +43,7 @@ original source baselines. Existing raw scientific artifacts remain intact.
 | 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | First pair depth comparison complete: regular full Avg 91.92/90.28/43.58%, scalar 89.93/87.08/58.67%, fitted scalar 92.13/90.98/69.34%; equivariance retained; second pair training launched |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
-## Intermediate depths and capacity proposal
+## CIFAR-10 additional source cohorts
 
 On 2026-11-09 the user authorized two CIFAR pairs per new setting: current
 width with fixed CLIP text targets, and width x2 with ordinary five-class
@@ -56,9 +56,18 @@ Wide fields 12/24/48 give 348,449 trainable parameters; the narrow text
 readout gives 100,214. CLIP source validation will score all ten prototypes,
 including actual opposite-task accuracy. Its future merging requires the
 prototype-aware readout adapter; the current five-logit adapter rejects it.
-All 33 residual tests and both full-width CPU source gates pass. GPU checks,
-one-epoch timing and eight-source submission are prepared. Detailed protocol:
+All 33 residual tests and both full-width CPU source gates pass. Submitted
+tag **20261109T122554Z**, implementation **91ee5e0**: GPU checks **29024351**,
+one-epoch timing **29024354** after both checks, eight-source training
+**29024355** after timing succeeds. Maximum two A100s, 200 epochs/source,
+four-hour source limits, invalid-dependency cancellation. Targets/configs/
+reference-source/code hashes and the bank snapshot are in
+`results/stage3/cifar10_source_variants_launch_20261109T122554Z/`.
+Both new source roots are distinct from existing checkpoints. Full training
+is scheduled; source accuracy and timing estimates are pending. Detailed protocol:
 [CIFAR source variants](docs/cifar10-source-variants.md).
+
+## Intermediate depths and capacity proposal
 
 Authorized 2026-11-09: fill shared depths 3/4/5 on all twelve completed
 matched source pairs and four methods. Load existing maps and shared-prefix
@@ -83,7 +92,8 @@ proposed capacity ablation doubles fields to 12/24/48 at fixed six-block
 depth, increasing native RGB trainable parameters 87,539→348,449. A
 nine-block analogue at current width has 136,091 parameters. Width and depth
 are separate axes; the paper's CLIP versus our CE heads are also a separate
-setting difference. No capacity training submitted. See
+setting difference. The original capacity proposal preceded the new source
+cohorts submitted above. See
 [capacity plan](docs/residual-capacity-plan.md).
 
 ## Matched fitted matchers across three datasets

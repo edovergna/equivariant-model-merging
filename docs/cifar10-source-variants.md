@@ -119,3 +119,20 @@ four hours, a conservative bound rather than a measured run-time estimate.
 The script never submits follow-up jobs. No merge jobs or extra seeds are
 included in this training request. Receipt/config/source-code/target hashes
 and exact submissions are recorded in the cohort launch directory.
+
+Submitted 2026-11-09, tag **20261109T122554Z**, code **91ee5e0**:
+
+| Stage | Job | Array | Dependency | Wall limit |
+|---|---:|---|---|---|
+| GPU checks | 29024351 | 0–1%2 | None | 20 minutes |
+| Real one-epoch timing | 29024354 | 0–1%2 | afterok:29024351 | 20 minutes |
+| Eight source specialists | 29024355 | 0–7%2 | afterok:29024354 | 4 hours/source |
+
+All accepted with the scheduler's low-budget warning. At most two A100s
+concurrently; stages do not overlap. Timing checks do not choose a training
+hyperparameter or select source seeds. The four-hour bound is conservative,
+not an estimate of charged compute. Training/timing results pending.
+Receipt, frozen configs, old-source references, implementation checksums and
+a copy of the small prototype bank and its provenance:
+`results/stage3/cifar10_source_variants_launch_20261109T122554Z/`.
+No merge jobs or additional source cohorts were submitted.
