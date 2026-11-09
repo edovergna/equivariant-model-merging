@@ -2721,11 +2721,192 @@ def summarize_matched(config, directories, output, replicates, extended=False):
     write_json(output/"complete.json",dict(all_passed=True,pairs=len(cohort),test_evaluated=False))
 
 
+def summarize_width(manifest_path, output):
+    """Validate frozen width cohorts and report balanced depth/cost curves."""
+    import csv
+    import statistics
+
+    if output.exists():
+        raise FileExistsError(output)
+    manifest = json.loads(manifest_path.read_text())
+    matched = set(manifest['matched_replicates'])
+    if not matched or len(matched) != len(manifest['matched_replicates']):
+        raise ValueError('Declare distinct matched seed pairs')
+    expected = {(f'model_{t}', None, 'source') for t in ('a', 'b')}
+    expected |= {(m, d, 'baseline') for m in MATCHED_METHODS for d in range(1, 7)}
+    expected |= {(m, 6, 'transported_full_downstream') for m in MATCHED_METHODS}
+    base_training = base_architecture = base_merging = calibration = None
+    rows, seen, hashes, widths, native_counts = [], set(), set(), set(), {}
+    for cohort in manifest['cohorts']:
+        config, width = cohort['config'], cohort['width']
+        training = {k: v for k, v in config['training'].items() if k != 'seeds'}
+        architecture = {k: v for k, v in config['architecture'].items() if k != 'fields'}
+        merging = {k: v for k, v in config['merging'].items() if k != 'status'}
+        if base_training is None:
+            base_training, base_architecture, base_merging = training, architecture, merging
+        if (training != base_training or architecture != base_architecture or merging != base_merging
+                or training.get('dataset') != 'cifar10' or 'readout' in architecture
+                or not isinstance(width, int) or width < 1
+                or config['architecture']['fields'] != [width * f for f in manifest['base_fields']]
+                or len(cohort['input_dirs']) != len(cohort['replicates'])
+                or len(set(cohort['replicates'])) != len(cohort['replicates'])):
+            raise ValueError('Width study changes more than width or seed cohort')
+        widths.add(width)
+        for path, replicate in zip(cohort['input_dirs'], cohort['replicates']):
+            directory = Path(path)
+            protocol = json.loads((directory / 'protocol.json').read_text())
+            complete = json.loads((directory / 'complete.json').read_text())
+            current = json.loads((directory / 'results.json').read_text())
+            actual = {(r['method'], r['shared_blocks'], r.get('normalization_condition', 'source')) for r in current}
+            if (not complete['all_passed'] or complete['check_only'] or complete['test_evaluated']
+                    or complete.get('evaluation_split', 'validation') != 'validation'
+                    or not complete.get('matched_matchers')
+                    or not (complete.get('depth_extension') or complete.get('all_depths'))
+                    or protocol['config'] != config or protocol['replicate'] != replicate
+                    or replicate not in config['training']['seeds'] or (width, replicate) in seen
+                    or len(current) != 30 or actual != expected
+                    or any(r['replicate'] != replicate or r.get('joint_score_rule', 'task_softmax') != 'task_softmax'
+                           for r in current)):
+                raise ValueError('Incomplete, duplicate or incompatible width cohort')
+            if calibration is None:
+                calibration = protocol['calibration_indices']
+            if calibration != protocol['calibration_indices']:
+                raise ValueError('Width study calibration selection differs')
+            source_parameters = []
+            if len(protocol['sources']) != 2 or {s['task'] for s in protocol['sources']} != {'a', 'b'}:
+                raise ValueError('Expected two distinct task sources')
+            for source in protocol['sources']:
+                checkpoint = Path(source['checkpoint'])
+                if source['sha256'] in hashes or checkpoint_sha256(checkpoint) != source['sha256']:
+                    raise ValueError('Repeated or changed source checkpoint')
+                if source['seed'] != replicate + (10000 if source['task'] == 'b' else 0):
+                    raise ValueError('Source initialization seed differs')
+                hashes.add(source['sha256'])
+                payload = torch.load(checkpoint, map_location='cpu', weights_only=True)
+                source_parameters.append(payload['architecture']['trainable_parameters'])
+            if source_parameters[0] != source_parameters[1] or native_counts.get(width, source_parameters[0]) != source_parameters[0]:
+                raise ValueError('Native source capacity differs within a width')
+            native_counts[width] = source_parameters[0]
+            seen.add((width, replicate))
+            a, b = [next(r for r in current if r['method'] == f'model_{t}') for t in ('a', 'b')]
+            specialist_mean = (a['task_a_accuracy'] + b['task_b_accuracy']) / 2
+            pair_flops = a['inference_flops']['total'] + b['inference_flops']['total']
+            for row in current:
+                rows.append(dict(row, width=width, native_source_parameters=source_parameters[0],
+                    source_own_task_mean=specialist_mean,
+                    retention_ratio=row['mean_task_accuracy'] / specialist_mean,
+                    accuracy_change_pp=100 * (row['mean_task_accuracy'] - specialist_mean),
+                    flops_g=row['inference_flops']['total'] / 1e9,
+                    flops_fraction_of_source_pair=row['inference_flops']['total'] / pair_flops,
+                    flops_savings_percent=100 * (1 - row['inference_flops']['total'] / pair_flops)))
+    if len(widths) < 2 or any(not matched <= {p for w, p in seen if w == width} for width in widths):
+        raise ValueError('Every width needs all matched seed pairs')
+
+    def stats(values):
+        return dict(mean=statistics.mean(values), sample_std=statistics.stdev(values) if len(values) > 1 else 0.)
+
+    metrics = ('joint_accuracy', 'task_a_accuracy', 'task_b_accuracy', 'mean_task_accuracy',
+               'mean_invariance_error', 'source_own_task_mean', 'retention_ratio', 'accuracy_change_pp',
+               'flops_g', 'flops_fraction_of_source_pair', 'flops_savings_percent')
+    groups, deltas = [], []
+    for scope in ('matched', 'all_available'):
+        for width in sorted(widths):
+            selected = [r for r in rows if r['width'] == width and (scope != 'matched' or r['replicate'] in matched)]
+            for depth, condition in [(d, 'baseline') for d in range(1, 7)] + [(6, 'transported_full_downstream')]:
+                for method in ('model_a', 'model_b', *MATCHED_METHODS):
+                    values = [r for r in selected if r['method'] == method and (r['shared_blocks'] is None or
+                        (r['shared_blocks'] == depth and r['normalization_condition'] == condition))]
+                    groups.append(dict(scope=scope, width=width, shared_blocks=depth, normalization_condition=condition,
+                        method=method, pairs=len(values), native_source_parameters=native_counts[width],
+                        failed_partition_diagnostics=sum(not r.get('partition_duplicate_diagnostic', {}).get('mean_copy_recovery_passed', True) for r in values),
+                        **{key: stats([r[key] for r in values]) for key in metrics}))
+                eq = [r for r in selected if r['method'] == 'regular_full' and r['shared_blocks'] == depth and r['normalization_condition'] == condition]
+                differences = []
+                for row in eq:
+                    scalar = next(r for r in selected if r['method'] == 'scalar_fit_full' and r['replicate'] == row['replicate']
+                                  and r['shared_blocks'] == depth and r['normalization_condition'] == condition)
+                    differences.append(dict(replicate=row['replicate'], difference_pp=100 * (row['mean_task_accuracy'] - scalar['mean_task_accuracy'])))
+                deltas.append(dict(scope=scope, width=width, shared_blocks=depth, normalization_condition=condition,
+                                   pairs=len(differences), paired_rows=differences, **stats([r['difference_pp'] for r in differences])))
+    output.mkdir(parents=True)
+    write_json(output / 'summary.json', dict(groups=groups, paired_deltas=deltas, rows=rows,
+        manifest=str(manifest_path.resolve()), source_hashes_verified=len(hashes), matched_replicates=sorted(matched),
+        standard_deviation='sample ddof=1', test_evaluated=False))
+    with (output / 'curves.csv').open('w', newline='') as handle:
+        flat = [{k: v for k, v in g.items() if not isinstance(v, dict)} |
+                {f'{k}_{part}': v[part] for k, v in g.items() if isinstance(v, dict) for part in ('mean', 'sample_std')}
+                for g in groups]
+        writer = csv.DictWriter(handle, fieldnames=list(flat[0]))
+        writer.writeheader()
+        writer.writerows(flat)
+    lines = ['# CIFAR-10 width–compression study', '',
+             f'Matched pairs {sorted(matched)} across widths {sorted(widths)}; mean ± sample SD. Validation only.',
+             'Sharing depth varies at fixed half-concatenated width. Curves measure arithmetic cost, not latency.',
+             'Each width has separately trained sources; width can change source quality as well as mergeability.',
+             'Retention is merged task-average accuracy divided by the mean of the two specialists on their own tasks.', '',
+             '| Width | Native parameters/source | Available pairs |', '|---|---:|---:|']
+    for width in sorted(widths):
+        lines.append(f'| ×{width} | {native_counts[width]:,} | {sum(w == width for w, _ in seen)} |')
+    for scope in ('matched', 'all_available'):
+        for width in sorted(widths):
+            for depth, condition in [(d, 'baseline') for d in range(1, 7)] + [(6, 'transported_full_downstream')]:
+                lines += ['', f'## {scope}: width ×{width}, {depth} shared blocks, {condition}', '',
+                          '| Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |',
+                          '|---|---:|---:|---:|---:|---:|---:|']
+                for g in [g for g in groups if (g['scope'], g['width'], g['shared_blocks'], g['normalization_condition']) == (scope, width, depth, condition)]:
+                    cells = [f"{100*g[k]['mean']:.2f} ± {100*g[k]['sample_std']:.2f}" for k in metrics[:4]]
+                    if g['method'] == 'model_a': cells[2] += '*'
+                    if g['method'] == 'model_b': cells[1] += '*'
+                    dagger = '†' if g['failed_partition_diagnostics'] else ''
+                    lines.append(f"| {BENCHMARK_NAMES[g['method']]}{dagger} | {g['flops_g']['mean']:.3f} | " + ' | '.join(cells) + f" | {g['mean_invariance_error']['mean']:.2e} |")
+    lines += ['', '*Absent opposite-task head. †Failed automatic initial-partition diagnostic; required transport controls are separate.',
+              'All-available width cohorts can have different sample sizes; use matched pairs for width comparisons.',
+              'A smaller scalar–equivariant gap is an empirical question, not an assumed outcome. Two matched pairs do not establish equivalence.', '']
+    (output / 'report.md').write_text('\n'.join(lines))
+
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    colors = dict(zip(MATCHED_METHODS, ('#777777', '#d95f02', '#7570b3', '#1b9e77')))
+    fig, axes = plt.subplots(2, len(widths), figsize=(5 * len(widths), 8), squeeze=False, sharey='row')
+    for column, width in enumerate(sorted(widths)):
+        for method in MATCHED_METHODS:
+            curve = sorted([g for g in groups if g['scope'] == 'matched' and g['width'] == width and g['method'] == method
+                            and g['normalization_condition'] == 'baseline'], key=lambda g: g['shared_blocks'])
+            for row, metric, scale, ylabel in ((0, 'mean_task_accuracy', 100, 'Task-average accuracy (%)'),
+                                               (1, 'retention_ratio', 100, 'Retention relative to specialists (%)')):
+                axes[row, column].errorbar([g['flops_savings_percent']['mean'] for g in curve],
+                    [scale * g[metric]['mean'] for g in curve], yerr=[scale * g[metric]['sample_std'] for g in curve],
+                    marker='o', capsize=3, color=colors[method], label=BENCHMARK_NAMES[method])
+                axes[row, column].set(xlabel='FLOP reduction versus both sources (%)', ylabel=ylabel, title=f'Width ×{width}, matched pairs')
+                axes[row, column].grid(alpha=.2)
+        for g in curve:
+            axes[0, column].annotate(str(g['shared_blocks']), (g['flops_savings_percent']['mean'], 100 * g['mean_task_accuracy']['mean']), xytext=(4, 4), textcoords='offset points', fontsize=8)
+    axes[0, 0].legend(fontsize=8)
+    fig.tight_layout()
+    for suffix in ('png', 'pdf'): fig.savefig(output / f'width_compression.{suffix}', dpi=180)
+    plt.close(fig)
+    fig, ax = plt.subplots(figsize=(8, 5))
+    for depth in range(1, 7):
+        values = sorted([r for r in deltas if r['scope'] == 'matched' and r['shared_blocks'] == depth
+                         and r['normalization_condition'] == 'baseline'], key=lambda r: r['width'])
+        ax.errorbar([native_counts[r['width']] for r in values], [r['mean'] for r in values],
+                    yerr=[r['sample_std'] for r in values], marker='o', capsize=3, label=f'{depth} shared blocks')
+    ax.axhline(0, color='black', linewidth=1)
+    ax.set(xscale='log', xlabel='Native trainable parameters per source', ylabel='Equivariant − fitted scalar task-average accuracy (pp)',
+           title='Paired performance difference across capacity')
+    ax.legend(fontsize=8); ax.grid(alpha=.2); fig.tight_layout()
+    for suffix in ('png', 'pdf'): fig.savefig(output / f'capacity_gap.{suffix}', dpi=180)
+    plt.close(fig)
+    write_json(output / 'complete.json', dict(all_passed=True, rows=len(rows), source_hashes_verified=len(hashes), test_evaluated=False))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "matched", "matched-summary", "variant-merge", "matched-depth", "matched-depth-summary", "localize", "normalization"))
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--source-dir", type=Path, required=True)
+    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "matched", "matched-summary", "variant-merge", "matched-depth", "matched-depth-summary", "width-summary", "localize", "normalization"))
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--source-dir", type=Path)
+    parser.add_argument("--study-manifest", type=Path)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--data-root", type=Path, default=ROOT / "data")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
@@ -2738,6 +2919,13 @@ def main():
     parser.add_argument("--evaluation-split", choices=("validation", "test"), default="validation")
     parser.add_argument("--input-dirs", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.command == 'width-summary':
+        if args.study_manifest is None:
+            parser.error('width-summary requires --study-manifest')
+        summarize_width(args.study_manifest, args.output_dir)
+        return
+    if args.config is None or args.source_dir is None:
+        parser.error('--config and --source-dir are required')
     if args.recalibrate_downstream and args.command != "normalization":
         parser.error("--recalibrate-downstream requires normalization")
     if args.command == "matched-depth":

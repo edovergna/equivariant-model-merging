@@ -44,6 +44,7 @@ from experiments.mnist.residual_merging import (
     benchmark_study,
     summarize_benchmark,
     summarize_matched,
+    summarize_width,
     matched_depth_study,
     ResidualStagePrefixMerge,
     stage_prefix_checks,
@@ -76,6 +77,74 @@ class ResidualMergingTests(unittest.TestCase):
         ]
         cls.sources = [TensorResidual(m).eval() for m in cls.native]
         cls.images = torch.randn(8, 1, 29, 29)
+
+    def test_width_summary_balances_pairs_retention_cost_and_rejects_protocol_changes(self):
+        from experiments.mnist.residual import load_config
+        from experiments.mnist.run import checkpoint_sha256
+        methods = ('official_scalar', 'scalar_fit_full', 'ward_fit_full', 'regular_full')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = dict(base_fields=[6, 12, 24], matched_replicates=[0, 1], cohorts=[])
+            for width, pairs in ((1, [0, 1]), (2, [0, 1]), (2, [2])):
+                config = load_config(Path('configs/cifar10/stage3_residual_c4.json'))
+                config['training']['seeds'] = pairs
+                config['architecture']['fields'] = [width * f for f in manifest['base_fields']]
+                directories = []
+                for pair in pairs:
+                    directory = root / f'width{width}_pair{pair}'
+                    directory.mkdir()
+                    sources = []
+                    for index, task in enumerate(('a', 'b')):
+                        checkpoint = directory / f'{task}.pt'
+                        seed = pair + index * 10000
+                        torch.save(dict(architecture=dict(trainable_parameters=100 * width**2), seed=seed), checkpoint)
+                        sources.append(dict(task=task, seed=seed, checkpoint=str(checkpoint), sha256=checkpoint_sha256(checkpoint)))
+                    protocol = dict(config=config, replicate=pair, sources=sources, calibration_indices=[1, 2])
+                    (directory / 'protocol.json').write_text(json.dumps(protocol))
+                    (directory / 'complete.json').write_text(json.dumps(dict(all_passed=True, check_only=False,
+                        test_evaluated=False, matched_matchers=True, all_depths=True)))
+                    rows = []
+                    for task, a, b in (('a', .9, 0.), ('b', 0., .94)):
+                        rows.append(dict(method=f'model_{task}', shared_blocks=None, replicate=pair,
+                            task_a_accuracy=a, task_b_accuracy=b, mean_task_accuracy=(a+b)/2,
+                            joint_accuracy=(a+b)/2, mean_invariance_error=1e-13,
+                            inference_flops=dict(total=1000 * width**2)))
+                    for depth, condition in [(d, 'baseline') for d in range(1, 7)] + [(6, 'transported_full_downstream')]:
+                        for method in methods:
+                            accuracy = .8 + .01 * pair - ((.1 if width == 1 else .02) if method == 'regular_full' else 0.)
+                            rows.append(dict(method=method, shared_blocks=depth, normalization_condition=condition,
+                                replicate=pair, task_a_accuracy=accuracy, task_b_accuracy=accuracy,
+                                mean_task_accuracy=accuracy, joint_accuracy=accuracy-.1, mean_invariance_error=1e-13,
+                                inference_flops=dict(total=int((2000-100*depth)*width**2))))
+                    (directory / 'results.json').write_text(json.dumps(rows))
+                    directories.append(str(directory))
+                manifest['cohorts'].append(dict(width=width, config=config, replicates=pairs, input_dirs=directories))
+            path = root / 'study.json'; path.write_text(json.dumps(manifest))
+            summarize_width(path, root / 'summary')
+            summary = json.loads((root / 'summary/summary.json').read_text())
+            self.assertEqual(summary['source_hashes_verified'], 10)
+            self.assertEqual(len(summary['rows']), 150)
+            matched = next(g for g in summary['groups'] if g['scope']=='matched' and g['width']==2
+                           and g['method']=='regular_full' and g['shared_blocks']==4)
+            pooled = next(g for g in summary['groups'] if g['scope']=='all_available' and g['width']==2
+                          and g['method']=='regular_full' and g['shared_blocks']==4)
+            self.assertEqual((matched['pairs'], pooled['pairs']), (2, 3))
+            self.assertAlmostEqual(matched['retention_ratio']['mean'], .785/.92)
+            self.assertAlmostEqual(matched['flops_savings_percent']['mean'], 20.)
+            delta = next(g for g in summary['paired_deltas'] if g['scope']=='matched' and g['width']==2 and g['shared_blocks']==4)
+            self.assertAlmostEqual(delta['mean'], -2.)
+            self.assertTrue((root / 'summary/width_compression.pdf').exists())
+            self.assertTrue((root / 'summary/capacity_gap.png').exists())
+            self.assertIn('Model A', (root / 'summary/report.md').read_text())
+            manifest['cohorts'][1]['config']['training']['epochs'] += 1
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'more than width'):
+                summarize_width(path, root / 'bad_recipe')
+            manifest['cohorts'][1]['config']['training']['epochs'] -= 1
+            manifest['cohorts'].append(copy.deepcopy(manifest['cohorts'][0]))
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'duplicate'):
+                summarize_width(path, root / 'duplicate')
 
     def test_scalar_fit_freezes_official_partition_and_improves_same_moment_objective(self):
         from common.reconstruction import fit_decoder

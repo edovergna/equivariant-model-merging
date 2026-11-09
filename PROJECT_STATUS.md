@@ -45,6 +45,14 @@ original source baselines. Existing raw scientific artifacts remain intact.
 
 ## CIFAR-10 additional source cohorts
 
+Next authorized study: widths ×1/×2/×4 with matched pairs 0/1, plus three
+additional ×2 pairs (five total at that width). Ten new specialists, same
+six blocks/ordinary heads and frozen merge settings. All six depths;
+source-relative retention and actual FLOP curves; baseline and corrected
+full-depth conditions reported separately. Existing results are reused.
+[Protocol and expected outputs](docs/cifar10-width-study.md).
+Launch manifest: `results/cifar10_width_launch_20261109T165619Z/study.json`.
+
 Both source cohorts and their merge comparisons completed successfully.
 All 120 metric rows were independently reproduced from saved predictions;
 all eight source checkpoint hashes match. Verification:

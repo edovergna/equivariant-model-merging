@@ -1,0 +1,90 @@
+{
+  "training": {
+    "experiment": "cifar10",
+    "models": [
+      "eq"
+    ],
+    "group": "C4",
+    "seeds": [
+      2,
+      3,
+      4
+    ],
+    "epochs": 200,
+    "batch_size": 128,
+    "learning_rate": 0.1,
+    "weight_decay": 0.0005,
+    "width_scale": 1.0,
+    "validation_size": 5000,
+    "split_seed": 20261001,
+    "train_limit": null,
+    "validation_limit": null,
+    "num_workers": 4,
+    "threads": 4,
+    "dataset": "cifar10",
+    "optimizer": "sgd",
+    "momentum": 0.9,
+    "lr_step_size": 60,
+    "lr_gamma": 0.2
+  },
+  "architecture": {
+    "fields": [
+      12,
+      24,
+      48
+    ],
+    "blocks_per_stage": [
+      2,
+      2,
+      2
+    ],
+    "input_channels": 3,
+    "input_size": 33
+  },
+  "merging": {
+    "status": "width study; six-depth matched methods, canonical regular full fit",
+    "calibration_examples": 1024,
+    "recalibration_examples": 4096,
+    "relative_ridge": 0.0001,
+    "strengths": [
+      1.0
+    ],
+    "target_width": "half of concatenated source scalar width",
+    "initial_shared_prefix": "stem plus first complete identity residual block",
+    "later_boundaries": [
+      "stem",
+      "block1",
+      "stage1",
+      "stage2",
+      "stage3"
+    ],
+    "residual_maps": "one tied stream map per identity-connected stage; independent branch-hidden maps",
+    "shortcuts": "M_out W_skip U_in; identity only when M_out U_in=I",
+    "evaluation": [
+      "source own-task accuracy",
+      "unmerged pair on both tasks",
+      "task-aware mean",
+      "joint",
+      "hidden equivariance",
+      "output invariance",
+      "parameter and state counts"
+    ],
+    "alpha": 0.3,
+    "beta": 1.0,
+    "partition": "canonical regular C4 Ward",
+    "methods": [
+      "official_scalar",
+      "scalar_fit_full",
+      "regular_equal",
+      "regular_full"
+    ],
+    "samples_per_batch": 512,
+    "probe_examples": 16,
+    "shared_blocks": [
+      1,
+      2,
+      6
+    ],
+    "stream_matching_location": "output"
+  }
+}

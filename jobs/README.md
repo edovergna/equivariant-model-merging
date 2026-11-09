@@ -322,6 +322,12 @@ Receipt: `results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.j
 
 ## Matched residual matchers: MNIST, Fashion and CIFAR
 
+Width scaling uses `residual_width.sh`: source check → real timing → ten
+specialists → trained merge check → five six-depth comparisons → CPU
+capacity/compression curves. At most two A100s concurrently. The primary
+cohort is pairs 0/1 at widths ×1/×2/×4; ×2 has three additional pairs.
+Frozen configs/inputs and exact stages: [width study](../docs/cifar10-width-study.md).
+
 New-source merging uses `residual_matched.sh` with variant-check,
 variant-study and variant-summary. Indices 0/1 are CLIP pairs 0/1; 2/3
 are wide pairs 0/1. All six depths/four methods; complete-source gates only.
