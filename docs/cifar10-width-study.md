@@ -91,6 +91,24 @@ The shared account had about 28,289 SBU remaining at setup.
 Frozen launch: `results/cifar10_width_launch_20261109T165619Z/`.
 It contains configs, `study.json`, submission receipt and hashes. Existing
 ×1 and ×2 curves are already available under `existing-summary/`.
+Implementation committed as `0a158d3`. Focused cohort/curve test and the
+existing six-depth matched integration regression pass. The real ×4 CPU
+source gate passes with 1,390,397 native trainable parameters, hidden
+relative RMS 1.29e-6, maximum logit error 2.38e-7, finite gradients and
+strict reload. Existing-data reporting validated 120 rows and eight source
+hashes before launch.
+
+Submitted jobs (all dependencies use `afterok`; invalid dependencies cancel):
+
+| Stage | Job | Array | Depends on |
+|---|---:|---|---:|
+| New-width GPU check | 29036484 | 0 | — |
+| One-epoch timing | 29036486 | 0 | 29036484 |
+| Ten new source specialists | 29036487 | 0–9%2 | 29036486 |
+| Trained ×4 merge gate | 29036488 | 3 | 29036487 |
+| Five six-depth comparisons | 29036489 | 0–4%2 | 29036488 |
+| Tables and capacity curves | 29036490 | 0, CPU | 29036489 |
+
 Final outputs under `summary/`:
 
 - `report.md`, `summary.json`, `curves.csv`, `complete.json`;

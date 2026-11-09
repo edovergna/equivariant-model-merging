@@ -52,6 +52,11 @@ source-relative retention and actual FLOP curves; baseline and corrected
 full-depth conditions reported separately. Existing results are reused.
 [Protocol and expected outputs](docs/cifar10-width-study.md).
 Launch manifest: `results/cifar10_width_launch_20261109T165619Z/study.json`.
+Submitted chain: GPU check **29036484** → timing **29036486** → source
+training **29036487** → trained merge gate **29036488** → comparisons
+**29036489** → CPU tables/curves **29036490**. At most two A100s.
+×4 CPU correctness gate and two focused/regression tests pass. Existing
+120-row width curves are ready under the launch's `existing-summary/`.
 
 Both source cohorts and their merge comparisons completed successfully.
 All 120 metric rows were independently reproduced from saved predictions;
