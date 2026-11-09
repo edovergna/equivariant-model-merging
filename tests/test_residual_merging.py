@@ -42,6 +42,7 @@ from experiments.mnist.residual_merging import (
     benchmark_model,
     benchmark_study,
     summarize_benchmark,
+    summarize_matched,
     ResidualStagePrefixMerge,
     stage_prefix_checks,
     tensor_block_trace,
@@ -200,6 +201,94 @@ class ResidualMergingTests(unittest.TestCase):
         self.assertEqual(report['final_bn']['banks']['']['forward_calls'],12)
         with self.assertRaisesRegex(ValueError,"found 5"):
             recalibrate_downstream_norms(model,loader,torch.device("cpu"),6)
+
+    def test_matched_ward_uses_identical_fit_and_its_own_mean_normalization(self):
+        from experiments.mnist.orbit_merging import scalar_ward
+        from experiments.mnist.task_study import similarities
+        torch.manual_seed(190)
+        values=torch.randn(80,8).double() @ torch.randn(8,8).double()
+        record=dict(sum=values.sum(0),product=values.T@values,count=80)
+        settings=dict(alpha=.3,beta=1.,relative_ridge=1e-4)
+        variants,actions=benchmark_maps([record],settings,matched=True)
+        expected=scalar_ward(similarities(record)[0],4)
+        torch.testing.assert_close(variants['ward_equal'][0].merge,expected.merge,atol=0,rtol=0)
+        fitted=fit_scalar_maps([record],[expected],1e-4,partition_name='unconstrained scalar Ward')[0]
+        torch.testing.assert_close(variants['ward_fit_full'][0].merge,fitted.merge,atol=0,rtol=0)
+        torch.testing.assert_close(variants['ward_fit_full'][0].unmerge,fitted.unmerge,atol=0,rtol=0)
+        rho=regular_actions(8).double()
+        raw=record['product']/80
+        q=sum(g@raw@g.T for g in rho)/4
+        from common.reconstruction import fit_decoder
+        m,u,_=fit_decoder(q,variants['regular_equal'][0].unmerge,ridge=1e-4)
+        torch.testing.assert_close(variants['regular_full'][0].merge,m.float(),atol=1e-6,rtol=1e-6)
+        torch.testing.assert_close(variants['regular_full'][0].unmerge,u.float(),atol=1e-6,rtol=1e-6)
+        # Distinct mean anchors must produce different BN coefficients. This
+        # catches accidentally using the official partition for Ward fitting.
+        maps=backbone_control_maps(self.sources[0])
+        ward_maps=copy.deepcopy(maps)
+        u0=torch.zeros(8,4)
+        u0[torch.arange(8),torch.arange(8)//2]=1
+        ward_maps[0]=ZipMap((u0/u0.sum(0)).T,u0,{})
+        sources=copy.deepcopy(self.sources)
+        with torch.no_grad():
+            sources[0].blocks[0].bn1.banks['4'].weight.fill_(2)
+            sources[1].blocks[0].bn1.banks['4'].weight.fill_(5)
+        variant=dict(official_scalar=maps,ward_equal=ward_maps,ward_fit_full=ward_maps)
+        model=benchmark_model(sources,variant,'ward_fit_full',6,None)
+        torch.testing.assert_close(model.blocks[0].bn1.weight,torch.tensor([2.,2.,5.,5.]))
+        self.assertIsInstance(model.blocks[0].bn1,nn.BatchNorm2d)
+        self.assertFalse(hasattr(model,'stream_actions'))
+
+    def test_matched_comparison_all_depths_and_paired_cohort_summary(self):
+        from experiments.mnist.residual import load_config
+        from experiments.mnist.run import checkpoint_sha256
+        config=load_config(Path('configs/mnist/stage2_residual_mnist_c4.json'))
+        config['training'].update(seeds=[0],threads=2,num_workers=0,batch_size=8)
+        config['architecture']['fields']=[1,2,4]
+        config['merging'].update(calibration_examples=8,recalibration_examples=8,
+                                 probe_examples=2,samples_per_batch=64)
+        torch.manual_seed(191)
+        native=[build_residual_model(config['architecture'])[0].eval() for _ in range(2)]
+        sources=[TensorResidual(m).eval() for m in native]
+        data=TensorDataset(torch.randn(20,1,29,29),torch.arange(20)%10)
+        loader=DataLoader(data,batch_size=8)
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            records=[]
+            for i,t in enumerate(('a','b')):
+                path=root/f'source_{t}.pt'
+                save_checkpoint(path,native[i],{})
+                records.append(dict(task=t,seed=i*10000,checkpoint=str(path),sha256=checkpoint_sha256(path)))
+            supplied=(native,sources,loader,loader,list(range(8)),records)
+            with patch('experiments.mnist.residual_merging.inputs',return_value=supplied):
+                benchmark_study(config,root,root/'matched',root,torch.device('cpu'),matched=True)
+            rows=json.loads((root/'matched/results.json').read_text())
+            self.assertEqual(len(rows),18)
+            self.assertEqual(sum(r['method']=='ward_fit_full' for r in rows),4)
+            original=torch.load(root/'matched/block6/maps.pt',weights_only=True)
+            for depth,select in ((1,(0,3)),(2,(0,3,4))):
+                partial=torch.load(root/f'matched/block{depth}/maps.pt',weights_only=True)
+                for method in original:
+                    for j,index in enumerate(select):
+                        if depth==1 and j==0: continue
+                        for key in ('merge','unmerge'):
+                            torch.testing.assert_close(partial[method][j][key],original[method][index][key],atol=0,rtol=0)
+            for method in ('official_scalar','scalar_fit_full','ward_fit_full','regular_full'):
+                base=torch.load(root/f'matched/block6/{method}.pt',weights_only=True)['state_dict']
+                corrected=torch.load(root/f'matched/block6/transported_full_downstream/{method}.pt',weights_only=True)['state_dict']
+                for key,value in corrected.items():
+                    allowed=key.startswith('blocks.5.bn1.') or (key.startswith(('blocks.5.bn2.','final_bn.')) and
+                        key.endswith(('.running_mean','.running_var','.num_batches_tracked')))
+                    if not allowed: torch.testing.assert_close(value,base[key],atol=0,rtol=0)
+            summarize_matched(config,[root/'matched'],root/'summary',[0])
+            summary=json.loads((root/'summary/summary.json').read_text())
+            self.assertEqual(len(summary['paired_deltas']),12)
+            self.assertEqual(len(summary['groups']),24)
+            self.assertIn('Unconstrained Ward',(root/'summary/report.md').read_text())
+            with self.assertRaisesRegex(ValueError,'Missing declared'):
+                summarize_matched(config,[],root/'missing',[0])
+            with self.assertRaisesRegex(ValueError,'Incomplete, duplicate'):
+                summarize_matched(config,[root/'matched']*2,root/'duplicate',[0])
 
     def test_bn_affine_corrections_preserve_moments_and_group_action(self):
         from experiments.mnist.orbit_merging import fit_equivariant_decoder

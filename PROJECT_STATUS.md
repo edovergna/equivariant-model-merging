@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-11-08. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
+Updated 2026-11-09. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
 Detailed stage gates and qualifications: [research plan](docs/research-plan.md).
 
 ## Current objective
@@ -42,6 +42,26 @@ original source baselines. Existing raw scientific artifacts remain intact.
 | 2: C4 residual CNN | Author preactivation block adapted to separate-task MNIST/Fashion | Five pairs completed: output-matched regular full-fit block means 73.96 +/- 8.02% MNIST / 66.04 +/- 8.46% Fashion; scalar 62.44 +/- 9.10% / 52.43 +/- 11.09%; regular full fit higher on all ten pairs, symmetry retained |
 | 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | First pair depth comparison complete: regular full Avg 91.92/90.28/43.58%, scalar 89.93/87.08/58.67%, fitted scalar 92.13/90.98/69.34%; equivariance retained; second pair training launched |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
+
+## Matched fitted matchers across three datasets
+
+Authorized 2026-11-09: compare unconstrained Ward + fitting, canonical-regular
+equivariant Ward + fitting and official ZipIt + fitting, retaining plain
+ZipIt as a reference. Reuse five MNIST, five Fashion and two CIFAR pairs;
+no new source training. Shared depths 1/2/6, output matching, identical
+calibration data, Ward loss and fitting Q/ridge/strength. Structured BN ties
+regular orbits; scalar BN is independent, an explicit remaining architectural
+difference. At full depth also apply the same BN1 full-affine transport and
+downstream recalibration to all four methods. Both normalization conditions
+are reported separately, without selecting one per method.
+
+Each pair has 18 rows: two original sources and sixteen merge candidates.
+Summaries require the frozen per-dataset cohort and report paired differences,
+mean/sample SD, requested accuracy/FLOPs/invariance columns and the additional
+unconstrained Ward row. Protocol:
+[matched residual comparison](docs/matched-residual-comparison.md).
+Implementation and job dispatcher are prepared; submission recorded below
+once validation completes.
 
 ## CIFAR-10: downstream calibration result
 

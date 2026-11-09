@@ -1,0 +1,140 @@
+# Matched fitted-matcher comparison
+
+Authorized 2026-11-09. Compare the existing C4 residual CNNs on disjoint
+five-class MNIST, Fashion-MNIST and CIFAR-10 tasks. Reuse all completed
+source pairs: MNIST 0–4, Fashion 0–4, CIFAR 0–1, twelve pairs total.
+Source seeds are `(r, 10000+r)`. Do not train more sources or mix dataset
+accuracies into a pooled mean. CIFAR has two pairs, not five.
+
+The goal remains useful performance comparable to ZipIt with equivariance
+retained. This experiment separates a matcher change from reconstruction
+fitting; it does not require the structured method to beat the scalar method.
+
+## Frozen comparisons
+
+All four evaluated methods receive the same source checkpoint pair, training
+calibration images, source activations, spatial samples and target width:
+
+| Method | Initial partition | Fitting |
+|---|---|---|
+| ZipIt | Pinned official greedy scalar matcher, alpha .3 / beta 1 | None; original M/U retained |
+| ZipIt + reconstruction fit | Same official partition | Anchored raw-moment fit, strength 1 / relative ridge 1e-4 |
+| Unconstrained Ward + reconstruction fit | Scalar Ward, unrestricted pair proposals | Identical anchored fit / Q / strength / ridge |
+| Equivariant ZipIt | Ward with group-closed proposals and canonical regular output | Same fit objective and hyperparameters; legal intertwiner anchor |
+
+Ward variants minimize the same standardized reconstruction SSE increase
+per removed coordinate. The group-closed matcher must score all forced
+identifications together; the scalar matcher can remove one coordinate at
+a time. Both allow within-source and cross-source merging, with no alpha
+reuse penalty or beta within-source budget. Neither uses the official
+min-similarity update. The fitted scalar variants are unconstrained after
+their own partitions; all fitted variants use the same C4-symmetrized
+uncentered second moment. Fitting does not optimize labels or gradients.
+
+Same-width merged output: 6/12/24 canonical regular fields for the structured
+method, 24/48/96 scalar coordinates for all methods. The scalar models have
+no guaranteed group action. Nine full-depth maps comprise three stage-tied
+residual streams and six independent branch-hidden maps. Match stream maps
+on stage-end BN/ReLU outputs and branch maps on second-ReLU outputs.
+
+Evaluate one, two and six shared residual blocks. Full-depth maps/branch
+maps are fitted once per pair. Two-block maps select full-depth indices
+0,3,4; one-block matching changes only the stream endpoint and retains the
+same first branch map. Partial models retain the original nonlinear source
+suffixes; six-block models physically store one backbone and linear task
+heads only. Source checkpoints and the architecture/training recipe remain
+unchanged. Old result files are not overwritten.
+
+## Normalization controls
+
+The primary condition at each depth uses each partition's initial mean map
+to initialize normalization affine coefficients, followed by the same
+training-only BN reset on 4,096 images/four rotations. Fitted Ward uses its
+own Ward anchor, never the official ZipIt anchor. The structured model ties
+normalization over canonical regular group orbits; scalar models normalize
+coordinates independently. Thus the paired Ward comparison measures the
+complete symmetry-respecting construction, including necessary normalization
+tying; it does not isolate the linear-map constraint from normalization.
+
+At full depth only, report a second condition for **all four methods**:
+correct block-six BN1 using the fixed source evaluation-affine transport
+`T=M D U`, `t=M b`, then sequentially recalibrate only block-six BN2 and final
+BN running moments. Use the same pooled FP64 evaluation-input estimator and
+4,096 images/four rotations for every method. All other affine coefficients,
+maps, convolutions, heads and earlier statistics are bitwise frozen relative
+to that method's primary-condition checkpoint. Include the explicit affine
+1x1 matrix operation in FLOPs. Neither choose a different condition per
+method nor silently treat the corrected control as unmodified ZipIt.
+
+This yields **18 rows per source pair**: two original specialists, twelve
+primary merged rows (four methods × three depths), and four corrected
+full-depth rows. Twelve pairs give **216 rows**, of which 192 are merged
+candidates. Small GPU gates are separate execution checks, not scientific
+rows, and cannot select a method or normalization condition.
+
+## Data, correctness and reporting
+
+Use each dataset's existing fixed development split. Calibration uses the
+same deterministic balanced 4,096 training-image selection across methods
+and seeds. Matching/fitting uses its first 1,024 images and shared spatial
+rows (up to 512 per batch/action); all four C4 actions are included. Labels
+are used to balance calibration tasks, not to fit maps. BN reset uses all
+4,096 images. No random training crops/flips during calibration. Evaluate
+all 5,000 validation images/four actions. Test data remains reserved.
+
+Run existing source export, uncompressed source recovery, duplicate/oracle,
+official graph transport, map/intertwiner and strict-reload gates. Add
+automatic duplicate recovery audits for scalar Ward on the same activation
+statistics. A failed recovery is reported as failed and stops the job; it
+cannot be counted as a passed test. All structured candidates must pass
+hidden equivariance and output invariance checks. Scalar errors use the
+canonical action as a diagnostic, without claiming scalar equivariance.
+
+Persist activation statistics, all initial/fitted maps, per-map reconstruction
+diagnostics, duplicate audits, checkpoints, predictions and protocol/source/
+implementation hashes. Verify exactly unchanged tensors outside the declared
+full-depth normalization intervention. No uncompressed backbone may remain
+inside a full-depth candidate.
+
+Tables retain Model A, Model B, ZipIt, ZipIt + reconstruction fit and
+Equivariant ZipIt, adding **Unconstrained Ward + reconstruction fit** before
+the equivariant row. Columns remain FLOPs (G), Joint, Task A, Task B, Avg
+and invariance error. Starred source zeros mean the opposite-task head is
+absent. Report mean ± sample SD over each dataset's declared cohort and
+per-pair results, with paired differences for:
+
+- Equivariant Ward fit minus unconstrained Ward fit.
+- Unconstrained Ward fit minus official ZipIt fit.
+- Official ZipIt fit minus unfitted ZipIt.
+
+Keep depths and normalization conditions separate. FLOPs include actual
+convolutions/matmul, explicit maps and both heads; no latency claim. A
+two-pair CIFAR result is exploratory; do not imply five-pair confirmation.
+
+## Execution
+
+Implementation stays in `experiments/mnist/residual_merging.py`, reusing
+`scalar_ward`, `orbit_ward` and the common anchored reconstruction solver.
+CLI commands: `matched` and `matched-summary`; the latter requires an
+explicit declared `--replicates` cohort and rejects missing/duplicate pairs.
+The job dispatcher is `jobs/residual_matched.sh`.
+
+Array indices 0–4 are MNIST pairs 0–4; 5–9 Fashion pairs 0–4; 10–11 CIFAR
+pairs 0–1. Three GPU gates use indices 0,5,10, with at most two A100s in
+parallel. The full array waits for **all three gates** to succeed and also
+uses at most two A100s. A CPU summary job waits for all twelve full jobs,
+then writes one dataset summary each. Invalid dependencies cancel rather
+than leave misleading runnable follow-ups. The dispatcher submits nothing
+itself. All submissions and source/code hashes are recorded in a central
+launch receipt. No additional source training is included.
+
+CPU verification: **31 residual tests pass**, including the new end-to-end
+matched experiment/summary and a separate check that Ward normalization
+actually uses its own partition. Those two tests were rerun after the final
+changes. An independent read-only audit on existing full-calibration
+statistics passes **198/198 scalar-Ward duplicate-recovery fixtures** across
+all ten grayscale pairs and CIFAR pair zero. CIFAR pair one has no prior
+statistics; its new full job performs the same audit. Audit file:
+`results/matched_residual_preflight_20261109/ward_duplicate_audit.json`.
+Shell syntax and whitespace checks pass. Synthetic integration scores are
+execution checks, not benchmark performance or hyperparameter selection.

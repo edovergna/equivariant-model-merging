@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=equi-residual-matched
+#SBATCH --partition=gpu_a100
+#SBATCH --time=00:30:00
+#SBATCH --gpus=1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=32G
+#SBATCH --array=0-11%2
+#SBATCH --output=jobs/slurm-%x-%A_%a.out
+
+set -euo pipefail
+# Frozen existing cohorts: MNIST/Fashion pairs 0..4, CIFAR pairs 0..1.
+# This dispatcher never submits follow-up jobs or trains source checkpoints.
+cd "${SLURM_SUBMIT_DIR:?Submit from repository root}"
+STAGE="${MATCHED_STAGE:?Set check, study or summary}"
+TAG="${MATCHED_RUN_TAG:?Set one persistent cohort tag}"
+INDEX="${SLURM_ARRAY_TASK_ID:?}"
+module purge
+module load 2023 Python/3.11.3-GCCcore-12.3.0
+source "${EQUI_MM_ENV:-${HOME}/.venvs/equi-mm}/bin/activate"
+export OMP_NUM_THREADS=4
+
+if [[ "${STAGE}" == summary ]]; then
+    if (( INDEX != 0 )); then echo "Summary requires index zero" >&2; exit 2; fi
+    for DATASET in mnist fashion_mnist cifar10; do
+        REPLICATES=(0 1 2 3 4)
+        CONFIG="configs/mnist/stage2_residual_${DATASET}_c4.json"
+        RESULT_BASE="results/stage2/residual_${DATASET}_c4"
+        if [[ "${DATASET}" == cifar10 ]]; then
+            REPLICATES=(0 1)
+            CONFIG=configs/cifar10/stage3_residual_c4.json
+            RESULT_BASE=results/stage3/residual_cifar10_c4
+        fi
+        INPUTS=()
+        for REPLICATE in "${REPLICATES[@]}"; do
+            INPUTS+=("${RESULT_BASE}/matched_${TAG}/seed_${REPLICATE}")
+        done
+        python -m experiments.mnist.residual_merging matched-summary \
+            --config "${CONFIG}" --source-dir "${RESULT_BASE}/sources" \
+            --output-dir "results/matched_residual_launch_${TAG}/summary/${DATASET}" \
+            --replicates "${REPLICATES[@]}" --input-dirs "${INPUTS[@]}"
+    done
+    exit
+fi
+if [[ "${STAGE}" != check && "${STAGE}" != study ]]; then
+    echo "Unknown MATCHED_STAGE: ${STAGE}" >&2; exit 2
+fi
+if (( INDEX < 0 || INDEX > 11 )); then echo "Expected indices 0..11" >&2; exit 2; fi
+if (( INDEX < 5 )); then
+    DATASET=mnist; REPLICATE="${INDEX}"
+elif (( INDEX < 10 )); then
+    DATASET=fashion_mnist; REPLICATE=$(( INDEX-5 ))
+else
+    DATASET=cifar10; REPLICATE=$(( INDEX-10 ))
+fi
+CONFIG="configs/mnist/stage2_residual_${DATASET}_c4.json"
+RESULT_BASE="results/stage2/residual_${DATASET}_c4"
+if [[ "${DATASET}" == cifar10 ]]; then
+    CONFIG=configs/cifar10/stage3_residual_c4.json
+    RESULT_BASE=results/stage3/residual_cifar10_c4
+fi
+EXTRA=()
+FAMILY=matched
+if [[ "${STAGE}" == check ]]; then
+    EXTRA+=(--check-only)
+    FAMILY=check-matched
+fi
+python -m experiments.mnist.residual_merging matched \
+    --config "${CONFIG}" --source-dir "${RESULT_BASE}/sources" \
+    --output-dir "${RESULT_BASE}/${FAMILY}_${TAG}/seed_${REPLICATE}" \
+    --device cuda --replicate "${REPLICATE}" "${EXTRA[@]}"

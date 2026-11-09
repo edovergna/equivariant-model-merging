@@ -26,6 +26,13 @@ block 6 (67.08→43.22%). Keeping separate final BN/ReLU gives 43.22% versus
 43.58% shared, so final-readout sharing does not explain the collapse.
 Source-forced feature diagnostics point to block 6 first BN/ReLU as a local
 mismatch to investigate; causal repair remains untested.
+The matched fitted-matcher comparison is prepared for five MNIST, five
+Fashion-MNIST and two CIFAR-10 residual source pairs, sharing 1/2/6 blocks:
+unconstrained Ward fit versus equivariant Ward fit versus official ZipIt fit,
+plus unfitted ZipIt. Calibration and normalization procedures are matched;
+the necessary orbit tying is explicitly documented.
+[Protocol and execution](docs/matched-residual-comparison.md).
+
 The isolated BN1 intervention has now completed (`28997522/28997523`):
 diagonal/full affine transport improves local feature reconstruction but
 reduces regular-full task mean from **43.58% to 37.90/37.16%**. Both scalar

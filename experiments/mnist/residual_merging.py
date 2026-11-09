@@ -27,6 +27,7 @@ from experiments.mnist.orbit_merging import (
     dense_map_checks,
     fit_equivariant_decoder,
     orbit_ward,
+    scalar_ward,
     quotient_actions,
     load_orbit_maps,
 )
@@ -776,13 +777,14 @@ def make_maps(records, settings, regular_only=False):
     return variants, actions
 
 
-def fit_scalar_maps(records, reference, ridge=1e-4):
-    """Fit the frozen official scalar partitions with the same Q/ridge as EqZipIt.
+def fit_scalar_maps(records, reference, ridge=1e-4, partition_name="official scalar ZipIt"):
+    """Fit frozen scalar partitions with the same Q/ridge as EqZipIt.
 
     The official decoder is binary. Its merge uses an epsilon in cluster-size
     normalization; retain that baseline verbatim and use exact cluster means
     as the regression anchor. BN affine initialization remains the official M.
     No output action or intertwining constraint is imposed on the fitted maps.
+    Unconstrained Ward uses the same solver with its own mean/copy anchor.
     """
     if len(records) != len(reference):
         raise ValueError("Expected one frozen scalar partition per activation record")
@@ -794,11 +796,11 @@ def fit_scalar_maps(records, reference, ridge=1e-4):
         m, u, fitted = fit_decoder(moment, mapping.unmerge, strength=1.0, ridge=ridge)
         torch.testing.assert_close(m @ u, torch.eye(len(m), dtype=m.dtype), atol=1e-8, rtol=1e-8)
         result.append(ZipMap(m.float(), u.float(), dict(
-            **fitted, matcher="official scalar ZipIt partition plus anchored residual regression",
+            **fitted, matcher=f"{partition_name} partition plus anchored residual regression",
             partition_frozen=True, equivariance_guaranteed=False,
             moment="same C4-averaged uncentered second moment as equivariant fitting",
-            normalization="frozen official scalar mean map; ordinary scalar BatchNorm",
-            official_merge_anchor_max_difference=float(
+            normalization=f"frozen {partition_name} mean map; ordinary scalar BatchNorm",
+            merge_anchor_max_difference=float(
                 (mapping.merge.double() - (mapping.unmerge.double() / mapping.unmerge.sum(0)).T).abs().max()),
         )))
     return result
@@ -1662,29 +1664,37 @@ def full_study(config, source, output, root, device, reference, replicate=0, che
 
 
 BENCHMARK_METHODS = ("official_scalar", "scalar_fit_full", "regular_equal", "regular_full")
+MATCHED_METHODS = ("official_scalar", "scalar_fit_full", "ward_fit_full", "regular_full")
 BENCHMARK_NAMES = {"model_a": "Model A", "model_b": "Model B", "official_scalar": "ZipIt",
                    "scalar_fit_full": "ZipIt + reconstruction fit", "regular_full": "Equivariant ZipIt",
+                   "ward_fit_full": "Unconstrained Ward + reconstruction fit",
                    "regular_equal": "Equivariant equal mean (ablation)"}
 
 
-def benchmark_maps(records, settings):
+def benchmark_maps(records, settings, matched=False):
     """One official partition and one canonical regular partition, with paired fits."""
     variants, actions = make_maps(records, settings, regular_only=True)
-    return dict(official_scalar=variants["official_scalar"],
+    result = dict(official_scalar=variants["official_scalar"],
                 scalar_fit_full=fit_scalar_maps(records, variants["official_scalar"], settings["relative_ridge"]),
-                regular_equal=variants["equal_mean"], regular_full=variants["fit_full"]), actions
+                regular_equal=variants["equal_mean"], regular_full=variants["fit_full"])
+    if matched:
+        result["ward_equal"] = [scalar_ward(study.similarities(r)[0], len(r["sum"])//2) for r in records]
+        result["ward_fit_full"] = fit_scalar_maps(records, result["ward_equal"], settings["relative_ridge"],
+                                                  partition_name="unconstrained scalar Ward")
+    return result, actions
 
 
 def benchmark_model(sources, variants, method, blocks, actions):
     structured = method.startswith("regular_")
-    norm = variants["regular_equal"] if structured else variants["official_scalar"]
+    norm = variants["regular_equal"] if structured else variants[
+        "ward_equal" if method == "ward_fit_full" else "official_scalar"]
     if blocks == 6:
         return ResidualBackboneMerge(sources, variants[method], actions if structured else None, norm)
     return ResidualPrefixMerge(sources, variants[method], blocks, actions if structured else None, norm)
 
 
 def benchmark_study(config, source, output, root, device, replicate=0, check_only=False,
-                    evaluation_split="validation", reference=None):
+                    evaluation_split="validation", reference=None, matched=False):
     """Standalone frozen comparison at one/two/six blocks; no historical run chain."""
     if evaluation_split not in ("validation", "test"):
         raise ValueError("Expected validation or test evaluation")
@@ -1692,6 +1702,9 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
         raise ValueError("Test evaluation requires a completed validation reference and full evaluation")
     if output.exists():
         raise FileExistsError(output)
+    if matched and evaluation_split != "validation":
+        raise ValueError("Matched ablation currently uses validation only; test stays reserved")
+    methods = MATCHED_METHODS if matched else BENCHMARK_METHODS
     torch.set_num_threads(config["training"]["threads"])
     seed_everything(0)
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -1720,10 +1733,14 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
                               config["training"], device, 0) if check_only else validation)
     protocol = dict(config=config, replicate=replicate, sources=source_records, calibration_indices=indices,
                     evaluation_split=evaluation_split, test_evaluated=evaluation_split == "test", check_only=check_only,
-                    shared_blocks=[1, 2, 6], stream_matching_location="output", methods=list(BENCHMARK_METHODS),
+                    shared_blocks=[1, 2, 6], stream_matching_location="output", methods=list(methods),
+                    study="matched fitted matchers v1" if matched else "original residual benchmark",
+                    normalization_conditions=["baseline", "transported_full_downstream"] if matched else ["baseline"],
+                    normalization_condition_depths={"baseline": [1, 2, 6], "transported_full_downstream": [6]} if matched else None,
                     primary_equivariant="regular_full", source_training=False, head_refitting=False,
                     scalar_fit="frozen official clusters; exact mean anchor; same symmetrized raw Q, ridge and strength=1 as EqZipIt",
-                    normalization="official scalar M for both scalar methods; regular equal M for both regular methods; training-only BN reset",
+                    normalization="partition mean affine initialization and identical training-only BN reset; regular actions use orbit-tied BN, scalar variants independent BN",
+                    matched_comparison_caveat="Ward objective and fit matched; equivariant proposals impose group closure, canonical regular output, and orbit-tied normalization" if matched else None,
                     matching_labels_used=False, reference=str(reference.resolve()) if reference is not None else None,
                     implementation_sha256={str(p.relative_to(ROOT)): checkpoint_sha256(p) for p in (
                         Path(__file__).resolve(), ROOT / "common/reconstruction.py", ROOT / "common/zipit_reference.py",
@@ -1758,8 +1775,8 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
         first_records = collect_statistics(sources, cal, device, count, config["merging"]["samples_per_batch"], "output", 1)
         for key in ("sum", "product", "count"):
             torch.testing.assert_close(first_records[1][key], full_records[3][key], atol=0, rtol=0)
-        full_variants, full_actions = benchmark_maps(full_records, config["merging"])
-        first_variants, first_actions = benchmark_maps(first_records[:1], config["merging"])
+        full_variants, full_actions = benchmark_maps(full_records, config["merging"], matched)
+        first_variants, first_actions = benchmark_maps(first_records[:1], config["merging"], matched)
     for blocks in (1, 2, 6):
         destination = output / f"block{blocks}"
         destination.mkdir()
@@ -1774,11 +1791,11 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
         elif blocks == 2:
             select = (0, 3, 4)
             records = [full_records[i] for i in select]
-            variants = {method: [full_variants[method][i] for i in select] for method in BENCHMARK_METHODS}
+            variants = {method: [sequence[i] for i in select] for method, sequence in full_variants.items()}
             actions = [full_actions[i] for i in select]
         else:
             records = first_records
-            variants = {method: first_variants[method] + [full_variants[method][3]] for method in BENCHMARK_METHODS}
+            variants = {method: sequence + [full_variants[method][3]] for method, sequence in first_variants.items()}
             actions = first_actions + [full_actions[3]]
         torch.save(records, destination / "activation_statistics.pt")
         torch.save({method: [dict(merge=m.merge, unmerge=m.unmerge, metadata=m.metadata) for m in maps]
@@ -1791,10 +1808,12 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
                 official=study.automatic_duplicate_audit(records, config["merging"]["alpha"], [config["merging"]["beta"]]),
                 regular=study.automatic_duplicate_audit(records, config["merging"]["alpha"], [config["merging"]["beta"]],
                     matching=lambda corr, width: canonical_regular_map(orbit_ward(corr, width, regular_only=True))))
+            if matched:
+                duplicates["scalar_ward"] = study.automatic_duplicate_audit(records, 0, [None], matching=scalar_ward)
             write_json(destination / "duplicate_checks.json", duplicates)
             if not all(r["recovery_passed"] for fixtures in duplicates.values() for r in fixtures):
                 raise AssertionError("Automatic duplicate recovery failed; inspect duplicate_checks.json")
-        for method in BENCHMARK_METHODS:
+        for method in methods:
             model = benchmark_model(sources, variants, method, blocks, actions).to(device)
             seen = recalibrate_batch_norm(model, cal, device,
                 min(128, config["merging"]["recalibration_examples"]) if check_only else config["merging"]["recalibration_examples"])
@@ -1820,6 +1839,7 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
             if blocks == 6 and (hasattr(restored, "sources") or hasattr(restored, "suffixes")):
                 raise AssertionError("Full benchmark retained source backbones")
             row = dict(label=f"{method}_block{blocks}", method=method, replicate=replicate,
+                       normalization_condition="baseline",
                        shared_blocks=blocks, stream_matching_location="output",
                        representation_family="regular" if structured else "scalar", equivariance_guaranteed=structured,
                        retained_source_backbones=blocks != 6, strict_reload_passed=True,
@@ -1831,19 +1851,62 @@ def benchmark_study(config, source, output, root, device, replicate=0, check_onl
             rows.append(row)
             write_json(output / "results.json", rows)
             print(f"block{blocks}/{method}: mean={metrics['mean_task_accuracy']:.2%} joint={metrics['joint_accuracy']:.2%}", flush=True)
+            if matched and blocks == 6:
+                # Freeze each calibrated baseline, then apply the SAME one-site
+                # affine rule and downstream-moment estimator to every method.
+                before = {key: value.clone() for key, value in restored.state_dict().items()}
+                assigned = actions[2] if structured else None
+                matrix, bias, affine = correct_block6_bn1(restored, sources, variants[method][2],
+                                                         "transported_full", assigned)
+                calibration = recalibrate_downstream_norms(restored, cal, device,
+                    min(128, config["merging"]["recalibration_examples"]) if check_only else config["merging"]["recalibration_examples"])
+                for key,value in restored.state_dict().items():
+                    allowed = key.startswith("blocks.5.bn1.") or (
+                        key.startswith(("blocks.5.bn2.", "final_bn.")) and key.endswith(
+                            (".running_mean", ".running_var", ".num_batches_tracked")))
+                    if not allowed:
+                        torch.testing.assert_close(value, before[key], atol=0, rtol=0)
+                checks[f"{method}_correction_only_bn1_and_downstream_moments"] = True
+                corrected_dir = destination / "transported_full_downstream"
+                corrected_dir.mkdir(exist_ok=True)
+                corrected_checkpoint = corrected_dir / f"{method}.pt"
+                save_checkpoint(corrected_checkpoint, restored, dict(method=method, shared_blocks=6,
+                    normalization_condition="transported_full_downstream", config=config))
+                reloaded = benchmark_model(sources, variants, method, 6, actions).to(device)
+                reloaded.blocks[5].bn1 = FixedAffineNorm(matrix.to(device), bias.to(device))
+                reloaded.load_state_dict(torch.load(corrected_checkpoint,map_location=device,weights_only=True)["state_dict"], strict=True)
+                reloaded.eval()
+                with torch.inference_mode():
+                    torch.testing.assert_close(reloaded(images),restored(images),atol=3e-5,rtol=3e-4)
+                    hidden = backbone_equivariance(reloaded, images)
+                metrics,predictions = study.evaluate(reloaded,loader,device)
+                if structured and (hidden["relative_rms"]>2e-5 or metrics["mean_invariance_error"]>1e-8):
+                    raise AssertionError("Matched normalization correction broke equivariance")
+                corrected = dict(row, label=f"{method}_block6_corrected",
+                    normalization_condition="transported_full_downstream", affine_audit=affine,
+                    downstream_calibration=calibration, hidden_equivariance=hidden,
+                    artifact_directory=str(corrected_dir.resolve()), **metrics,
+                    **study.resources(reloaded), inference_flops=inference_flops(reloaded,images[:1]))
+                rows.append(corrected)
+                torch.save(predictions,corrected_dir/f"{method}_predictions.pt")
+                write_json(output/"results.json",rows)
+                print(f"block6/{method}/corrected: mean={metrics['mean_task_accuracy']:.2%} joint={metrics['joint_accuracy']:.2%}",flush=True)
     checks["branch_hidden_maps_fixed_across_depths"] = True
     write_json(output / "checks.json", checks)
     write_json(output / "complete.json", dict(rows=len(rows), all_passed=True, check_only=check_only,
                test_evaluated=evaluation_split == "test", evaluation_split=evaluation_split,
-               source_training=False, head_refitting=False, scalar_fit_partition_frozen=True))
+               source_training=False, head_refitting=False, scalar_fit_partition_frozen=True,
+               matched_matchers=matched))
     lines = ["# Residual merging benchmark", "", f"Pair {replicate}; {evaluation_split}; all four C4 actions.",
              "Integration scores are execution checks only." if check_only else "Training-only calibration and BN reset; no head refitting.",
              "Source missing heads score zero by label coverage (*), not measured transfer.", ""]
-    for blocks in (1, 2, 6):
-        lines += [f"## {blocks} shared residual blocks", "", "| Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |",
+    for blocks,condition in [(1,"baseline"),(2,"baseline"),(6,"baseline")] + ([(6,"transported_full_downstream")] if matched else []):
+        lines += [f"## {blocks} shared residual blocks; {condition}", "", "| Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |",
                   "|---|---:|---:|---:|---:|---:|---:|"]
-        for method in ("model_a", "model_b", "official_scalar", "scalar_fit_full", "regular_full"):
-            r = next(r for r in rows if r["method"] == method and (r["shared_blocks"] is None or r["shared_blocks"] == blocks))
+        display_methods = ("model_a", "model_b", "official_scalar", "scalar_fit_full") + (("ward_fit_full",) if matched else ()) + ("regular_full",)
+        for method in display_methods:
+            r = next(r for r in rows if r["method"] == method and (r["shared_blocks"] is None or
+                     (r["shared_blocks"] == blocks and r["normalization_condition"] == condition)))
             a = f"{100*r['task_a_accuracy']:.2f}" + ("*" if method == "model_b" else "")
             b = f"{100*r['task_b_accuracy']:.2f}" + ("*" if method == "model_a" else "")
             lines.append(f"| {BENCHMARK_NAMES[method]} | {r['inference_flops']['total']/1e9:.3f} | {100*r['joint_accuracy']:.2f} | {a} | {b} | {100*r['mean_task_accuracy']:.2f} | {r['mean_invariance_error']:.2e} |")
@@ -2320,9 +2383,90 @@ def summarize_benchmark(config, directories, output):
                test_evaluated=split == "test"))
 
 
+def summarize_matched(config, directories, output, replicates):
+    """Aggregate exactly the declared existing-source cohort, with paired deltas."""
+    import statistics
+    if output.exists():
+        raise FileExistsError(output)
+    cohort = set(replicates)
+    if not cohort or len(cohort) != len(replicates) or not cohort <= set(config["training"]["seeds"]):
+        raise ValueError("Select a distinct prescribed source cohort")
+    expected = {(f"model_{t}",None,"source") for t in ("a","b")}
+    expected |= {(m,d,"baseline") for m in MATCHED_METHODS for d in (1,2,6)}
+    expected |= {(m,6,"transported_full_downstream") for m in MATCHED_METHODS}
+    rows,seen,hashes,calibration = [],set(),set(),None
+    for directory in directories:
+        protocol = json.loads((directory/"protocol.json").read_text())
+        complete = json.loads((directory/"complete.json").read_text())
+        current = json.loads((directory/"results.json").read_text())
+        pair = protocol["replicate"]
+        actual = {(r["method"],r["shared_blocks"],r.get("normalization_condition","source")) for r in current}
+        if (not complete["all_passed"] or complete["check_only"] or complete["test_evaluated"]
+                or not complete.get("matched_matchers") or protocol["config"] != config
+                or pair in seen or pair not in cohort or len(current)!=len(expected) or actual!=expected
+                or any(r["replicate"] != pair for r in current)):
+            raise ValueError("Incomplete, duplicate or incompatible matched cohort")
+        if calibration is None:
+            calibration=protocol["calibration_indices"]
+        if calibration!=protocol["calibration_indices"]:
+            raise ValueError("Matched calibration selection differs across pairs")
+        for source in protocol["sources"]:
+            if source["sha256"] in hashes or checkpoint_sha256(Path(source["checkpoint"]))!=source["sha256"]:
+                raise ValueError("Repeated or changed source checkpoint")
+            hashes.add(source["sha256"])
+        seen.add(pair)
+        rows.extend(current)
+    if seen!=cohort:
+        raise ValueError("Missing declared matched source pairs")
+    metrics=("joint_accuracy","task_a_accuracy","task_b_accuracy","mean_task_accuracy","mean_invariance_error")
+    def stats(values):
+        return dict(mean=statistics.mean(values), sample_std=statistics.stdev(values) if len(values)>1 else 0.)
+    groups,deltas=[],[]
+    lines=["# Matched fitted-matcher comparison", "",
+           f"{config['training']['dataset']}; pairs {sorted(cohort)}; full validation/four C4 actions; mean ± sample SD.",
+           "Same source inputs, scalar Pearson matrix, fitted raw-moment objective, ridge/strength and BN procedure. Structured normalization ties canonical regular orbits; scalar normalization remains independent.",
+           "Ward differs only in allowed proposals/output action before fitting and the corresponding normalization tying; this is not an isolation of linear constraints from normalization.", ""]
+    for depth,condition in [(1,"baseline"),(2,"baseline"),(6,"baseline"),(6,"transported_full_downstream")]:
+        lines += [f"## {depth} shared blocks; {condition}", "",
+                  "| Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |",
+                  "|---|---:|---:|---:|---:|---:|---:|"]
+        for method in ("model_a","model_b",*MATCHED_METHODS):
+            selected=[r for r in rows if r["method"]==method and (r["shared_blocks"] is None or
+                (r["shared_blocks"]==depth and r["normalization_condition"]==condition))]
+            if len(selected)!=len(cohort) or len({r["inference_flops"]["total"] for r in selected})!=1:
+                raise ValueError("Unpaired matched aggregate or inconsistent FLOPs")
+            result=dict(method=method,shared_blocks=depth,normalization_condition=condition,pairs=len(cohort),
+                flops_g=selected[0]["inference_flops"]["total"]/1e9,
+                **{key:stats([r[key] for r in selected]) for key in metrics})
+            groups.append(result)
+            cells=[f"{100*result[key]['mean']:.2f} ± {100*result[key]['sample_std']:.2f}" for key in metrics[:4]]
+            if method=="model_a": cells[2]+="*"
+            if method=="model_b": cells[1]+="*"
+            lines.append(f"| {BENCHMARK_NAMES[method]} | {result['flops_g']:.3f} | "+" | ".join(cells)+f" | {result['mean_invariance_error']['mean']:.2e} |")
+        for left,right in (("regular_full","ward_fit_full"),("ward_fit_full","scalar_fit_full"),
+                           ("scalar_fit_full","official_scalar")):
+            differences=[]
+            for pair in sorted(cohort):
+                def lookup(method):
+                    return next(r for r in rows if r['replicate']==pair and r['method']==method
+                        and r['shared_blocks']==depth and r['normalization_condition']==condition)
+                a,b=lookup(left),lookup(right)
+                differences.append(dict(replicate=pair,**{key:a[key]-b[key] for key in metrics[:4]}))
+            deltas.append(dict(left=left,right=right,shared_blocks=depth,normalization_condition=condition,
+                paired_rows=differences,**{key:stats([r[key] for r in differences]) for key in metrics[:4]}))
+        lines.append("")
+    lines += ["Starred zeros mean absent other-task heads. FLOPs count convolutions/matmul for both heads and explicit maps; no latency claim. Sample SD is across source pairs, not across images. Test remains reserved.", ""]
+    output.mkdir(parents=True)
+    write_json(output/"summary.json",dict(groups=groups,paired_deltas=deltas,rows=rows,
+        dataset=config['training']['dataset'],replicates=sorted(cohort),source_hashes_verified=len(hashes),
+        inputs=[str(p.resolve()) for p in directories],standard_deviation="sample ddof=1"))
+    (output/"report.md").write_text("\n".join(lines))
+    write_json(output/"complete.json",dict(all_passed=True,pairs=len(cohort),test_evaluated=False))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "localize", "normalization"))
+    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "matched", "matched-summary", "localize", "normalization"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -2333,11 +2477,17 @@ def main():
     parser.add_argument("--recalibrate-downstream", action="store_true",
                         help="normalization only: reference a completed correction and update downstream BN moments")
     parser.add_argument("--replicate", type=int, default=0)
+    parser.add_argument("--replicates", type=int, nargs="+")
     parser.add_argument("--evaluation-split", choices=("validation", "test"), default="validation")
     parser.add_argument("--input-dirs", type=Path, nargs="+")
     args = parser.parse_args()
     if args.recalibrate_downstream and args.command != "normalization":
         parser.error("--recalibrate-downstream requires normalization")
+    if args.command == "matched-summary":
+        if not args.input_dirs or not args.replicates:
+            parser.error("matched-summary requires --input-dirs and the frozen --replicates cohort")
+        summarize_matched(load_config(args.config),args.input_dirs,args.output_dir,args.replicates)
+        return
     if args.command == "normalization":
         if args.reference_dir is None:
             parser.error("normalization requires the completed localization reference")
@@ -2356,10 +2506,10 @@ def main():
             parser.error("benchmark-summary requires --input-dirs for all prescribed pairs")
         summarize_benchmark(load_config(args.config), args.input_dirs, args.output_dir)
         return
-    if args.command == "benchmark":
+    if args.command in ("benchmark", "matched"):
         benchmark_study(load_config(args.config), args.source_dir, args.output_dir, args.data_root,
                         torch.device(args.device), args.replicate, args.check_only,
-                        args.evaluation_split, args.reference_dir)
+                        args.evaluation_split, args.reference_dir, matched=args.command=="matched")
         return
     if args.command=="full-study":
         if args.reference_dir is None:

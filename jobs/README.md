@@ -320,6 +320,19 @@ Both completed 0:0 (0:38/0:48). Regular-full Avg is 43.56% baseline versus
 symmetry retained. All twelve rows independently verify; no follow-up jobs.
 Receipt: `results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.json`.
 
+## Matched residual matchers: MNIST, Fashion and CIFAR
+
+`residual_matched.sh` runs the cross-dataset matched fitted-matcher study
+without training sources. `MATCHED_STAGE=check|study|summary` and a fixed
+`MATCHED_RUN_TAG` are required. Indices 0–4 are MNIST pairs, 5–9 Fashion,
+10–11 CIFAR. Gate indices 0,5,10 precede the complete 0–11 array; cap both
+GPU arrays at two simultaneous A100s. A CPU summary uses array index zero
+after every full job succeeds. It checks exactly five/five/two completed
+pairs, preserving per-dataset results and paired differences. Invalid
+dependencies cancel. No follow-up is submitted by the script itself.
+The same four methods, 1/2/6 depths and full-depth normalization control are
+evaluated on every pair. [Full protocol](../docs/matched-residual-comparison.md).
+
 ## Separate-task small CNN
 
 Completed source training array `28821419` and merge job `28821625`. See
