@@ -136,3 +136,7 @@ Receipt, frozen configs, old-source references, implementation checksums and
 a copy of the small prototype bank and its provenance:
 `results/stage3/cifar10_source_variants_launch_20261109T122554Z/`.
 No merge jobs or additional source cohorts were submitted.
+Both GPU checks subsequently completed 0:0: CLIP 0:32, width x2 0:29.
+All source architecture/symmetry/gradient/reload gates pass on A100, with
+hidden relative RMS below 9.45e-7. Timing remains queued and full training
+depends on timing success; no source-performance or cost estimate yet.

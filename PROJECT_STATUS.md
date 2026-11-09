@@ -64,7 +64,9 @@ four-hour source limits, invalid-dependency cancellation. Targets/configs/
 reference-source/code hashes and the bank snapshot are in
 `results/stage3/cifar10_source_variants_launch_20261109T122554Z/`.
 Both new source roots are distinct from existing checkpoints. Full training
-is scheduled; source accuracy and timing estimates are pending. Detailed protocol:
+is scheduled; source accuracy and timing estimates are pending. Both GPU
+checks completed 0:0 (CLIP 0:32, wide 0:29), with hidden relative RMS below
+9.45e-7. Timing is queued; full sources wait for timing. Detailed protocol:
 [CIFAR source variants](docs/cifar10-source-variants.md).
 
 ## Intermediate depths and capacity proposal
