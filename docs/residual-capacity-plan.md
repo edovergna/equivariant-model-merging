@@ -3,6 +3,10 @@
 Discussion requested 2026-11-09. This is a proposed additional setting,
 separate from the authorized frozen-map depths 3/4/5. Architecture instances
 were inspected on CPU; no capacity-source training is submitted here.
+The subsequent request authorizes two CIFAR pairs at doubled width and two
+at current width with CLIP targets. Execution is documented separately in
+[the source-variant protocol](cifar10-source-variants.md); the proposal below
+records the reasoning and measured architecture sizes before that request.
 
 ## Depth and width conventions
 

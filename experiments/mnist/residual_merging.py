@@ -872,6 +872,8 @@ def hidden_equivariance(model, images):
 
 
 def inputs(config, source, root, device, replicate=0):
+    if "readout" in config["architecture"]:
+        raise ValueError("CLIP-text sources require a prototype-aware merge/readout adapter; the five-logit adapter is not applicable")
     training = config["training"]
     if replicate not in training["seeds"]:
         raise ValueError("Replicate must be in the frozen source config")

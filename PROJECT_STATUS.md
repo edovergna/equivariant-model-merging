@@ -45,6 +45,21 @@ original source baselines. Existing raw scientific artifacts remain intact.
 
 ## Intermediate depths and capacity proposal
 
+On 2026-11-09 the user authorized two CIFAR pairs per new setting: current
+width with fixed CLIP text targets, and width x2 with ordinary five-class
+heads. Eight sources, A seeds 0/1 and B 10000/10001. Both keep six blocks,
+the original 200-epoch SGD recipe, image pipeline and task/development split.
+CLIP uses a shared normalized 10x512 ViT-B/32 text bank (pinned official
+CLIP revision and verified weights), fixed cosine scale 100 and own-task
+five-column CE. Backbone image weights remain randomly initialized.
+Wide fields 12/24/48 give 348,449 trainable parameters; the narrow text
+readout gives 100,214. CLIP source validation will score all ten prototypes,
+including actual opposite-task accuracy. Its future merging requires the
+prototype-aware readout adapter; the current five-logit adapter rejects it.
+All 33 residual tests and both full-width CPU source gates pass. GPU checks,
+one-epoch timing and eight-source submission are prepared. Detailed protocol:
+[CIFAR source variants](docs/cifar10-source-variants.md).
+
 Authorized 2026-11-09: fill shared depths 3/4/5 on all twelve completed
 matched source pairs and four methods. Load existing maps and shared-prefix
 coefficients verbatim, retain source suffixes, use the same BN reset, and

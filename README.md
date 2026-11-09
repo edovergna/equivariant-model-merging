@@ -43,7 +43,12 @@ The authorized next extension fills depths 3/4/5 on all twelve pairs using
 the cached maps and coefficients. A separate [capacity proposal](docs/residual-capacity-plan.md)
 isolates width from depth: our current model has six residual blocks
 (14 main-path layers), while ZipIt's CIFAR model uses nine blocks and wider
-features. No new capacity sources have been submitted.
+features. The capacity proposal precedes the subsequent training request below.
+The subsequent request authorizes **two CIFAR pairs with shared CLIP text
+targets and two with doubled width**: eight new specialists. Both keep six
+blocks and the current SGD/data recipe; text targets use a 512D invariant
+head, wider models keep five-class logits. CPU checks and all 33 residual
+tests pass. [Source variant protocol](docs/cifar10-source-variants.md).
 Depth gate/full/summary jobs **29020346/29020347/29020350** are submitted;
 results pending.
 

@@ -1,0 +1,18 @@
+{
+  "purpose": "Frozen CIFAR-10 class-name targets; no CLIP image inference",
+  "upstream": "https://github.com/openai/CLIP",
+  "revision": "d50d76daa670286dd6cacf3bcd80b5e4823fc8e1",
+  "license": "MIT",
+  "revision_source": "Pinned CLIP dependency in ZipIt 1b6ca40ba7fa6203b3bb5511d404f756d3274372 requirements.txt",
+  "model": "ViT-B/32",
+  "weight_sha256": "40d365715913c9da98579312b702a82c18be219cc2a73407c4526f58eba950af",
+  "prototype_bank": "results/stage3/cifar10_clip_text_targets/class_prototypes.pt",
+  "prototype_sha256": "4b89ffc6d41e08059e54ea7e4dd7abda518b092fe7b567186bd4f2a77b3cb6cd",
+  "prompt_template": "a photo of a {class_name}",
+  "embedding_dimension": 512,
+  "normalization": "L2 unit vectors, FP32; fixed cosine logit scale 100",
+  "class_order": ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"],
+  "local_runtime": {"ftfy": "6.3.1", "regex": "2024.11.6", "wcwidth": "0.2.13"},
+  "installation": "Pinned source in .deps/CLIP, dependencies in .deps/clip-runtime; shared virtualenv unchanged",
+  "training_deviation": "Retain our fixed CIFAR SGD/200-epoch schedule; not the official ZipIt CLIP optimizer schedule"
+}

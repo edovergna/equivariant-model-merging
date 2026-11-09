@@ -22,6 +22,24 @@ CONFIG=configs/cifar10/stage3_residual_c4.json
 RESULT_ROOT="${CIFAR_ROOT:-results/stage3/residual_cifar10_c4}"
 DATA_ROOT="${CIFAR_DATA_ROOT:-data}"
 TAG="${CIFAR_RUN_TAG:-${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID}}}"
+# Additional source cohorts: gate/time indices 0=CLIP targets, 1=width x2;
+# training indices 0..3=CLIP A0/B0/A1/B1, 4..7=wide A0/B0/A1/B1.
+if [[ "${STAGE}" == variant-check || "${STAGE}" == variant-time || "${STAGE}" == variant-train ]]; then
+    if [[ "${STAGE}" == variant-train ]]; then
+        if (( INDEX<0 || INDEX>7 )); then echo "Variants train requires indices 0..7" >&2; exit 2; fi
+        VARIANT=$(( INDEX/4 ))
+        INDEX=$(( INDEX%4 ))
+        STAGE=train
+    else
+        if (( INDEX<0 || INDEX>1 )); then echo "Variants check/time requires indices 0..1" >&2; exit 2; fi
+        VARIANT="${INDEX}"
+        INDEX=0
+        STAGE="${STAGE#variant-}"
+    fi
+    if (( VARIANT==0 )); then SUFFIX=clip_text; else SUFFIX=wide2; fi
+    CONFIG="configs/cifar10/stage3_residual_c4_${SUFFIX}.json"
+    RESULT_ROOT="results/stage3/residual_cifar10_c4_${SUFFIX}"
+fi
 case "${STAGE}" in
     prepare|check|time)
         if (( INDEX != 0 )); then echo "${STAGE} requires index 0" >&2; exit 2; fi
@@ -29,6 +47,15 @@ case "${STAGE}" in
         if [[ "${STAGE}" == prepare ]]; then DEVICE=cpu; fi
         python -m experiments.mnist.residual "${STAGE}" --config "${CONFIG}" \
             --data-root "${DATA_ROOT}" --output-dir "${RESULT_ROOT}/${STAGE}_${TAG}" --device "${DEVICE}"
+        if [[ "${STAGE}" == time && "${CIFAR_STAGE:-}" == variant-time ]]; then
+            # A timing failure cancels the dependent full array. This compares
+            # a conservative estimate with its declared four-hour wall limit.
+            python - "${RESULT_ROOT}/${STAGE}_${TAG}/timing.json" <<'PY'
+import json, sys
+rows=json.load(open(sys.argv[1]))['rows']
+assert all(r['estimated_run_hours']*1.5 < 4 for r in rows), 'One-epoch estimate exceeds four-hour training limit'
+PY
+        fi
         ;;
     train-pilot|train)
         if [[ "${STAGE}" == train-pilot ]]; then MAX_INDEX=1; else MAX_INDEX=9; fi

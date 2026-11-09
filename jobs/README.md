@@ -322,6 +322,16 @@ Receipt: `results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.j
 
 ## Matched residual matchers: MNIST, Fashion and CIFAR
 
+CIFAR source variants use the existing `stage3_residual_cifar10.sh`:
+`variant-check` and `variant-time` arrays 0–1%2 select CLIP targets/current
+width and ordinary heads/width x2. `variant-train` array 0–7%2 trains four
+specialists per setting after gates/timing. Indices 0–3 are CLIP A0/B0/A1/B1;
+4–7 wide A0/B0/A1/B1. Both configurations declare seeds 0/1, 200 epochs and
+the same CIFAR SGD/data pipeline. One A100/task, at most two total, four-hour
+source limit and invalid-dependency cancellation. Timing checks a buffered
+estimate against that limit; scripts submit nothing automatically. Protocol:
+[CIFAR source variants](../docs/cifar10-source-variants.md).
+
 The subsequent frozen-map extension uses `MATCHED_STAGE=depth-check|depth|depth-summary`,
 the same 0–11 cohort and `MATCHED_REFERENCE_TAG=20261109T105349Z`. It adds
 depths 3/4/5, rechecks depth two and retains all original curve rows. No
