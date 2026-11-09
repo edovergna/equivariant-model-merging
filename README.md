@@ -39,6 +39,11 @@ CIFAR remains weaker (50.15% versus 69.15% official fit; common BN correction
 55.81% versus 69.13%). Structured invariance remains about 1e-12. All 216
 prediction rows and 504 fitted maps independently verify; detailed tables
 and paired comparisons are in the protocol/results report.
+The authorized next extension fills depths 3/4/5 on all twelve pairs using
+the cached maps and coefficients. A separate [capacity proposal](docs/residual-capacity-plan.md)
+isolates width from depth: our current model has six residual blocks
+(14 main-path layers), while ZipIt's CIFAR model uses nine blocks and wider
+features. No new capacity sources have been submitted.
 
 The isolated BN1 intervention has now completed (`28997522/28997523`):
 diagonal/full affine transport improves local feature reconstruction but

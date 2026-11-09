@@ -322,6 +322,12 @@ Receipt: `results/stage3/cifar10_downstream_launch_20261108T163125Z/submission.j
 
 ## Matched residual matchers: MNIST, Fashion and CIFAR
 
+The subsequent frozen-map extension uses `MATCHED_STAGE=depth-check|depth|depth-summary`,
+the same 0–11 cohort and `MATCHED_REFERENCE_TAG=20261109T105349Z`. It adds
+depths 3/4/5, rechecks depth two and retains all original curve rows. No
+matching/fitting/training is repeated. Outputs use `matched-depth_<tag>`;
+central summaries use `matched_residual_depth_launch_<tag>/summary/`.
+
 `residual_matched.sh` runs the cross-dataset matched fitted-matcher study
 without training sources. `MATCHED_STAGE=check|study|summary` and a fixed
 `MATCHED_RUN_TAG` are required. Indices 0–4 are MNIST pairs, 5–9 Fashion,

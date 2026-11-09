@@ -43,6 +43,7 @@ from experiments.mnist.residual_merging import (
     benchmark_study,
     summarize_benchmark,
     summarize_matched,
+    matched_depth_study,
     ResidualStagePrefixMerge,
     stage_prefix_checks,
     tensor_block_trace,
@@ -285,6 +286,27 @@ class ResidualMergingTests(unittest.TestCase):
             self.assertEqual(len(summary['paired_deltas']),12)
             self.assertEqual(len(summary['groups']),24)
             self.assertIn('Unconstrained Ward',(root/'summary/report.md').read_text())
+            with patch('experiments.mnist.residual_merging.inputs',return_value=supplied):
+                matched_depth_study(config,root,root/'depths',root,torch.device('cpu'),root/'matched')
+            extended=json.loads((root/'depths/results.json').read_text())
+            self.assertEqual(len(extended),30)
+            self.assertEqual(sum(r.get('reused_reference',False) for r in extended),18)
+            original_rows=json.loads((root/'matched/results.json').read_text())
+            self.assertEqual([{k:v for k,v in r.items() if k!='reused_reference'} for r in extended[:18]],original_rows)
+            original_maps=torch.load(root/'matched/block6/maps.pt',weights_only=True)
+            frozen_maps=torch.load(root/'depths/frozen_maps.pt',weights_only=True)
+            for method in original_maps:
+                for a,b in zip(original_maps[method],frozen_maps[method]):
+                    for key in ('merge','unmerge'):
+                        torch.testing.assert_close(a[key],b[key],atol=0,rtol=0)
+            anchors=json.loads((root/'depths/anchor_checks.json').read_text())
+            self.assertEqual(len(anchors),4)
+            summarize_matched(config,[root/'depths'],root/'depth_summary',[0],extended=True)
+            summary=json.loads((root/'depth_summary/summary.json').read_text())
+            self.assertEqual(len(summary['groups']),42)
+            self.assertEqual(len(summary['paired_deltas']),21)
+            with self.assertRaisesRegex(ValueError,'Incomplete, duplicate'):
+                summarize_matched(config,[root/'matched'],root/'bad_depth_summary',[0],extended=True)
             with self.assertRaisesRegex(ValueError,'Missing declared'):
                 summarize_matched(config,[],root/'missing',[0])
             with self.assertRaisesRegex(ValueError,'Incomplete, duplicate'):

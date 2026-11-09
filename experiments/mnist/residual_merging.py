@@ -2383,7 +2383,121 @@ def summarize_benchmark(config, directories, output):
                test_evaluated=split == "test"))
 
 
-def summarize_matched(config, directories, output, replicates):
+def matched_depth_study(config, source, output, root, device, reference, replicate=0, check_only=False):
+    """Add depths 3/4/5 to a completed matched study without fitting any map."""
+    if output.exists():
+        raise FileExistsError(output)
+    torch.set_num_threads(config["training"]["threads"])
+    seed_everything(0)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    previous=json.loads((reference/"protocol.json").read_text())
+    complete=json.loads((reference/"complete.json").read_text())
+    if (not complete["all_passed"] or complete["check_only"] or complete["test_evaluated"]
+            or not complete.get("matched_matchers") or complete.get("depth_extension")):
+        raise ValueError("Depth extension requires the completed original matched study")
+    _,sources,cal,val,indices,source_records=inputs(config,source,root,device,replicate)
+    if (previous["config"]!=config or previous["sources"]!=source_records
+            or previous["calibration_indices"]!=indices or previous["replicate"]!=replicate):
+        raise ValueError("Depth reference changed source/config/calibration")
+    saved=load_orbit_maps(reference/"block6/maps.pt")
+    variants={method:[ZipMap(r["merge"],r["unmerge"],r["metadata"]) for r in sequence]
+              for method,sequence in saved.items()}
+    if not set((*MATCHED_METHODS,"ward_equal","regular_equal"))<=set(variants):
+        raise ValueError("Depth reference is missing a partition/fit anchor")
+    actions=[quotient_actions(m.unmerge,"C4") for m in variants["regular_equal"]]
+    for method in ("regular_equal","regular_full"):
+        for mapping in variants[method]: regular_map_audit(mapping)
+    old_rows=json.loads((reference/"results.json").read_text())
+    if len(old_rows)!=18:
+        raise ValueError("Depth reference has incomplete matched results")
+    output.mkdir(parents=True)
+    torch.save(saved,output/"frozen_maps.pt")
+    write_json(output/"protocol.json",dict(config=config,replicate=replicate,sources=source_records,
+        calibration_indices=indices,reference=str(reference.resolve()),
+        reference_maps_sha256=checkpoint_sha256(reference/"block6/maps.pt"),
+        reference_results_sha256=checkpoint_sha256(reference/"results.json"),
+        shared_blocks=[1,2,3,4,5,6],computed_shared_blocks=[3,4,5],anchor_shared_blocks=2,
+        methods=list(MATCHED_METHODS),study="matched depth extension v1",check_only=check_only,
+        maps_refitted=False,matching_repeated=False,source_training=False,head_refitting=False,
+        test_evaluated=False,evaluation_split="validation",
+        normalization="same partition-mean affine coefficients; identical training-only BN reset at each depth",
+        normalization_caveat="regular BN is orbit-tied; scalar BN independent; no new affine correction at middle depths",
+        implementation_sha256={str(p.relative_to(ROOT)):checkpoint_sha256(p) for p in (
+            Path(__file__).resolve(),ROOT/"experiments/mnist/zipit.py",ROOT/"experiments/mnist/orbit_merging.py")}))
+    images=next(iter(cal))[0][:config["merging"]["probe_examples"]].to(device)
+    checks=stage_prefix_checks(sources,images)
+    loader=(make_loader(Subset(val.dataset,range(min(32,len(val.dataset)))),config["training"],device,0)
+            if check_only else val)
+    rows=[] if check_only else [dict(row,reused_reference=True) for row in old_rows]
+    controls=[]
+    for depth in (2,3,4,5):
+        destination=output/f"block{depth}"
+        destination.mkdir()
+        for method in MATCHED_METHODS:
+            structured=method=="regular_full"
+            norm=variants["regular_equal"] if structured else variants[
+                "ward_equal" if method=="ward_fit_full" else "official_scalar"]
+            frozen_state=torch.load(reference/f"block6/{method}.pt",map_location=device,weights_only=True)["state_dict"]
+            def build():
+                model=ResidualStagePrefixMerge(sources,variants[method],depth,actions if structured else None,norm).to(device)
+                own=model.state_dict()
+                # Load the cached shared-prefix coefficients verbatim. Running
+                # moments are then reset identically at each requested depth.
+                prefix={key:value for key,value in frozen_state.items()
+                        if key in own and key.startswith(("stem.","blocks."))}
+                model.load_state_dict(dict(own,**prefix),strict=True)
+                return model
+            model=build()
+            seen=recalibrate_batch_norm(model,cal,device,
+                min(128,config["merging"]["recalibration_examples"]) if check_only else config["merging"]["recalibration_examples"])
+            model.eval()
+            for key,value in model.state_dict().items():
+                if key.startswith(("stem.","blocks.")) and not key.endswith(
+                        (".running_mean",".running_var",".num_batches_tracked")):
+                    torch.testing.assert_close(value,frozen_state[key],atol=0,rtol=0)
+            checks[f"block{depth}_{method}_cached_prefix_coefficients_exact"]=True
+            checkpoint=destination/f"{method}.pt"
+            save_checkpoint(checkpoint,model,dict(method=method,shared_blocks=depth,config=config,
+                normalization_condition="baseline",reference=str(reference.resolve())))
+            restored=build()
+            restored.load_state_dict(torch.load(checkpoint,map_location=device,weights_only=True)["state_dict"],strict=True)
+            restored.eval()
+            with torch.inference_mode():
+                torch.testing.assert_close(restored(images),model(images),atol=3e-5,rtol=3e-4)
+                hidden=hidden_equivariance(restored,images)
+            metrics,predictions=study.evaluate(restored,loader,device)
+            if structured and (hidden["relative_rms"]>2e-5 or metrics["mean_invariance_error"]>1e-8):
+                raise AssertionError("Middle-depth structured equivariance failed")
+            torch.save(predictions,destination/f"{method}_predictions.pt")
+            row=dict(method=method,shared_blocks=depth,replicate=replicate,normalization_condition="baseline",
+                readout_policy="source_suffix",retained_source_convolution_blocks=6-depth,
+                retained_source_final_bn_relu=True,strict_reload_passed=True,bn_reset_examples=seen,
+                hidden_equivariance=hidden,artifact_directory=str(destination.resolve()),
+                **metrics,**study.resources(restored),inference_flops=inference_flops(restored,images[:1]))
+            if depth==2:
+                if not check_only:
+                    before=torch.load(reference/f"block2/{method}_predictions.pt",weights_only=True)
+                    torch.testing.assert_close(predictions["labels"],before["labels"],atol=0,rtol=0)
+                    torch.testing.assert_close(predictions["logits"],before["logits"],atol=6e-5,rtol=5e-4)
+                    old=next(r for r in old_rows if r["method"]==method and r["shared_blocks"]==2)
+                    for key in ("task_a_accuracy","task_b_accuracy","mean_task_accuracy","joint_accuracy"):
+                        if abs(metrics[key]-old[key])>1e-8:
+                            raise AssertionError("Two-block matched anchor failed to reproduce")
+                    checks[f"{method}_two_block_predictions_reproduced"]=True
+                controls.append(row)
+                write_json(output/"anchor_checks.json",controls)
+            else:
+                rows.append(row)
+                write_json(output/"results.json",rows)
+            print(f"depth{depth}/{method}: mean={metrics['mean_task_accuracy']:.2%} joint={metrics['joint_accuracy']:.2%}",flush=True)
+    write_json(output/"checks.json",checks)
+    write_json(output/"complete.json",dict(all_passed=True,rows=len(rows),check_only=check_only,
+        test_evaluated=False,matched_matchers=True,depth_extension=True,maps_frozen=True,
+        new_depths=[3,4,5],anchor_depth=2,cached_rows=0 if check_only else 18))
+
+
+def summarize_matched(config, directories, output, replicates, extended=False):
     """Aggregate exactly the declared existing-source cohort, with paired deltas."""
     import statistics
     if output.exists():
@@ -2392,7 +2506,8 @@ def summarize_matched(config, directories, output, replicates):
     if not cohort or len(cohort) != len(replicates) or not cohort <= set(config["training"]["seeds"]):
         raise ValueError("Select a distinct prescribed source cohort")
     expected = {(f"model_{t}",None,"source") for t in ("a","b")}
-    expected |= {(m,d,"baseline") for m in MATCHED_METHODS for d in (1,2,6)}
+    depths=(1,2,3,4,5,6) if extended else (1,2,6)
+    expected |= {(m,d,"baseline") for m in MATCHED_METHODS for d in depths}
     expected |= {(m,6,"transported_full_downstream") for m in MATCHED_METHODS}
     rows,seen,hashes,calibration = [],set(),set(),None
     for directory in directories:
@@ -2402,7 +2517,7 @@ def summarize_matched(config, directories, output, replicates):
         pair = protocol["replicate"]
         actual = {(r["method"],r["shared_blocks"],r.get("normalization_condition","source")) for r in current}
         if (not complete["all_passed"] or complete["check_only"] or complete["test_evaluated"]
-                or not complete.get("matched_matchers") or protocol["config"] != config
+                or not complete.get("matched_matchers") or bool(complete.get("depth_extension"))!=extended or protocol["config"] != config
                 or pair in seen or pair not in cohort or len(current)!=len(expected) or actual!=expected
                 or any(r["replicate"] != pair for r in current)):
             raise ValueError("Incomplete, duplicate or incompatible matched cohort")
@@ -2426,7 +2541,7 @@ def summarize_matched(config, directories, output, replicates):
            f"{config['training']['dataset']}; pairs {sorted(cohort)}; full validation/four C4 actions; mean ± sample SD.",
            "Same source inputs, scalar Pearson matrix, fitted raw-moment objective, ridge/strength and BN procedure. Structured normalization ties canonical regular orbits; scalar normalization remains independent.",
            "Ward differs only in allowed proposals/output action before fitting and the corresponding normalization tying; this is not an isolation of linear constraints from normalization.", ""]
-    for depth,condition in [(1,"baseline"),(2,"baseline"),(6,"baseline"),(6,"transported_full_downstream")]:
+    for depth,condition in [(d,"baseline") for d in depths]+[(6,"transported_full_downstream")]:
         lines += [f"## {depth} shared blocks; {condition}", "",
                   "| Method | FLOPs (G) | Joint (%) | Task A (%) | Task B (%) | Avg (%) | Invariance error |",
                   "|---|---:|---:|---:|---:|---:|---:|"]
@@ -2466,7 +2581,7 @@ def summarize_matched(config, directories, output, replicates):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "matched", "matched-summary", "localize", "normalization"))
+    parser.add_argument("command", choices=("check", "merge", "compare-locations", "compare-representations", "pair-study", "depth-study", "full-study", "benchmark", "benchmark-summary", "matched", "matched-summary", "matched-depth", "matched-depth-summary", "localize", "normalization"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -2483,10 +2598,17 @@ def main():
     args = parser.parse_args()
     if args.recalibrate_downstream and args.command != "normalization":
         parser.error("--recalibrate-downstream requires normalization")
-    if args.command == "matched-summary":
+    if args.command == "matched-depth":
+        if args.reference_dir is None:
+            parser.error("matched-depth requires the completed matched-study reference")
+        matched_depth_study(load_config(args.config),args.source_dir,args.output_dir,args.data_root,
+                            torch.device(args.device),args.reference_dir,args.replicate,args.check_only)
+        return
+    if args.command in ("matched-summary","matched-depth-summary"):
         if not args.input_dirs or not args.replicates:
             parser.error("matched-summary requires --input-dirs and the frozen --replicates cohort")
-        summarize_matched(load_config(args.config),args.input_dirs,args.output_dir,args.replicates)
+        summarize_matched(load_config(args.config),args.input_dirs,args.output_dir,args.replicates,
+                          extended=args.command=="matched-depth-summary")
         return
     if args.command == "normalization":
         if args.reference_dir is None:

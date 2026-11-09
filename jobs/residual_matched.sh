@@ -12,7 +12,7 @@ set -euo pipefail
 # Frozen existing cohorts: MNIST/Fashion pairs 0..4, CIFAR pairs 0..1.
 # This dispatcher never submits follow-up jobs or trains source checkpoints.
 cd "${SLURM_SUBMIT_DIR:?Submit from repository root}"
-STAGE="${MATCHED_STAGE:?Set check, study or summary}"
+STAGE="${MATCHED_STAGE:?Set check, study, summary, depth-check, depth or depth-summary}"
 TAG="${MATCHED_RUN_TAG:?Set one persistent cohort tag}"
 INDEX="${SLURM_ARRAY_TASK_ID:?}"
 module purge
@@ -20,7 +20,7 @@ module load 2023 Python/3.11.3-GCCcore-12.3.0
 source "${EQUI_MM_ENV:-${HOME}/.venvs/equi-mm}/bin/activate"
 export OMP_NUM_THREADS=4
 
-if [[ "${STAGE}" == summary ]]; then
+if [[ "${STAGE}" == summary || "${STAGE}" == depth-summary ]]; then
     if (( INDEX != 0 )); then echo "Summary requires index zero" >&2; exit 2; fi
     for DATASET in mnist fashion_mnist cifar10; do
         REPLICATES=(0 1 2 3 4)
@@ -32,17 +32,25 @@ if [[ "${STAGE}" == summary ]]; then
             RESULT_BASE=results/stage3/residual_cifar10_c4
         fi
         INPUTS=()
+        FAMILY=matched
+        COMMAND=matched-summary
+        LAUNCH_FAMILY=matched_residual_launch
+        if [[ "${STAGE}" == depth-summary ]]; then
+            FAMILY=matched-depth
+            COMMAND=matched-depth-summary
+            LAUNCH_FAMILY=matched_residual_depth_launch
+        fi
         for REPLICATE in "${REPLICATES[@]}"; do
-            INPUTS+=("${RESULT_BASE}/matched_${TAG}/seed_${REPLICATE}")
+            INPUTS+=("${RESULT_BASE}/${FAMILY}_${TAG}/seed_${REPLICATE}")
         done
-        python -m experiments.mnist.residual_merging matched-summary \
+        python -m experiments.mnist.residual_merging "${COMMAND}" \
             --config "${CONFIG}" --source-dir "${RESULT_BASE}/sources" \
-            --output-dir "results/matched_residual_launch_${TAG}/summary/${DATASET}" \
+            --output-dir "results/${LAUNCH_FAMILY}_${TAG}/summary/${DATASET}" \
             --replicates "${REPLICATES[@]}" --input-dirs "${INPUTS[@]}"
     done
     exit
 fi
-if [[ "${STAGE}" != check && "${STAGE}" != study ]]; then
+if [[ "${STAGE}" != check && "${STAGE}" != study && "${STAGE}" != depth-check && "${STAGE}" != depth ]]; then
     echo "Unknown MATCHED_STAGE: ${STAGE}" >&2; exit 2
 fi
 if (( INDEX < 0 || INDEX > 11 )); then echo "Expected indices 0..11" >&2; exit 2; fi
@@ -61,11 +69,21 @@ if [[ "${DATASET}" == cifar10 ]]; then
 fi
 EXTRA=()
 FAMILY=matched
+COMMAND=matched
 if [[ "${STAGE}" == check ]]; then
     EXTRA+=(--check-only)
     FAMILY=check-matched
 fi
-python -m experiments.mnist.residual_merging matched \
+if [[ "${STAGE}" == depth-check || "${STAGE}" == depth ]]; then
+    COMMAND=matched-depth
+    FAMILY=matched-depth
+    EXTRA+=(--reference-dir "${RESULT_BASE}/matched_${MATCHED_REFERENCE_TAG:?Set completed matched study tag}/seed_${REPLICATE}")
+    if [[ "${STAGE}" == depth-check ]]; then
+        FAMILY=check-matched-depth
+        EXTRA+=(--check-only)
+    fi
+fi
+python -m experiments.mnist.residual_merging "${COMMAND}" \
     --config "${CONFIG}" --source-dir "${RESULT_BASE}/sources" \
     --output-dir "${RESULT_BASE}/${FAMILY}_${TAG}/seed_${REPLICATE}" \
     --device cuda --replicate "${REPLICATE}" "${EXTRA[@]}"

@@ -230,3 +230,51 @@ dataset's summary retains the full six-row source/merge tables with FLOPs,
 joint, both task accuracies, mean and invariance for all conditions. The
 central `verification.json` records audit coverage. These files are under
 `results/matched_residual_launch_20261109T105349Z/`.
+
+## Frozen-map intermediate-depth extension
+
+Authorized 2026-11-09: add three, four and five shared blocks for every
+method and all twelve source pairs from the completed matched comparison.
+Use `matched-depth` and `matched-depth-summary` in the existing module,
+with the existing job dispatcher stages `depth-check`, `depth` and
+`depth-summary`. Reference tag is `20261109T105349Z`.
+
+Every nine-map set is loaded verbatim from the completed full-depth
+checkpoint directory. No activation matching, decoder fitting or source
+training is repeated. Shared-prefix coefficients are copied exactly from
+that method's cached baseline backbone. At each new boundary, retain the
+two original source suffixes and decode before their first BN/ReLU. Update
+BN statistics using the same 4,096 training images/four rotations; keep the
+partition-mean affine coefficients. No new affine correction is applied at
+the middle depths. Projection blocks are 3 and 5, and introducing them also
+activates the next frozen stage stream map.
+
+Recompute two blocks as an implementation anchor with the same cached maps
+and verify full-validation predictions/accuracies reproduce the completed
+comparison. The three new depths add **144 scientific candidate rows**
+(12 pairs x 4 methods x 3 depths). The original 216 rows are copied unchanged
+into each extended curve, yielding 360 rows across datasets; the 48 fresh
+two-block anchor checks are separate controls. Preserve both original
+six-block normalization conditions. Do not treat cached rows as independent
+new experiments.
+
+Check uncompressed/source-oracle recovery, source/config/calibration
+identity, cached prefix coefficient equality, strict reload and structured
+hidden/output symmetry at the new depths. Summaries require the same
+five/five/two cohorts, all six baseline depths and the original corrected
+full-depth condition, with paired differences and the full requested tables.
+Test remains untouched. Three dataset gates precede the full twelve-pair
+array, capped at two A100s, then CPU summaries; invalid dependencies cancel.
+
+The independent additional capacity setting is discussed in
+[the capacity proposal](residual-capacity-plan.md); it does not alter these
+source checkpoints, frozen maps or normalization rules.
+
+Verification before submission: all **31 residual tests pass**, including
+the end-to-end original matched study → frozen depth extension → complete
+six-depth summary. Tests verify all 18 cached rows unchanged, frozen maps
+bitwise identical, four two-block anchor reproductions, strict reload,
+regular symmetry, 42 aggregate groups and 21 paired-difference groups for
+a complete single-pair fixture; incomplete original curves are rejected as
+extended summaries. Shell syntax and whitespace checks pass. Synthetic
+scores are execution checks only.

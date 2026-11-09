@@ -43,6 +43,27 @@ original source baselines. Existing raw scientific artifacts remain intact.
 | 3: residual CIFAR-10 study | Same six-block regular C4 architecture on RGB; scalar ZipIt with/without reconstruction fit | First pair depth comparison complete: regular full Avg 91.92/90.28/43.58%, scalar 89.93/87.08/58.67%, fitted scalar 92.13/90.98/69.34%; equivariance retained; second pair training launched |
 | 4: Platonic Transformers | A useful shared nonlinear operator, then attention | Deferred; prior evidence retained |
 
+## Intermediate depths and capacity proposal
+
+Authorized 2026-11-09: fill shared depths 3/4/5 on all twelve completed
+matched source pairs and four methods. Load existing maps and shared-prefix
+coefficients verbatim, retain source suffixes, use the same BN reset, and
+reproduce two-block predictions as an anchor. No fitting, matching or
+source training. Extend curves with 144 new rows, preserving the original
+216 rows and both six-block normalization conditions. All 31 residual tests,
+including the new full extension/summary integration, pass. Submission is
+recorded below after verification.
+
+Capacity discussion: the current six residual blocks give conventional
+main-path depth 14, not six layers. ZipIt's CIFAR model is nine blocks,
+ResNet-20 x4, with 64/128/256 scalar channels versus our 24/48/96. First
+proposed capacity ablation doubles fields to 12/24/48 at fixed six-block
+depth, increasing native RGB trainable parameters 87,539→348,449. A
+nine-block analogue at current width has 136,091 parameters. Width and depth
+are separate axes; the paper's CLIP versus our CE heads are also a separate
+setting difference. No capacity training submitted. See
+[capacity plan](docs/residual-capacity-plan.md).
+
 ## Matched fitted matchers across three datasets
 
 Authorized 2026-11-09: compare unconstrained Ward + fitting, canonical-regular
