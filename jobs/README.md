@@ -329,6 +329,9 @@ Queue after training array 29024355 to retain at most two total GPUs.
 One-hour check/two-hour full limits accommodate wider CPU matching.
 Prototype readout and automatic-recovery caveats:
 [variant merging](../docs/cifar10-variant-merging.md).
+Submitted `20261109T143347Z`: gates `29031894` depend on source array
+`29024355`, comparisons `29031895` depend on gates, summaries `29031896`
+depend on comparisons. Source training/merge GPU arrays do not overlap.
 
 CIFAR source variants use the existing `stage3_residual_cifar10.sh`:
 `variant-check` and `variant-time` arrays 0–1%2 select CLIP targets/current

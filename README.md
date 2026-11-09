@@ -55,6 +55,8 @@ Training/timing results pending.
 The subsequent merge request is implemented for both cohorts at all six
 depths. CLIP sources are complete; wide training is still in progress.
 [Prototype-aware merge protocol](docs/cifar10-variant-merging.md).
+Submitted checks/comparisons/summaries **29031894/29031895/29031896**,
+waiting for remaining source training before GPU execution.
 Depth gate/full/summary jobs **29020346/29020347/29020350** are submitted;
 results pending.
 

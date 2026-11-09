@@ -75,3 +75,14 @@ are never used. Job stages in `residual_matched.sh`: variant-check,
 variant-study, variant-summary. Indices 0/1 select CLIP pairs 0/1; 2/3 wide
 pairs 0/1. Summaries retain all requested source/merge metrics and paired
 differences, separately per cohort.
+
+Submitted tag **20261109T143347Z**, implementation **1120234**: GPU gates
+**29031894** after source training 29024355, full four-pair array
+**29031895** after gates, CPU summaries **29031896** after all comparisons.
+Gates use indices 0,2%2; full jobs 0–3%2. All accepted with the low-budget
+warning. Source hashes are recorded only for completed sources at submission;
+pending wide sources receive actual hashes in their job protocols after
+completion. Receipt/code/config checksums and expected reports:
+`results/cifar10_source_variant_merges_launch_20261109T143347Z/submission.json`.
+Results will be in that directory's `summary/{clip_text,wide2}/report.md`.
+Full merges remain queued behind the remaining source training and gates.

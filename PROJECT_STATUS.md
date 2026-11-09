@@ -56,6 +56,10 @@ Official automatic mean/copy duplicate recovery fails on inactive CLIP
 coordinates; its first lossy decision is traced and affected rows will be
 marked, without altering the official algorithm or calling the diagnostic
 passed. [Protocol](docs/cifar10-variant-merging.md).
+Submitted tag **20261109T143347Z**: GPU gates **29031894** after training
+29024355; comparisons **29031895** after gates; summaries **29031896**
+after comparisons. Maximum two total GPUs, complete checkpoints only.
+Receipt: `results/cifar10_source_variant_merges_launch_20261109T143347Z/submission.json`.
 
 On 2026-11-09 the user authorized two CIFAR pairs per new setting: current
 width with fixed CLIP text targets, and width x2 with ordinary five-class
