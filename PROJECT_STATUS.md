@@ -69,7 +69,43 @@ fixtures pass on eleven existing full-calibration statistics sets. CIFAR
 pair one is audited in its new job. Sources/configs/code hashes and commands:
 `results/matched_residual_launch_20261109T105349Z/submission.json`.
 Per-dataset mean/sample-SD reports will be under that directory's `summary/`.
-Results pending; no source training or test evaluation submitted.
+Completed: all three gates, twelve full jobs and CPU summaries 0:0.
+Full jobs took 3:08–3:26 each. All 216 prediction rows, 504 fitted maps,
+1,008 automatic duplicate fixtures, 24 source hashes, 216 runtime booleans,
+72 aggregate groups and 36 paired-difference groups independently verify.
+The 48 corrected models retain 20,534,896 non-target state entries exactly.
+No fresh forward pass, test evaluation or further submission in this audit.
+
+Task-average accuracy means (%), primary normalization condition:
+
+| Dataset | Shared blocks | Official ZipIt + fit | Unconstrained Ward + fit | Equivariant ZipIt |
+|---|---:|---:|---:|---:|
+| MNIST (5 pairs) | 1 | 75.23 | 74.67 | 73.96 |
+| MNIST | 2 | 66.62 | 64.04 | 66.11 |
+| MNIST | 6 | 39.75 | 39.04 | 35.72 |
+| Fashion (5 pairs) | 1 | 57.59 | 59.84 | 66.04 |
+| Fashion | 2 | 52.57 | 57.09 | 57.86 |
+| Fashion | 6 | 35.07 | 36.47 | 39.50 |
+| CIFAR (2 pairs) | 1 | 91.94 | 92.14 | 91.59 |
+| CIFAR | 2 | 91.20 | 90.54 | 90.18 |
+| CIFAR | 6 | 69.15 | 66.60 | 50.15 |
+
+The matched controls explain much of the older MNIST advantage over plain
+ZipIt through fitting. Partial equivariant means are close to fitted scalar
+controls; this is descriptive comparability, not statistical equivalence.
+Fashion retains higher equivariant means after matching fitting; compared
+with unconstrained Ward, higher on 4/5 pairs at one/two blocks and 3/5 at
+full sharing. Seed variability remains large. CIFAR partial gaps to Ward
+fit are only 0.55/0.36 pp; full sharing remains substantially worse on both
+pairs. All regular output invariance means stay about 1e-12.
+
+The full-depth correction has no consistent cross-dataset benefit:
+equivariant means become 35.89% MNIST, 37.84% Fashion, 55.81% CIFAR.
+CIFAR still trails corrected official/Ward fits at 69.13/67.64%. Keep both
+normalization conditions and all seed pairs; do not select conditions by
+method or dataset. Detailed means/sample SD, paired differences, full
+requested tables and verification:
+`results/matched_residual_launch_20261109T105349Z/{report.md,verification.json,summary/}`.
 
 ## CIFAR-10: downstream calibration result
 

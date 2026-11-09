@@ -161,5 +161,72 @@ Reports will be:
 
 Per-pair outputs use each dataset's existing result root under
 `matched_20261109T105349Z/seed_<r>/`; execution gates use
-`check-matched_20261109T105349Z/seed_0/`. Results pending. No further
+`check-matched_20261109T105349Z/seed_0/`. All jobs completed. No further
 source training, test evaluation or follow-up beyond this fixed chain.
+
+## Completed results
+
+All three gates, twelve full comparisons and CPU summary job completed 0:0.
+Full jobs took 3:08–3:26 each; GPU gates 2:28–2:36; summary 0:28.
+All results below are development validation/four C4 actions. These are the
+fixed existing cohorts: five/five/two source pairs, never a pooled dataset
+average. Task-average accuracy (%), mean ± sample SD:
+
+| Dataset | Shared blocks | ZipIt | ZipIt + fit | Unconstrained Ward + fit | Equivariant ZipIt |
+|---|---:|---:|---:|---:|---:|
+| MNIST | 1 | 62.44 ± 9.10 | 75.23 ± 7.05 | 74.67 ± 12.63 | 73.96 ± 8.02 |
+| MNIST | 2 | 47.93 ± 7.84 | 66.62 ± 7.42 | 64.04 ± 5.38 | 66.11 ± 6.92 |
+| MNIST | 6 | 30.27 ± 2.92 | 39.75 ± 4.03 | 39.04 ± 2.87 | 35.72 ± 6.37 |
+| Fashion-MNIST | 1 | 52.43 ± 11.09 | 57.59 ± 18.44 | 59.84 ± 13.74 | 66.04 ± 8.46 |
+| Fashion-MNIST | 2 | 47.77 ± 15.55 | 52.57 ± 16.42 | 57.09 ± 14.99 | 57.86 ± 12.38 |
+| Fashion-MNIST | 6 | 27.96 ± 7.62 | 35.07 ± 11.11 | 36.47 ± 8.20 | 39.50 ± 7.84 |
+| CIFAR-10 | 1 | 89.98 ± 0.08 | 91.94 ± 0.28 | 92.14 ± 0.29 | 91.59 ± 0.47 |
+| CIFAR-10 | 2 | 87.67 ± 0.84 | 91.20 ± 0.32 | 90.54 ± 0.37 | 90.18 ± 0.14 |
+| CIFAR-10 | 6 | 54.50 ± 5.90 | 69.15 ± 0.27 | 66.60 ± 1.83 | 50.15 ± 9.29 |
+
+The same full-depth BN1 affine transport and downstream recalibration,
+applied to all four methods, gives:
+
+| Dataset | ZipIt | ZipIt + fit | Unconstrained Ward + fit | Equivariant ZipIt |
+|---|---:|---:|---:|---:|
+| MNIST | 30.35 ± 3.29 | 39.65 ± 3.93 | 39.25 ± 2.83 | 35.89 ± 6.37 |
+| Fashion-MNIST | 28.11 ± 7.76 | 34.52 ± 9.81 | 36.38 ± 8.05 | 37.84 ± 6.70 |
+| CIFAR-10 | 53.42 ± 6.31 | 69.13 ± 2.34 | 67.64 ± 0.42 | 55.81 ± 3.95 |
+
+Interpretation:
+
+- On MNIST, adding fitting to scalar controls explains much of the previous
+  gain over plain ZipIt. Partial structured merging is close in mean to
+  fitted official ZipIt (gaps 1.27/0.51 pp); the full structured merge is
+  weaker. This is descriptive closeness, not a formal equivalence test.
+- On Fashion, structured means remain higher than both fitted scalar
+  controls, with substantial variability. Relative to unconstrained Ward,
+  structured is higher on 4/5 pairs at one block, 4/5 at two blocks and
+  3/5 at full depth. Higher mean is not uniform seed dominance.
+- On CIFAR, partial structured merging is within 0.55/0.36 pp of Ward fit
+  at one/two blocks and 0.35/1.02 pp of official fit. Full sharing loses
+  considerably more than either fitted scalar control on both source pairs.
+  The correction reduces this gap but leaves 55.81% versus 67.64/69.13%.
+- BN correction is dataset-dependent: structured means change
+  35.72→35.89% MNIST, 39.50→37.84% Fashion, 50.15→55.81% CIFAR. This
+  does not justify a universally beneficial normalization repair, or
+  selecting normalization conditions separately per method/dataset.
+- Structured invariance means range from 3.48e-13 to 2.11e-12, including
+  corrected rows. Scalar controls have substantial output invariance error.
+  The performance comparison includes orbit-tied versus scalar BN; it does
+  not isolate the effect of a linear intertwiner constraint alone.
+
+Independent saved-artifact verification recomputes all **216 prediction
+rows**, **504 fitted maps** (largest FP32 coefficient difference 1.86e-9),
+**72 aggregate groups**, and **36 paired-difference groups**. All 24 source
+hashes, implementation hashes, 216 runtime check booleans and 1,008 automatic
+duplicate-recovery fixtures pass. Frozen maps across depths match. All 48
+corrected models preserve 20,534,896 non-target tensor entries, calibration
+counts and declared affine targets. No new forward evaluation, test access
+or jobs during this check.
+
+The central `report.md` contains the overview and paired differences; each
+dataset's summary retains the full six-row source/merge tables with FLOPs,
+joint, both task accuracies, mean and invariance for all conditions. The
+central `verification.json` records audit coverage. These files are under
+`results/matched_residual_launch_20261109T105349Z/`.

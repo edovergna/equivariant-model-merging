@@ -32,7 +32,13 @@ unconstrained Ward fit versus equivariant Ward fit versus official ZipIt fit,
 plus unfitted ZipIt. Calibration and normalization procedures are matched;
 the necessary orbit tying is explicitly documented.
 [Protocol and execution](docs/matched-residual-comparison.md).
-Gate/full/summary jobs **29016007/29016008/29016011**; results pending.
+Gate/full/summary jobs **29016007/29016008/29016011** all completed.
+With fitting matched, partial structured means are close to scalar controls
+on MNIST/CIFAR and higher on Fashion, with sizeable seed variability. Full
+CIFAR remains weaker (50.15% versus 69.15% official fit; common BN correction
+55.81% versus 69.13%). Structured invariance remains about 1e-12. All 216
+prediction rows and 504 fitted maps independently verify; detailed tables
+and paired comparisons are in the protocol/results report.
 
 The isolated BN1 intervention has now completed (`28997522/28997523`):
 diagonal/full affine transport improves local feature reconstruction but
