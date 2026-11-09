@@ -138,3 +138,28 @@ statistics; its new full job performs the same audit. Audit file:
 `results/matched_residual_preflight_20261109/ward_duplicate_audit.json`.
 Shell syntax and whitespace checks pass. Synthetic integration scores are
 execution checks, not benchmark performance or hyperparameter selection.
+
+Submitted 2026-11-09 after verification, tag **20261109T105349Z**, code
+**d49ded2**:
+
+| Stage | Job | Array | Dependency | Resources / wall limit |
+|---|---:|---|---|---|
+| GPU integration gates | 29016007 | 0,5,10%2 | None | One A100 each, 20 minutes |
+| Full validation study | 29016008 | 0–11%2 | afterok:29016007 | One A100 each, 30 minutes |
+| Per-dataset summaries | 29016011 | 0 | afterok:29016008 | CPU-only, 5 minutes |
+
+Both GPU arrays cap concurrency at two; the dependency chain prevents them
+from overlapping. All accepted with the scheduler's low-budget warning.
+These wall limits are conservative bounds, not measured cost estimates.
+Central receipt/configs/source hashes/implementation hashes/commands:
+`results/matched_residual_launch_20261109T105349Z/submission.json`.
+Reports will be:
+
+- `results/matched_residual_launch_20261109T105349Z/summary/mnist/report.md`
+- `results/matched_residual_launch_20261109T105349Z/summary/fashion_mnist/report.md`
+- `results/matched_residual_launch_20261109T105349Z/summary/cifar10/report.md`
+
+Per-pair outputs use each dataset's existing result root under
+`matched_20261109T105349Z/seed_<r>/`; execution gates use
+`check-matched_20261109T105349Z/seed_0/`. Results pending. No further
+source training, test evaluation or follow-up beyond this fixed chain.

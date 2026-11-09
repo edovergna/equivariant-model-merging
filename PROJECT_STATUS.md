@@ -60,8 +60,16 @@ Summaries require the frozen per-dataset cohort and report paired differences,
 mean/sample SD, requested accuracy/FLOPs/invariance columns and the additional
 unconstrained Ward row. Protocol:
 [matched residual comparison](docs/matched-residual-comparison.md).
-Implementation and job dispatcher are prepared; submission recorded below
-once validation completes.
+Submitted tag **20261109T105349Z**, implementation **d49ded2**: three-dataset
+GPU gates **29016007** (indices 0,5,10), full twelve-pair array **29016008**
+after all gates pass, CPU summaries **29016011** after all full jobs pass.
+At most two A100s concurrently; invalid dependencies cancel. All 31 residual
+tests pass, final new-test replay passes, and 198/198 scalar-Ward duplicate
+fixtures pass on eleven existing full-calibration statistics sets. CIFAR
+pair one is audited in its new job. Sources/configs/code hashes and commands:
+`results/matched_residual_launch_20261109T105349Z/submission.json`.
+Per-dataset mean/sample-SD reports will be under that directory's `summary/`.
+Results pending; no source training or test evaluation submitted.
 
 ## CIFAR-10: downstream calibration result
 

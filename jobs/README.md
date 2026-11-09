@@ -332,6 +332,10 @@ pairs, preserving per-dataset results and paired differences. Invalid
 dependencies cancel. No follow-up is submitted by the script itself.
 The same four methods, 1/2/6 depths and full-depth normalization control are
 evaluated on every pair. [Full protocol](../docs/matched-residual-comparison.md).
+Submitted 2026-11-09, tag `20261109T105349Z`: gate `29016007`, full array
+`29016008` after all gates pass, CPU summaries `29016011` after all full jobs
+pass. Results pending. Receipt:
+`results/matched_residual_launch_20261109T105349Z/submission.json`.
 
 ## Separate-task small CNN
 
