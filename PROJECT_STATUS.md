@@ -53,6 +53,13 @@ source training. Extend curves with 144 new rows, preserving the original
 216 rows and both six-block normalization conditions. All 31 residual tests,
 including the new full extension/summary integration, pass. Submission is
 recorded below after verification.
+Submitted tag **20261109T114902Z**, code **a437488**: GPU gates **29020346**
+(indices 0,5,10), twelve-pair array **29020347** after all gates succeed,
+CPU summaries **29020350** after all full jobs succeed. Maximum two A100s;
+20-minute GPU / 5-minute CPU limits, invalid-dependency cancellation.
+Receipt, old-map/backbone/source hashes and expected reports:
+`results/matched_residual_depth_launch_20261109T114902Z/submission.json`.
+Depth results pending. Capacity audit/proposal only; no new source training.
 
 Capacity discussion: the current six residual blocks give conventional
 main-path depth 14, not six layers. ZipIt's CIFAR model is nine blocks,

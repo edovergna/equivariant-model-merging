@@ -44,6 +44,8 @@ the cached maps and coefficients. A separate [capacity proposal](docs/residual-c
 isolates width from depth: our current model has six residual blocks
 (14 main-path layers), while ZipIt's CIFAR model uses nine blocks and wider
 features. No new capacity sources have been submitted.
+Depth gate/full/summary jobs **29020346/29020347/29020350** are submitted;
+results pending.
 
 The isolated BN1 intervention has now completed (`28997522/28997523`):
 diagonal/full affine transport improves local feature reconstruction but

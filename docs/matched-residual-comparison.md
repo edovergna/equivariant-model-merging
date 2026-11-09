@@ -278,3 +278,14 @@ regular symmetry, 42 aggregate groups and 21 paired-difference groups for
 a complete single-pair fixture; incomplete original curves are rejected as
 extended summaries. Shell syntax and whitespace checks pass. Synthetic
 scores are execution checks only.
+
+Submitted extension after verification, tag **20261109T114902Z**, code
+**a437488**: GPU gates **29020346**, full twelve-pair array **29020347**
+with `afterok:29020346`, CPU summaries **29020350** with
+`afterok:29020347`. Gate indices 0,5,10%2; full 0–11%2; CPU zero.
+At most two A100s concurrently, 20-minute GPU limits, 5-minute CPU limit,
+invalid-dependency cancellation. All accepted with the low-budget scheduler
+warning. Receipt/source/backbone/map/code hashes and commands:
+`results/matched_residual_depth_launch_20261109T114902Z/submission.json`.
+Per-dataset extended reports will be under that launch directory's
+`summary/{mnist,fashion_mnist,cifar10}/report.md`. Depth results pending.

@@ -327,6 +327,10 @@ the same 0–11 cohort and `MATCHED_REFERENCE_TAG=20261109T105349Z`. It adds
 depths 3/4/5, rechecks depth two and retains all original curve rows. No
 matching/fitting/training is repeated. Outputs use `matched-depth_<tag>`;
 central summaries use `matched_residual_depth_launch_<tag>/summary/`.
+Submitted tag `20261109T114902Z`: gates `29020346`, full `29020347` after
+gates, summaries `29020350` after full completion. GPU arrays cap at two
+A100s; 20-minute GPU and 5-minute CPU limits. Results pending. Receipt:
+`results/matched_residual_depth_launch_20261109T114902Z/submission.json`.
 
 `residual_matched.sh` runs the cross-dataset matched fitted-matcher study
 without training sources. `MATCHED_STAGE=check|study|summary` and a fixed
