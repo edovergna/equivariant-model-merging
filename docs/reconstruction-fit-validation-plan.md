@@ -1,8 +1,22 @@
 # Validating ZipIt with anchored reconstruction fitting
 
-Status: experiment plan, 2026-11-10. No implementation, training or jobs
-are authorized by this planning document alone. Existing checkpoints,
+Status: existing-source stages explicitly authorized 2026-11-10. Implement
+and submit the ablations without training new specialists; ordinary ResNet
+training is deferred until after migration. Existing checkpoints,
 scientific artifacts and fitting defaults remain unchanged.
+
+Implementation: `experiments/mnist/fit_ablation.py`, using the existing
+solver and residual adapters. Dispatcher: `jobs/reconstruction_fit.sh`.
+Frozen 19-pair manifest:
+`results/reconstruction_fit_launch_20261110T114431Z/study.json`.
+Each pair produces 33 grid rows, or 39 for CIFAR ×2 identity diagnostics;
+total 657 rows plus separate source/Ward/equivariant references.
+GPU checks reproduce cached default predictions with the full historical
+BN calibration pool, even though their other condition checks use smaller
+evaluation/BN sets. The full runs repeat those reproduction gates. Four
+new tests cover disjoint image roles, raw/sym solver behavior, direct SSE
+and actual model/BN/reload/default-prediction execution; the existing
+fitting objective test also passes.
 
 The questions are whether fitting generalizes beyond its calibration
 examples, depends strongly on regularization, needs symmetry-specific

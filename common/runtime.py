@@ -13,6 +13,23 @@ import numpy as np
 import torch
 
 
+def artifact_path(value):
+    """Resolve archived absolute paths after migration without rewriting provenance."""
+    path = Path(value)
+    root = Path(__file__).resolve().parents[1]
+    mapping = root / '.migration-roots.json'
+    if path.is_absolute() and mapping.exists():
+        for original in json.loads(mapping.read_text()).get('original_roots', []):
+            try:
+                relative = path.relative_to(original)
+            except ValueError:
+                continue
+            candidate = root / relative
+            if candidate.exists():
+                return candidate
+    return path
+
+
 def select_device(requested):
     available = {"cpu": True, "cuda": torch.cuda.is_available(),
                  "mps": torch.backends.mps.is_available()}

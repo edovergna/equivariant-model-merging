@@ -216,6 +216,8 @@ def train(config, root, output, device, download=False, make_plots=True):
 
 
 def checkpoint_sha256(path):
+    from common.runtime import artifact_path
+    path = artifact_path(path)
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):

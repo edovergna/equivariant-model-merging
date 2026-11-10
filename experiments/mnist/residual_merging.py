@@ -610,7 +610,7 @@ def backbone_checks(native, sources, images):
 
 
 @torch.inference_mode()
-def collect_backbone_statistics(sources, loader, device, examples, samples_per_batch=512, location="output"):
+def collect_backbone_statistics(sources, loader, device, examples, samples_per_batch=512, location="output", rotations=True):
     if location not in ("input", "output"):
         raise ValueError("Expected input/output stage stream sites")
     values, handles = {}, []
@@ -631,7 +631,7 @@ def collect_backbone_statistics(sources, loader, device, examples, samples_per_b
             if seen == examples:
                 break
             images = images[:examples-seen].to(device)
-            for _, action in symmetry_actions("C4"):
+            for _, action in (symmetry_actions("C4") if rotations else symmetry_actions("C4")[:1]):
                 for source in sources:
                     source(action(images))
                 for index, record in enumerate(records):
@@ -845,7 +845,7 @@ def make_maps(records, settings, regular_only=False):
     return variants, actions
 
 
-def fit_scalar_maps(records, reference, ridge=1e-4, partition_name="official scalar ZipIt"):
+def fit_scalar_maps(records, reference, ridge=1e-4, partition_name="official scalar ZipIt", symmetrize=True):
     """Fit frozen scalar partitions with the same Q/ridge as EqZipIt.
 
     The official decoder is binary. Its merge uses an epsilon in cluster-size
@@ -859,14 +859,18 @@ def fit_scalar_maps(records, reference, ridge=1e-4, partition_name="official sca
     result = []
     for record, mapping in zip(records, reference):
         raw = record["product"].double().cpu() / record["count"]
-        rho = regular_actions(len(raw)).double()
-        moment = sum(action @ raw @ action.T for action in rho) / len(rho)
+        if symmetrize:
+            rho = regular_actions(len(raw)).double()
+            moment = sum(action @ raw @ action.T for action in rho) / len(rho)
+        else:
+            moment = raw
         m, u, fitted = fit_decoder(moment, mapping.unmerge, strength=1.0, ridge=ridge)
         torch.testing.assert_close(m @ u, torch.eye(len(m), dtype=m.dtype), atol=1e-8, rtol=1e-8)
         result.append(ZipMap(m.float(), u.float(), dict(
             **fitted, matcher=f"{partition_name} partition plus anchored residual regression",
             partition_frozen=True, equivariance_guaranteed=False,
-            moment="same C4-averaged uncentered second moment as equivariant fitting",
+            moment=("same C4-averaged uncentered second moment as equivariant fitting" if symmetrize
+                    else "raw uncentered second moment; no coordinate symmetrization"),
             normalization=f"frozen {partition_name} mean map; ordinary scalar BatchNorm",
             merge_anchor_max_difference=float(
                 (mapping.merge.double() - (mapping.unmerge.double() / mapping.unmerge.sum(0)).T).abs().max()),
