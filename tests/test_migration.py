@@ -27,23 +27,29 @@ class MigrationTests(unittest.TestCase):
             (source/'.deps/spherical-mnist-env/rebuildable.bin').write_bytes(b'old environment')
             def bundle(arguments,**kwargs):Path(arguments[3]).write_bytes(b'git-bundle-fixture')
             with patch.object(migration,'ROOT',source),patch.object(migration.subprocess,'run',side_effect=bundle):
-                migration.pack(base/'download','base',['results','.deps'],['results/active'])
-            metadata=json.loads((base/'download/base.manifest.json').read_text())
+                migration.pack(base/'download','artifacts-base',['results','.deps'],['results/active'])
+            metadata=json.loads((base/'download/artifacts-base.manifest.json').read_text())
             names={r['path'] for r in metadata['files']}
             self.assertIn('.deps/ZipIt/model.py',names)
             self.assertNotIn('results/active/incomplete.json',names)
             self.assertNotIn('.deps/spherical-mnist-env/rebuildable.bin',names)
+            self.assertFalse((base/'download/READY.json').exists())
+            with patch.object(migration,'ROOT',source),patch.object(migration.subprocess,'run',side_effect=bundle), patch.object(migration.subprocess,'check_output',return_value='fixture-revision'):
+                migration.pack(base/'download','artifacts-ablation',['results/active'],[])
+            ready=json.loads((base/'download/READY.json').read_text())
+            self.assertTrue(ready['ready_for_download'])
+            self.assertEqual(ready['files']['artifacts-base.tar.gz']['sha256'],migration.digest(base/'download/artifacts-base.tar.gz'))
             destination=base/'restored'
-            migration.restore(base/'download/base.tar.gz',base/'download/base.manifest.json',destination)
+            migration.restore(base/'download/artifacts-base.tar.gz',base/'download/artifacts-base.manifest.json',destination)
             restored=destination/'results/stable/state.bin'
             self.assertEqual(restored.read_bytes(),original.read_bytes())
             protocol=json.loads((destination/'results/stable/protocol.json').read_text())
             self.assertEqual(protocol['checkpoint'],str(original))
             with patch.object(runtime,'__file__',str(destination/'common/runtime.py')):
                 self.assertEqual(runtime.artifact_path(protocol['checkpoint']).resolve(),restored.resolve())
-            (base/'download/base.tar.gz').write_bytes(b'corrupt')
+            (base/'download/artifacts-base.tar.gz').write_bytes(b'corrupt')
             with self.assertRaisesRegex(ValueError,'checksum'):
-                migration.restore(base/'download/base.tar.gz',base/'download/base.manifest.json',destination)
+                migration.restore(base/'download/artifacts-base.tar.gz',base/'download/artifacts-base.manifest.json',destination)
 
     def test_restore_rejects_path_traversal_even_with_a_valid_archive_checksum(self):
         with tempfile.TemporaryDirectory() as temporary:

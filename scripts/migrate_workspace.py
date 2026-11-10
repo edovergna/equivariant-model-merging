@@ -149,10 +149,21 @@ def pack(output,name,includes,excludes):
     if staging.exists():staging.unlink()
     subprocess.run(['git','bundle','create',str(staging.resolve()),'--all'],cwd=ROOT,check=True)
     staging.replace(bundle)
-    sums=[]
+    sums=[];checksums={archive.name:record['archive_sha256']}
     for p in sorted(output.iterdir()):
-        if p.is_file() and (p.name.endswith(('.tar.gz','.manifest.json','.bundle'))):sums.append(f'{digest(p)}  {p.name}')
+        if p.is_file() and (p.name.endswith(('.tar.gz','.manifest.json','.bundle'))):
+            if p.name not in checksums:checksums[p.name]=digest(p)
+            sums.append(f'{checksums[p.name]}  {p.name}')
     (output/'SHA256SUMS').write_text('\n'.join(sums)+'\n')
+    if name=='artifacts-ablation':
+        required=['source.bundle','artifacts-base.tar.gz','artifacts-base.manifest.json',
+                  'artifacts-ablation.tar.gz','artifacts-ablation.manifest.json','SHA256SUMS']
+        if not all((output/name_).is_file() for name_ in required):
+            raise ValueError('Incomplete migration bundle; no READY marker written')
+        write(output/'READY.json',dict(ready_for_download=True,
+            git_revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
+            files={name_:dict(bytes=(output/name_).stat().st_size,
+                sha256=checksums[name_] if name_ in checksums else digest(output/name_)) for name_ in required}))
     print(json.dumps({k:v for k,v in record.items() if k!='files'},indent=2),flush=True)
 
 

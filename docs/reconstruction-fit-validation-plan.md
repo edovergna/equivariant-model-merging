@@ -17,6 +17,14 @@ evaluation/BN sets. The full runs repeat those reproduction gates. Four
 new tests cover disjoint image roles, raw/sym solver behavior, direct SSE
 and actual model/BN/reload/default-prediction execution; the existing
 fitting objective test also passes.
+Submitted GPU checks **29063888** (indices 0/12/17), full pair array
+**29063889** (0–18%2), CPU summary **29063890**, invalid dependencies cancel.
+Eight focused tests now also exercise the complete 657-row aggregation and
+migration round trip. The real MNIST CPU gate passes all 33 grid rows and
+cached default predictions at 2/4/6 blocks. Its check-only scores are not
+full benchmark results. A reporting-only update adds ridge/reconstruction
+and reconstruction/accuracy plots without changing fits or transport;
+the launch receipt preserves both code versions.
 
 The questions are whether fitting generalizes beyond its calibration
 examples, depends strongly on regularization, needs symmetry-specific

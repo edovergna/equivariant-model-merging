@@ -59,6 +59,10 @@ all 33 conditions and reproduces cached default predictions at 2/4/6 blocks.
 Migration preparation archives historical wrappers, inventories/removes
 four obsolete venvs and verifies/compresses 387 old job logs. Scientific
 artifacts and the active environment are retained. [Transfer instructions](docs/cluster-migration.md).
+Base artifact packing **29064113**, final delta **29064114** after scientific
+summary and base pack. Download `migration/20261110/` once `READY.json`
+exists; source history, stable payload, ablation delta, manifests/checksums
+and restore instructions are prepared. No ordinary ResNet training submitted.
 
 Completed capacity study: widths ×1/×2/×4 with matched pairs 0/1, plus three
 additional ×2 pairs (five total at that width). Ten new specialists, same
