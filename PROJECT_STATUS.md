@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-11-09. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
+Updated 2026-11-10. Specification: [project brief](EQUIVARIANT_MERGING_BRIEF.md).
 Detailed stage gates and qualifications: [research plan](docs/research-plan.md).
 
 ## Current objective
@@ -57,6 +57,21 @@ training **29036487** → trained merge gate **29036488** → comparisons
 **29036489** → CPU tables/curves **29036490**. At most two A100s.
 ×4 CPU correctness gate and two focused/regression tests pass. Existing
 120-row width curves are ready under the launch's `existing-summary/`.
+All six stages subsequently completed with exit zero. Independent saved-
+prediction verification reproduces all 270 rows exactly, all 252 aggregate
+groups and 42 paired-difference groups; all 18 source hashes match.
+Full-network baseline task-average accuracy at widths ×1/×2/×4:
+equivariant 50.15/76.93/87.73%, fitted official scalar 69.15/81.79/88.33%.
+The paired gap shrinks from −19.00 to −4.86 to −0.60 pp. At ×4, all six
+depth means are within 0.60 pp of fitted scalar; full merging retains
+91.56% of specialist accuracy at 48.43% fewer FLOPs than both sources.
+Full-depth BN correction is secondary: ×4 equivariant 88.16%, fitted
+scalar 88.18%. Five-pair ×2 replication has mean gaps below 0.40 pp through
+five blocks; full baseline remains −4.62 pp. Width comparisons use two
+matched pairs; no statistical equivalence or test result is established.
+Six official-family ×4 rows have failed initial-partition diagnostics,
+reported separately; all required structural controls pass. Final reports,
+CSV, PDFs and PNGs: launch `summary/`; audit: launch `verification.json`.
 
 Both source cohorts and their merge comparisons completed successfully.
 All 120 metric rows were independently reproduced from saved predictions;

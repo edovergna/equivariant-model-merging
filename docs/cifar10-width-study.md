@@ -6,6 +6,62 @@ assume that the performance gap shrinks or that two pairs establish
 statistical equivalence. This is a development-validation study; the test
 set remains reserved.
 
+## Completed findings, 2026-11-10
+
+All jobs completed with exit zero. Independently recomputed all 270 metric
+rows from saved predictions (zero discrepancy), verified all 18 source
+hashes, 252 aggregate groups and 42 paired-difference groups. Audit:
+`results/cifar10_width_launch_20261109T165619Z/verification.json`.
+
+Full-network baseline task-average accuracy, matched seed pairs 0/1:
+
+| Width | Native parameters/source | ZipIt | ZipIt + fit | Scalar Ward + fit | Equivariant ZipIt | Eq − fitted ZipIt (pp) |
+|---|---:|---:|---:|---:|---:|---:|
+| ×1 | 87,539 | 54.50 ± 5.90 | 69.15 ± 0.27 | 66.60 ± 1.83 | 50.15 ± 9.29 | −19.00 |
+| ×2 | 348,449 | 69.03 ± 0.08 | 81.79 ± 0.11 | 79.76 ± 0.16 | 76.93 ± 1.06 | −4.86 |
+| ×4 | 1,390,397 | 80.13 ± 2.80 | 88.33 ± 1.12 | 88.22 ± 1.30 | 87.73 ± 1.29 | −0.60 |
+
+Values are percent, mean ± sample SD. At ×4, baseline equivariant means
+for depths 1–6 are 94.89/94.52/92.75/91.72/88.89/87.73%, versus fitted
+official scalar 94.84/94.52/93.06/91.61/88.86/88.33%. All mean differences
+are within 0.60 pp. Full-sharing differences in each pair are −0.475 and
+−0.715 pp. The same trend holds against scalar Ward: full baseline gaps
+are −16.45/−2.83/−0.50 pp, respectively.
+
+Specialist own-task means increase from 93.37% to 94.99% to 95.82%, while
+equivariant full-merge retention increases from 53.69% to 80.99% to 91.56%
+of specialist accuracy (mean of per-pair ratios). This supports capacity as
+a substantial contributor to the earlier merging losses; it does not
+separate representation quality from capacity causally.
+
+At ×4, full baseline merging has 67.34% joint accuracy and 2.811G FLOPs,
+versus 5.452G for both sources: 48.43% arithmetic reduction. Its supported-
+task probability invariance error is 5.00e-13; fitted scalar's is 7.80e-2.
+The separately declared full-depth normalization correction gives 88.16%
+equivariant versus 88.18% fitted scalar task-average accuracy, and 67.76%
+versus 68.16% joint accuracy. This secondary condition is not substituted
+for baseline points in the capacity curve.
+
+Five-pair ×2 replication: equivariant minus fitted scalar mean gaps at
+depths 1–5 are +0.022/−0.024/+0.088/−0.387/−0.144 pp. Full baseline
+is 76.03 ± 2.13% versus 80.65 ± 1.47%, gap −4.62 pp; corrected full
+is 78.34 ± 1.93% versus 80.98 ± 1.18%, gap −2.64 pp. Thus close partial
+means persist beyond the original two pairs, while the full-depth gap at
+this width remains. ×4 still has only two pairs; equivalence is not tested.
+
+Required exact-copy, transport, reload and structured-symmetry controls
+pass. In ×4 pair 1, the official initial-partition mean/copy duplicate
+diagnostic fails for depths 5/6 and corrected 6, affecting three plain and
+three fitted official rows; these remain flagged with daggers. Fitted-map
+duplicate recovery itself was not measured by that diagnostic. Scalar Ward
+and equivariant diagnostic rows pass. Invariance for all equivariant rows,
+including the old narrow cases, is at most 1.53e-12. Test data remain unused.
+
+Final figures: [compression and retention](../results/cifar10_width_launch_20261109T165619Z/summary/width_compression.pdf),
+[paired capacity gap](../results/cifar10_width_launch_20261109T165619Z/summary/capacity_gap.pdf).
+All source/task/joint/FLOP tables and individual-pair rows are in
+`results/cifar10_width_launch_20261109T165619Z/summary/`.
+
 ## Cohorts and controlled settings
 
 | Width relative to original | Regular fields | Scalar channels | Pairs | New training |
