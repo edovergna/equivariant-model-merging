@@ -45,12 +45,20 @@ original source baselines. Existing raw scientific artifacts remain intact.
 
 ## CIFAR-10 additional source cohorts
 
-Next planning item: [anchored reconstruction validation](docs/reconstruction-fit-validation-plan.md).
+Current work: [anchored reconstruction validation](docs/reconstruction-fit-validation-plan.md).
 Ridge x raw/symmetrized-moment ablations and held-out reconstruction reuse
 19 existing ordinary-head C4 source pairs; ordinary pinned ZipIt ResNet-20
 x4 is a separate portability phase. Frozen match decisions, explicit
 fit/BN/diagnostic image roles, fixed default and source-relative reporting.
-Plan only: no new jobs or training submitted for these checks.
+Existing-source stages are implemented/submitted, with no new specialist
+training. Frozen manifest: `results/reconstruction_fit_launch_20261110T114431Z/study.json`.
+Checks **29063888**, 19-pair runs **29063889**, summary **29063890**;
+two A100s maximum. 657 candidate rows, plus separate source/Ward/Eq
+references. Eight focused tests pass. Real MNIST CPU integration passes
+all 33 conditions and reproduces cached default predictions at 2/4/6 blocks.
+Migration preparation archives historical wrappers, inventories/removes
+four obsolete venvs and verifies/compresses 387 old job logs. Scientific
+artifacts and the active environment are retained. [Transfer instructions](docs/cluster-migration.md).
 
 Completed capacity study: widths ×1/×2/×4 with matched pairs 0/1, plus three
 additional ×2 pairs (five total at that width). Ten new specialists, same

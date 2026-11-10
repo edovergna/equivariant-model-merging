@@ -1,5 +1,12 @@
 # Jobs for the staged study
 
+Current reconstruction ablations: `reconstruction_fit.sh` runs only existing
+specialists; source training is not part of this dispatcher. Historical
+wrappers 01–14 moved to `jobs/legacy/`. Migration packing uses `migration.sh`
+and the verified standard-library utility `scripts/migrate_workspace.py`.
+See [transfer instructions](../docs/cluster-migration.md).
+
+
 ## Residual MNIST/Fashion — first merge completed
 
 `stage2_residual_mnist.sh` defaults to synthetic/data checks for both datasets

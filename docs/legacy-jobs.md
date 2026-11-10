@@ -24,13 +24,13 @@ sbatch jobs/00_setup_environment.sh
 After that job succeeds, submit the alignment experiment:
 
 ```bash
-sbatch jobs/01_align_independent.sh
+sbatch jobs/legacy/01_align_independent.sh
 ```
 
 To merge the independent endpoints with activation-based ZipIt instead:
 
 ```bash
-sbatch jobs/02_zipit_independent.sh
+sbatch jobs/legacy/02_zipit_independent.sh
 ```
 
 This job does not depend on the raw or aligned interpolation outputs. It uses a
@@ -42,7 +42,7 @@ To compare C4 phase-aware ZipIt against an intentionally unconstrained
 orientation-channel baseline on the equivariant endpoints:
 
 ```bash
-sbatch jobs/03_zipit_eq_variants.sh
+sbatch jobs/legacy/03_zipit_eq_variants.sh
 ```
 
 This writes paired accuracy and invariance results to
@@ -52,7 +52,7 @@ To expand the independent endpoint set to ten seeds per architecture, submit
 the four-task array:
 
 ```bash
-sbatch jobs/04_train_10seed_endpoints.sh
+sbatch jobs/legacy/04_train_10seed_endpoints.sh
 ```
 
 Tasks 0--1 train the equivariant endpoints and tasks 2--3 train the CNN
@@ -67,8 +67,8 @@ After the endpoint array completes, run the original ZipIt baselines and the
 equivariant variants concurrently:
 
 ```bash
-sbatch jobs/05_zipit_10seeds_disjoint.sh
-sbatch jobs/06_zipit_eq_10seeds_disjoint.sh
+sbatch jobs/legacy/05_zipit_10seeds_disjoint.sh
+sbatch jobs/legacy/06_zipit_eq_10seeds_disjoint.sh
 ```
 
 These jobs use the five non-overlapping pairs `(0,1)`, `(2,3)`, `(4,5)`,
@@ -79,7 +79,7 @@ After fixing all choices from validation results, perform the one-time held-out
 test evaluation with:
 
 ```bash
-sbatch jobs/07_evaluate_locked_zipit_test.sh
+sbatch jobs/legacy/07_evaluate_locked_zipit_test.sh
 ```
 
 The immutable experiment description is
@@ -90,7 +90,7 @@ SHA-256 digest of every merged checkpoint and resumable test results under
 For the D4 extension, first run the full-width seed-0 CUDA pilot:
 
 ```bash
-sbatch jobs/08_train_d4_pilot.sh
+sbatch jobs/legacy/08_train_d4_pilot.sh
 ```
 
 This trains both D4 architectures for five base epochs and continues each one
@@ -103,7 +103,7 @@ without changing the experiment definition.
 After the pilot passes inspection, train D4 seeds 1--9 with four parallel tasks:
 
 ```bash
-sbatch jobs/09_train_d4_10seed_endpoints.sh
+sbatch jobs/legacy/09_train_d4_10seed_endpoints.sh
 ```
 
 The array divides EQ and CNN training into balanced seed shards, retains seed 0,
@@ -113,8 +113,8 @@ Once all ten D4 branch endpoints exist, reproduce the two C4 ZipIt comparisons
 on the same five disjoint pairs:
 
 ```bash
-sbatch jobs/10_zipit_d4_10seeds_disjoint.sh
-sbatch jobs/11_zipit_d4_eq_10seeds_disjoint.sh
+sbatch jobs/legacy/10_zipit_d4_10seeds_disjoint.sh
+sbatch jobs/legacy/11_zipit_d4_eq_10seeds_disjoint.sh
 ```
 
 These write to `results/mnist/d4_zipit_10seeds_disjoint_branch0` and
@@ -125,7 +125,7 @@ To submit both at once with a dependency:
 
 ```bash
 setup_job=$(sbatch --parsable jobs/00_setup_environment.sh)
-sbatch --dependency="afterok:${setup_job}" jobs/01_align_independent.sh
+sbatch --dependency="afterok:${setup_job}" jobs/legacy/01_align_independent.sh
 ```
 
 Both jobs use `${HOME}/.venvs/equi-mm` by default. To choose another shared

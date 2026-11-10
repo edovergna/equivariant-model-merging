@@ -15,3 +15,5 @@ checkpoints/
 jobs/slurm-*.out
 *.tex
 overleaf/
+migration/
+.migration-roots.json

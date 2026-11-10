@@ -1,139 +1,32 @@
 # Equivariant Model Merging
 
-We investigate merging equivariant networks, increasing architectural complexity
-one verified component at a time. The project specification is
-[EQUIVARIANT_MERGING_BRIEF.md](EQUIVARIANT_MERGING_BRIEF.md); the current findings,
-open problems and stage gates live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+We merge independently initialized, separate-task models while preserving
+geometric symmetry. Start with [project status](PROJECT_STATUS.md) and the
+[project brief](EQUIVARIANT_MERGING_BRIEF.md).
 
-Next setting: CIFAR-10 with the same six-block
-C4 residual CNN, five disjoint-task source pairs and one/two/six-block
-sharing. The comparison adds **scalar ZipIt + reconstruction fit**, keeping
-the original scalar clusters and the same fitting objective/ridge as the
-equivariant method. [Configuration, training choices and job stages](docs/cifar10-residual.md).
-The first two pairs (four specialists) are submitted: checks `28943796`,
-timing `28943797`, training `28943800` after both gates. The first pair is now
-trained (own-task validation 91.32%/94.96%); merging at one/two/six blocks is
-complete: GPU gate `28944366` then comparison `28944367` both passed.
-One-pair regular full task means are **91.92/90.28/43.58%** at one/two/six
-blocks, versus scalar **89.93/87.08/58.67%** and fitted scalar
-**92.13/90.98/69.34%**. Partial sharing is close to fitted scalar while
-retaining invariance (~1e-13); full sharing is worse on this CIFAR pair.
-These are development-validation results, not a seed aggregate. Sources for
-replicates 2–4 and second-pair merging remain unsubmitted.
-Frozen-map loss localization also completed (`28944907/28944908`): the
-first large regular drop is block 3 (90.28→82.96%), while the largest is
-block 6 (67.08→43.22%). Keeping separate final BN/ReLU gives 43.22% versus
-43.58% shared, so final-readout sharing does not explain the collapse.
-Source-forced feature diagnostics point to block 6 first BN/ReLU as a local
-mismatch to investigate; causal repair remains untested.
-The matched fitted-matcher comparison is submitted for five MNIST, five
-Fashion-MNIST and two CIFAR-10 residual source pairs, sharing 1/2/6 blocks:
-unconstrained Ward fit versus equivariant Ward fit versus official ZipIt fit,
-plus unfitted ZipIt. Calibration and normalization procedures are matched;
-the necessary orbit tying is explicitly documented.
-[Protocol and execution](docs/matched-residual-comparison.md).
-Gate/full/summary jobs **29016007/29016008/29016011** all completed.
-With fitting matched, partial structured means are close to scalar controls
-on MNIST/CIFAR and higher on Fashion, with sizeable seed variability. Full
-CIFAR remains weaker (50.15% versus 69.15% official fit; common BN correction
-55.81% versus 69.13%). Structured invariance remains about 1e-12. All 216
-prediction rows and 504 fitted maps independently verify; detailed tables
-and paired comparisons are in the protocol/results report.
-The authorized next extension fills depths 3/4/5 on all twelve pairs using
-the cached maps and coefficients. A separate [capacity proposal](docs/residual-capacity-plan.md)
-isolates width from depth: our current model has six residual blocks
-(14 main-path layers), while ZipIt's CIFAR model uses nine blocks and wider
-features. The capacity proposal precedes the subsequent training request below.
-The subsequent request authorizes **two CIFAR pairs with shared CLIP text
-targets and two with doubled width**: eight new specialists. Both keep six
-blocks and the current SGD/data recipe; text targets use a 512D invariant
-head, wider models keep five-class logits. CPU checks and all 33 residual
-tests pass. [Source variant protocol](docs/cifar10-source-variants.md).
-Submitted GPU checks **29024351**, timing **29024354**, then eight-source
-training **29024355** on success; 200 epochs/source, at most two A100s.
-Training/timing results pending.
-The subsequent merge request is implemented for both cohorts at all six
-depths. CLIP sources are complete; wide training is still in progress.
-[Prototype-aware merge protocol](docs/cifar10-variant-merging.md).
-Submitted checks/comparisons/summaries **29031894/29031895/29031896**,
-waiting for remaining source training before GPU execution.
-Depth gate/full/summary jobs **29020346/29020347/29020350** are submitted;
-results pending.
+The current C4 residual-CNN study spans MNIST, Fashion-MNIST and CIFAR-10,
+multiple seed pairs, partial/full sharing and three widths. At CIFAR width
+×4, full equivariant merging reaches **87.73% task-average accuracy** versus
+**88.33% fitted scalar ZipIt**, with probability-invariance error about 5e-13
+and 48.4% fewer FLOPs than running both sources. These are development-
+validation results over two matched pairs. [Capacity study](docs/cifar10-width-study.md).
 
-The isolated BN1 intervention has now completed (`28997522/28997523`):
-diagonal/full affine transport improves local feature reconstruction but
-reduces regular-full task mean from **43.58% to 37.90/37.16%**. Both scalar
-controls also worsen. Thus this is not a standalone accuracy fix; downstream
-adaptation and nonlinear compatibility remain open. All frozen-state,
-affine-target, prediction and symmetry checks pass.
-The next authorized control selectively recalibrates block-six BN2 and final
-BN moments, sequentially on training images/four rotations, for every saved
-condition and matched baseline. Learned coefficients and upstream state stay
-fixed. [Protocol](docs/cifar10-residual.md#selective-downstream-calibration).
-Gate/full jobs **29000062/29000063** completed: full transport plus selective
-calibration raises regular-full Avg to **53.02%**, versus **43.56%** for the
-matched recalibrated baseline; invariance **1.19e-12**. Plain/fitted scalar
-controls with that same correction score **57.88/70.78%**. One validation
-pair; all twelve rows and frozen-state checks independently verify.
+Current work is [reconstruction-fit validation](docs/reconstruction-fit-validation-plan.md):
+frozen partitions, ridge/raw-moment ablations and held-out reconstruction,
+using existing specialists. Ordinary ResNet source training follows the
+cluster migration and is not part of the submitted jobs.
 
-The C4 residual-CNN pilot is complete: four specialists trained for 31 epochs
-each. Unmerged task-aware validation means are **97.96% on MNIST** and
-**94.80% on Fashion-MNIST**. Each run took about 4½ minutes. The first
-residual merge adapter is implemented: stem-only and stem plus one identity
-block, scalar ZipIt versus equivariant equal/half/full maps.
-GPU checks and comparison arrays **28921323/28921324 completed**. Full-fit
-stem task means: 96.36% MNIST / 91.64% Fashion. Sharing the first block causes
-large losses for all methods; structured symmetry remains at numerical precision.
-The full official graph audit now checks transport parity; a controlled
-input/output stream-matching comparison keeps branch-hidden maps frozen.
-GPU arrays **28924135/28924137 completed**, reproducing all original input
-controls. Output-based matching improves scalar block merges but gives mixed
-or worse equivariant results and worsens every stem-only row; it is not a
-general fix. Structured symmetry remains numerical.
-The preferred follow-up now keeps six canonical regular C4 fields at both
-shared interfaces, while permitting dense fitted group-convolution blocks in M.
-Mixed orbits remain an ablation; source training and widths stay fixed.
-GPU checks **28925978** and full comparison **28925980** completed: regular
-full-fit output-matched block means are 72.82% MNIST / 74.36% Fashion, versus
-scalar 64.24% / 67.74%, with symmetry retained. Five-pair replication on both
-datasets completed (integration **28927320**, training **28927321**, comparison
-**28927322**). Output-matched regular full fit shares the stem and first block
-at **73.96 +/- 8.02% MNIST / 66.04 +/- 8.46% Fashion**, versus scalar
-**62.44 +/- 9.10% / 52.43 +/- 11.09%**, with a higher task mean on all ten
-pairs and equivariance retained. Input-matched stem-only regular full fit
-scores 96.36% / 91.24%. Five pairs, validation only; full tables below.
-[First residual merge protocol](docs/residual-first-merge.md).
-The next tested depth extends sharing through both identity blocks of stage 1,
-retaining six regular C4 fields at the stream and both branch interfaces.
-It reuses the ten trained pairs and earlier depths; source training stays fixed.
-GPU checks **28939294** and ten-pair comparison **28939295** completed, tag
-`20261106T093708Z`. Output-matched regular full fit scores 66.11% MNIST /
-57.86% Fashion task mean, joint 47.88% / 40.21%; scalar task means
-47.93% / 47.77%, joint 31.65% / 30.78%. Regular full fit scores higher on
-all ten pairs while retaining symmetry; sharing the second block lowers
-accuracy relative to one block and saves 12.04% FLOPs versus both sources.
-See [the architecture/training choices and remaining merge-adapter work](docs/residual-mnist-setup.md).
+Active residual workflows:
 
-Full-backbone merging completed: all six blocks, both projections and
-final normalization shared once, with only linear task readouts. Regular
-widths retain 6/12/24 C4 fields. GPU checks **28941339** and ten-pair full
-comparison **28941340** completed, tag `20261106T105402Z`. Across five pairs,
-output-matched Equivariant ZipIt (regular full fit) scores Avg/Joint
-35.72/21.92% MNIST and 39.50/23.89% Fashion; scalar ZipIt 30.27/17.28% and
-27.96/14.35%. Invariance is retained (mean errors ~1e-12 versus scalar ~0.18),
-with 391,294 expanded parameters and 137.10M FLOPs (48.44% below both sources).
-Full sharing loses substantially more accuracy than partial sharing. All
-140 new prediction rows and structural/recovery gates verify. No source
-training or head refitting. [Full merge protocol](docs/residual-first-merge.md#full-backbone-merge-all-six-blocks-and-final-normalization).
+- `jobs/stage2_residual_mnist.sh`: MNIST/Fashion sources and diagnostics.
+- `jobs/stage3_residual_cifar10.sh`: CIFAR sources and component diagnostics.
+- `jobs/residual_matched.sh`, `jobs/residual_width.sh`: matched merges/capacity.
+- `jobs/reconstruction_fit.sh`: current existing-source ablations.
+- `scripts/migrate_workspace.py`, `jobs/migration.sh`: verified artifact transfer.
 
-The frozen fitted-map transfer to existing C4 MNIST, C4 Fashion-MNIST and
-spherical SO(3) CNN checkpoints is complete, with no source retraining.
-See [the transfer design and outputs](docs/fitted-map-transfer.md).
-Completed transfer: C4 MNIST improves from 83.79% equal means to 91.18/92.09%
-half/full fit over five pairs. Spherical two-stage equal/half/full gives
-94.46/95.40/93.81% over two pairs, without a consistent fitted advantage.
-C4 Fashion improves from 69.15% equal means to 80.74/82.88% half/full fit;
-both fits improve every seed pair and each task across all planar settings.
+Older interpolation/branch job wrappers are preserved in `jobs/legacy/`.
+The chronological findings below are historical; use project status for the
+current interpretation. Migration instructions: [cluster transfer](docs/cluster-migration.md).
 
 ## Latest: fitted equivariant maps, 15 D4 pairs
 

@@ -348,6 +348,51 @@ def summarize(manifest_path, output):
     axes[0].legend();fig.tight_layout()
     for suffix in ('png','pdf'):fig.savefig(output/f'reconstruction_generalization.{suffix}',dpi=180)
     plt.close(fig)
+    def pooled_error(values, split):
+        numerator=denominator=0.
+        for value in values:
+            current=value[split]
+            numerator+=current['observations']*sum(t['sse'] for t in current['tasks'].values())
+            denominator+=current['observations']*sum(t['energy'] for t in current['tasks'].values())
+        return numerator/max(denominator,1e-30)
+    association=[]
+    for row in rows:
+        if row['condition_id']=='unfitted' or row['fit_views']!=4:continue
+        selected={0,3,4} if row['shared_blocks']==2 else ({0,1,3,4,5,6} if row['shared_blocks']==4 else set(range(9)))
+        def diagnostic_values(condition):
+            return [d for d in diagnostics if d['dataset']==row['dataset'] and d['width']==row['width']
+                and d['replicate']==row['replicate'] and d['condition_id']==condition and d['interface'] in selected]
+        baseline=next(r for r in rows if (r['dataset'],r['width'],r['replicate'],r['shared_blocks'],r['condition_id'])==
+            (row['dataset'],row['width'],row['replicate'],row['shared_blocks'],'unfitted'))
+        association.append(dict(dataset=row['dataset'],width=row['width'],replicate=row['replicate'],
+            shared_blocks=row['shared_blocks'],condition_id=row['condition_id'],interfaces=sorted(selected),
+            heldout_sse_change=pooled_error(diagnostic_values(row['condition_id']),'heldout')-pooled_error(diagnostic_values('unfitted'),'heldout'),
+            accuracy_change_pp=100*(row['mean_task_accuracy']-baseline['mean_task_accuracy'])))
+    write_json(output/'reconstruction_accuracy.json',association)
+    fig,ax=plt.subplots(figsize=(8,5))
+    for dataset,width in sorted({(r['dataset'],r['width']) for r in rows}):
+        values=[r for r in association if (r['dataset'],r['width'])==(dataset,width)]
+        ax.scatter([r['heldout_sse_change'] for r in values],[r['accuracy_change_pp'] for r in values],
+                   label=f'{dataset} width {width}',s=16,alpha=.5)
+        fig2,axis=plt.subplots(figsize=(7,4))
+        for kind,color in [('raw','#d95f02'),('sym','#7570b3')]:
+            for split,style in [('fit','-'),('heldout','--')]:
+                means,errors=[],[]
+                for ridge in RIDGES:
+                    selected=[d for d in diagnostics if (d['dataset'],d['width'],d['condition_id'])==(dataset,width,f'{kind}_{ridge:.0e}')]
+                    values=[pooled_error([d for d in selected if d['replicate']==pair],split) for pair in sorted({d['replicate'] for d in selected})]
+                    means.append(statistics.mean(values));errors.append(statistics.stdev(values))
+                axis.errorbar(RIDGES,means,yerr=errors,label=f'{kind}: {split}',color=color,linestyle=style,marker='o',capsize=3)
+        axis.set(xscale='log',xlabel='Relative ridge',ylabel='Energy-weighted normalized SSE',title=f'{dataset}, width {width}, all nine interfaces')
+        axis.grid(alpha=.2);axis.legend();fig2.tight_layout()
+        for suffix in ('png','pdf'):fig2.savefig(output/f'{dataset}_width{width}_reconstruction_ridge.{suffix}',dpi=180)
+        plt.close(fig2)
+    ax.axhline(0,color='gray',linewidth=1);ax.axvline(0,color='gray',linewidth=1)
+    ax.set(xlabel='Held-out normalized SSE change (fitted − unfitted)',ylabel='Task-average accuracy change (pp)',
+        title='Reconstruction and prediction changes; descriptive association')
+    ax.grid(alpha=.2);ax.legend(fontsize=8);fig.tight_layout()
+    for suffix in ('png','pdf'):fig.savefig(output/f'reconstruction_accuracy.{suffix}',dpi=180)
+    plt.close(fig)
     lines += ['', '*Absent opposite-task head. †Initial-partition mean/copy duplicate diagnostic failed; not a fitted-map recovery measurement.',
         'All ridge/identity-view conditions and per-interface held-out diagnostics are in summary.json/curves.csv. No per-seed winner selection.','']
     (output/'report.md').write_text('\n'.join(lines))
