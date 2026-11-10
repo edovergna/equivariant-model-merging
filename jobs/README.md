@@ -1,5 +1,11 @@
 # Jobs for the staged study
 
+New-account setup: `00_setup_environment.sh` rebuilds the environment on CPU
+with `requirements-cluster.txt` pins and runs the relevant test suites.
+Follow it with CIFAR `check` on A100 using `afterok`; neither trains sources.
+See [exact setup submissions](../docs/cluster-migration.md#job-only-environment-setup).
+
+
 Current reconstruction ablations: `reconstruction_fit.sh` runs only existing
 specialists; source training is not part of this dispatcher. Historical
 wrappers 01–14 moved to `jobs/legacy/`. Migration packing uses `migration.sh`

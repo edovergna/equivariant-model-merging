@@ -90,20 +90,39 @@ paths may still need adapting to `common.runtime.artifact_path`; not every
 legacy runner has been ported. Current fit readers support the mapping.
 New training should use relative/new paths.
 
-Create a fresh Python 3.11 environment, install a compatible torch/
-torchvision build for the destination hardware, then run:
+### Job-only environment setup
+
+The updated `jobs/00_setup_environment.sh` rebuilds `$HOME/.venvs/equi-mm`
+on a CPU node. `requirements-cluster.txt` pins the recorded working
+scientific versions, including torch 2.11.0+cu128 and torchvision
+0.26.0+cu128. The installer rebuilds editable lie-learn and installs escnn;
+then the fit/migration/residual suites run. Data are already transferred;
+this job does not download datasets or train specialists. Only the known
+unused optional py3nj absence is exempted from pip's dependency check.
+Results: `results/environment/setup_<job>/complete.json`, `tests.log` and
+`pip-freeze.txt`. Installation and tests run entirely in the CPU job.
+
+After fetching the refreshed source bundle on evergnano1:
 
 ```bash
-python scripts/setup_environment.py
-python -m unittest tests.test_fit_ablation tests.test_migration -v
+cd "$HOME/equivariant-model-merging"
+export EQUI_MM_ENV="$HOME/.venvs/equi-mm"
+EMM_SETUP_JOB=$(sbatch --parsable jobs/00_setup_environment.sh)
+echo "CPU setup job: $EMM_SETUP_JOB"
+sbatch --dependency="afterok:$EMM_SETUP_JOB" --kill-on-invalid-dep=yes \
+  --export="ALL,CIFAR_STAGE=check,CIFAR_RUN_TAG=new_account_env_$EMM_SETUP_JOB" \
+  jobs/stage3_residual_cifar10.sh
 ```
 
-Use the inventory to match scientific package versions; compiled
-extensions and editable installs must be rebuilt. `.deps/ZipIt` includes
-its pinned Git metadata because the reference loader verifies its revision
-and clean checkout. Dependency patches and Overleaf files are copied
-verbatim. Adapt scheduler partition/module/account directives if needed.
-Data indices and scientific configs remain unchanged.
+The dependent job requests one A100 and checks actual CUDA forward/backward,
+C4 symmetry, residual branches, dataset shape/counts and strict reload.
+Its record is the CIFAR root's `check_new_account_env_<setup-job>/checks.json`.
+CPU setup requests eight cores, 16 GB and one hour; GPU check requests one
+A100 and twenty minutes. These are wall limits. Neither job trains sources.
+Compiled extensions/editable installs are rebuilt in the new account.
+`.deps/ZipIt` retains its pinned Git metadata; reference checks and dependency
+patches/Overleaf files are preserved. Adapt scheduler account/partition/module
+names if migrating beyond Snellius. Data indices and scientific configs remain unchanged.
 
 Before resuming research, verify the 38 source hashes in the ablation
 protocols, width-study `verification.json`, and restored summaries. Remove
