@@ -45,7 +45,14 @@ original source baselines. Existing raw scientific artifacts remain intact.
 
 ## CIFAR-10 additional source cohorts
 
-Next authorized study: widths ×1/×2/×4 with matched pairs 0/1, plus three
+Next planning item: [anchored reconstruction validation](docs/reconstruction-fit-validation-plan.md).
+Ridge x raw/symmetrized-moment ablations and held-out reconstruction reuse
+19 existing ordinary-head C4 source pairs; ordinary pinned ZipIt ResNet-20
+x4 is a separate portability phase. Frozen match decisions, explicit
+fit/BN/diagnostic image roles, fixed default and source-relative reporting.
+Plan only: no new jobs or training submitted for these checks.
+
+Completed capacity study: widths ×1/×2/×4 with matched pairs 0/1, plus three
 additional ×2 pairs (five total at that width). Ten new specialists, same
 six blocks/ordinary heads and frozen merge settings. All six depths;
 source-relative retention and actual FLOP curves; baseline and corrected
