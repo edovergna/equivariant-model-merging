@@ -1324,3 +1324,32 @@ accepts the specific legacy scalar types locally and normalizes metadata to
 Python values; new maps save plain float metadata. Six regression tests and
 loading all five actual reference-map files passed. The sweep is resubmitted
 with the matching rules, cached matrices and source checkpoints unchanged.
+
+
+## Completed residual follow-ups — 2026-11-21
+
+C4 ×4 five-pair replication, fixed-source target-width runs, and the paired
+unfitted ablation are complete; consolidated protocols, figures and verified
+results are in [the capacity study](docs/cifar10-width-study.md). The ordinary
+ResNet portability control is in [matched comparisons](docs/matched-residual-comparison.md).
+
+Both D4 studies completed successfully: five fresh pairs, five methods and
+full-backbone sharing in each setting. CIFAR-10 joint validation accuracy
+(mean ± sample SD):
+
+| D4 source setting | Native parameters | Original ZipIt | ZipIt + fit | Scalar Ward + fit | Equivariant unfitted | Equivariant + fit |
+|---|---:|---:|---:|---:|---:|---:|
+| Same scalar widths as C4 ×4 | 695,201 | 53.60 ± 4.13 | 65.42 ± 3.22 | 64.09 ± 2.75 | 47.06 ± 1.56 | 58.97 ± 5.39 |
+| Approximately matched C4 ×4 parameters | 1,394,226 | 60.29 ± 3.92 | 70.44 ± 2.60 | 69.89 ± 2.83 | 51.38 ± 4.67 | 64.98 ± 3.15 |
+
+The wider D4 sources are within +0.275% of C4's 1,390,397 parameters.
+Equivariant merging loss relative to unmerged sources falls 22.512→17.072 pp,
+but fitted scalar ZipIt still leads by 5.4595 pp joint, in every pair. Fitted
+hidden error is at most 1.33e-6 and output invariance MSE at most 7.61e-13
+across both studies. Strict transport/reload gates pass; scalar duplicate
+partition diagnostic failures remain reported. Merged cost rises 2.811→5.633
+GFLOPs. All results are validation-only; test data remains unused.
+
+Protocols, job IDs, independent verification receipts and artifact locations:
+[D4 confirmations](docs/d4-residual-confirmation.md). All corresponding jobs
+completed. No performance parity or general group-size scaling law is claimed.

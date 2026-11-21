@@ -38,10 +38,12 @@ from experiments.mnist.zipit import ZipMap, recalibrate_batch_norm
 METHODS = ("official_scalar", "equal_mean", "fit_half", "fit_full")
 
 
-def regular_actions(width):
-    group = planar_group("C4")
+def regular_actions(width, group_name="C4"):
+    group = planar_group(group_name)
+    if width % group.order:
+        raise ValueError("Regular width must be divisible by group order")
     return torch.stack(
-        [torch.kron(torch.eye(width // 4), group.left_regular_matrix(g)) for g in range(4)]
+        [torch.kron(torch.eye(width // group.order), group.left_regular_matrix(g)) for g in range(group.order)]
     )
 
 
@@ -54,7 +56,7 @@ def scalar_norm(source):
         width = source.width
     else:
         bank = next(m for m in source.modules() if isinstance(m, nn.BatchNorm3d))
-        width = bank.num_features * 4
+        width = source.in_type.size
         banks = [(torch.arange(width, device=bank.weight.device), bank)]
     first = banks[0][1]
     result = nn.BatchNorm2d(
@@ -74,9 +76,9 @@ def scalar_norm(source):
     return result
 
 
-def orbit_norm(source):
+def orbit_norm(source, group_name="C4"):
     scalar = scalar_norm(source)
-    return OrbitBatchNorm(action_orbits(regular_actions(scalar.num_features)), scalar)
+    return OrbitBatchNorm(action_orbits(regular_actions(scalar.num_features, group_name)), scalar)
 
 
 class ChannelMap(nn.Module):
@@ -190,9 +192,9 @@ def correct_block6_bn1(model, sources, mapping, mode, actions=None):
 
 
 class TensorBlock(nn.Module):
-    def __init__(self, source):
+    def __init__(self, source, group_name="C4"):
         super().__init__()
-        self.bn1, self.bn2 = orbit_norm(source.bn1), orbit_norm(source.bn2)
+        self.bn1, self.bn2 = orbit_norm(source.bn1, group_name), orbit_norm(source.bn2, group_name)
         self.relu1, self.relu2 = nn.ReLU(), nn.ReLU()
         self.conv1, self.conv2 = source.conv1.export(), source.conv2.export()
         self.preactivated_skip = source.shortcut is not None
@@ -210,10 +212,12 @@ class TensorResidual(nn.Module):
     def __init__(self, source):
         super().__init__()
         source.eval()
+        self.group = source.group
+        self.group_order = source.group_order
         self.register_buffer("mask", source.mask.mask.detach().clone())
         self.stem = source.stem.export()
-        self.blocks = nn.ModuleList(TensorBlock(block) for block in source.blocks)
-        self.final_bn, self.final_relu = orbit_norm(source.final_bn), nn.ReLU()
+        self.blocks = nn.ModuleList(TensorBlock(block, self.group) for block in source.blocks)
+        self.final_bn, self.final_relu = orbit_norm(source.final_bn, self.group), nn.ReLU()
         self.head = copy.deepcopy(source.head)
         if hasattr(source,"class_vectors"):
             self.register_buffer("class_vectors",source.class_vectors.detach().clone())
@@ -222,7 +226,7 @@ class TensorResidual(nn.Module):
 
     def embedding_readout(self, value):
         value = self.final_relu(self.final_bn(value))
-        value = value.reshape(len(value), self.head.in_features, 4, *value.shape[2:]).mean(
+        value = value.reshape(len(value), self.head.in_features, self.group_order, *value.shape[2:]).mean(
             (2, 3, 4)
         )
         return self.head(value)
@@ -331,6 +335,10 @@ class ResidualBackboneMerge(nn.Module):
         super().__init__()
         if len(maps) != 9 or any(len(s.blocks) != 6 for s in sources):
             raise ValueError("Full merge requires three two-block stages and nine maps")
+        self.group = sources[0].group
+        self.group_order = sources[0].group_order
+        if any(source.group != self.group for source in sources):
+            raise ValueError("Source groups differ")
         norm = maps if normalization_maps is None else normalization_maps
         self.register_buffer("mask", sources[0].mask.detach().clone())
         self.stem = transport_conv([s.stem for s in sources], maps[0].merge,
@@ -365,9 +373,9 @@ class ResidualBackboneMerge(nn.Module):
         if any(hasattr(source,"class_vectors")!=prototype for source in sources):
             raise ValueError("Cannot mix prototype and ordinary source readouts")
         for source, decoder in zip(sources, maps[2].unmerge.chunk(2, 0)):
-            # P_source averages each four-coordinate source field. Spatial mean
+            # P_source averages each complete source group field. Spatial mean
             # commutes with P_source U, with no intervening nonlinear operation.
-            weight = source.head.weight.detach().repeat_interleave(4, dim=1) / 4
+            weight = source.head.weight.detach().repeat_interleave(self.group_order, dim=1) / self.group_order
             weight = weight @ decoder.to(weight)
             head = nn.Linear(weight.shape[1], source.head.out_features, device=weight.device, dtype=weight.dtype)
             with torch.no_grad():
@@ -567,11 +575,11 @@ def backbone_equivariance(model, images):
         model.shared_features(images)
         reference = dict(values)
         errors = []
-        for g, (_, action) in enumerate(symmetry_actions("C4")):
+        for g, (_, action) in enumerate(symmetry_actions(model.group)):
             model.shared_features(action(images))
             for stage in range(3):
                 rho = (getattr(model, f"stage_actions_{stage}") if hasattr(model, "stream_actions")
-                       else regular_actions(reference[stage].shape[1]).to(images.device))
+                       else regular_actions(reference[stage].shape[1], model.group).to(images.device))
                 expected = torch.einsum("ij,bjhw->bihw", rho[g], action(reference[stage]))
                 errors.append(dict(stage=stage, element=g,
                                    relative_rms=float((values[stage]-expected).norm()/expected.norm().clamp_min(1e-12))))
@@ -584,10 +592,11 @@ def backbone_equivariance(model, images):
 
 @torch.inference_mode()
 def backbone_checks(native, sources, images):
+    group_name = sources[0].group
     checks = {}
     for index, (a, b) in enumerate(zip(native, sources)):
         error = 0.
-        for _, action in symmetry_actions("C4"):
+        for _, action in symmetry_actions(group_name):
             torch.testing.assert_close(a(action(images)), b(action(images)), atol=3e-5, rtol=3e-4)
             if hasattr(a,"class_vectors"):
                 torch.testing.assert_close(a.encode_images(action(images)),b.encode_images(action(images)),atol=3e-5,rtol=3e-4)
@@ -597,11 +606,11 @@ def backbone_checks(native, sources, images):
         (f"oracle_duplicate_source_{i}", [source, source], False) for i, source in enumerate(sources)]
     for name, pair, uncompressed in fixtures:
         maps = backbone_control_maps(pair[0], uncompressed)
-        actions = [quotient_actions(m.unmerge, "C4") for m in maps]
+        actions = [quotient_actions(m.unmerge, group_name) for m in maps]
         model = ResidualBackboneMerge(pair, maps, actions).to(images.device).eval()
         if hasattr(model, "suffixes") or hasattr(model, "sources") or len(model.blocks) != 6:
             raise AssertionError("Full merge retained source backbones")
-        for _, action in symmetry_actions("C4"):
+        for _, action in symmetry_actions(group_name):
             expected = (PrototypeEmbeddingReference(pair)(action(images)) if hasattr(pair[0],"class_vectors")
                         else torch.cat([s(action(images)) for s in pair], 1))
             torch.testing.assert_close(model(action(images)), expected, atol=4e-5, rtol=4e-4)
@@ -631,7 +640,7 @@ def collect_backbone_statistics(sources, loader, device, examples, samples_per_b
             if seen == examples:
                 break
             images = images[:examples-seen].to(device)
-            for _, action in (symmetry_actions("C4") if rotations else symmetry_actions("C4")[:1]):
+            for _, action in (symmetry_actions(sources[0].group) if rotations else symmetry_actions(sources[0].group)[:1]):
                 for source in sources:
                     source(action(images))
                 for index, record in enumerate(records):
@@ -784,68 +793,71 @@ def collect_statistics(sources, loader, device, examples, samples_per_batch=512,
     return records
 
 
-def canonical_regular_map(mapping):
+def canonical_regular_map(mapping, group_name="C4"):
     """Order every free output orbit as G, giving exactly I_fields x rho_reg."""
-    actions = quotient_actions(mapping.unmerge, "C4")
+    size = planar_group(group_name).order
+    actions = quotient_actions(mapping.unmerge, group_name)
     orbits = action_orbits(actions)
-    if any(len(orbit) != 4 for orbit in orbits):
-        raise ValueError("Canonical regular output requires only four-coordinate orbits")
+    if any(len(orbit) != size for orbit in orbits):
+        raise ValueError("Canonical regular output requires only four-coordinate orbits" if size == 4
+                         else f"Canonical regular output requires only {size}-coordinate free group orbits")
     order = torch.tensor([int(actions[g, :, min(orbit)].argmax())
-                          for orbit in orbits for g in range(4)], dtype=torch.long)
+                          for orbit in orbits for g in range(size)], dtype=torch.long)
     if len(set(order.tolist())) != len(order):
         raise AssertionError("Regular orbit enumeration is not a coordinate permutation")
     result = ZipMap(mapping.merge.index_select(0, order), mapping.unmerge.index_select(1, order),
-                    dict(mapping.metadata, output_action="canonical regular C4",
+                    dict(mapping.metadata, output_action=f"canonical regular {group_name}",
                          canonical_output_order=order.tolist()))
-    torch.testing.assert_close(quotient_actions(result.unmerge, "C4"), regular_actions(len(order)),
+    torch.testing.assert_close(quotient_actions(result.unmerge, group_name), regular_actions(len(order), group_name),
                                atol=0, rtol=0)
     return result
 
 
-def regular_map_audit(mapping):
-    """Check full intertwiners and identity-row weight sharing for every 4x4 block."""
+def regular_map_audit(mapping, group_name="C4"):
+    """Check full intertwiners and identity-row weight sharing for every group-order square block."""
     m, u = mapping.merge, mapping.unmerge
-    checks = dense_map_checks(m, u, regular_actions(len(m)), "C4")
-    group = planar_group("C4")
+    checks = dense_map_checks(m, u, regular_actions(len(m), group_name), group_name)
+    group = planar_group(group_name)
+    size = group.order
     for name, matrix in (("merge", m), ("unmerge", u)):
-        blocks = matrix.reshape(matrix.shape[0] // 4, 4, matrix.shape[1] // 4, 4)
+        blocks = matrix.reshape(matrix.shape[0] // size, size, matrix.shape[1] // size, size)
         first_rows = blocks[:, 0]
         error = max(float((blocks[:, g] - first_rows.index_select(-1, group.left_action_indices(g))).abs().max())
-                    for g in range(4))
+                    for g in range(size))
         if error > 2e-6:
             raise AssertionError(f"{name} violates regular identity-row weight sharing")
         checks[f"{name}_identity_row_max_error"] = error
         checks[f"{name}_multiphase_blocks"] = int(((first_rows.abs() > 1e-7).sum(-1) > 1).sum())
         checks[f"{name}_active_blocks"] = int((first_rows.abs().amax(-1) > 1e-7).sum())
-    return dict(checks, output_fields=len(m) // 4, output_orbit_sizes=[4] * (len(m) // 4),
+    return dict(checks, output_fields=len(m) // size, output_orbit_sizes=[size] * (len(m) // size),
                 output_representation="exact canonical I_fields tensor rho_regular",
                 coefficient_family="arbitrary real right-group-convolution blocks; identity row determines remaining rows")
 
 
-def make_maps(records, settings, regular_only=False):
-    scalar = study.make_maps(records, "official_scalar", settings["alpha"], settings["beta"])
-    equal = [orbit_ward(study.similarities(r)[0], len(r["sum"]) // 2, regular_only=regular_only)
+def make_maps(records, settings, regular_only=False, group_name="C4"):
+    scalar = study.make_maps(records, "official_scalar", settings["alpha"], settings["beta"], group_name=group_name)
+    equal = [orbit_ward(study.similarities(r, group_name)[0], len(r["sum"]) // 2, regular_only=regular_only, group_name=group_name)
              for r in records]
     if regular_only:
-        equal = [canonical_regular_map(mapping) for mapping in equal]
-    actions = [quotient_actions(mapping.unmerge, "C4") for mapping in equal]
+        equal = [canonical_regular_map(mapping, group_name) for mapping in equal]
+    actions = [quotient_actions(mapping.unmerge, group_name) for mapping in equal]
     variants = dict(official_scalar=scalar, equal_mean=equal)
     for name, strength in (("fit_half", 0.5), ("fit_full", 1.0)):
         variants[name] = [
-            fit_equivariant_decoder(r, m, "C4", strength, settings["relative_ridge"])
+            fit_equivariant_decoder(r, m, group_name, strength, settings["relative_ridge"])
             for r, m in zip(records, equal)
         ]
     for method, maps in variants.items():
         if method != "official_scalar":
             for mapping, action in zip(maps, actions):
-                dense_map_checks(mapping.merge, mapping.unmerge, action, "C4")
+                dense_map_checks(mapping.merge, mapping.unmerge, action, group_name)
                 if regular_only:
-                    mapping.metadata["output_action"] = "canonical regular C4"
-                    mapping.metadata["regular_audit"] = regular_map_audit(mapping)
+                    mapping.metadata["output_action"] = f"canonical regular {group_name}"
+                    mapping.metadata["regular_audit"] = regular_map_audit(mapping, group_name)
     return variants, actions
 
 
-def fit_scalar_maps(records, reference, ridge=1e-4, partition_name="official scalar ZipIt", symmetrize=True):
+def fit_scalar_maps(records, reference, ridge=1e-4, partition_name="official scalar ZipIt", symmetrize=True, group_name="C4"):
     """Fit frozen scalar partitions with the same Q/ridge as EqZipIt.
 
     The official decoder is binary. Its merge uses an epsilon in cluster-size
@@ -860,7 +872,7 @@ def fit_scalar_maps(records, reference, ridge=1e-4, partition_name="official sca
     for record, mapping in zip(records, reference):
         raw = record["product"].double().cpu() / record["count"]
         if symmetrize:
-            rho = regular_actions(len(raw)).double()
+            rho = regular_actions(len(raw), group_name).double()
             moment = sum(action @ raw @ action.T for action in rho) / len(rho)
         else:
             moment = raw
@@ -869,7 +881,7 @@ def fit_scalar_maps(records, reference, ridge=1e-4, partition_name="official sca
         result.append(ZipMap(m.float(), u.float(), dict(
             **fitted, matcher=f"{partition_name} partition plus anchored residual regression",
             partition_frozen=True, equivariance_guaranteed=False,
-            moment=("same C4-averaged uncentered second moment as equivariant fitting" if symmetrize
+            moment=(f"same {group_name}-averaged uncentered second moment as equivariant fitting" if symmetrize
                     else "raw uncentered second moment; no coordinate symmetrization"),
             normalization=f"frozen {partition_name} mean map; ordinary scalar BatchNorm",
             merge_anchor_max_difference=float(
@@ -974,7 +986,7 @@ def inputs(config, source, root, device, replicate=0):
                 or payload["replicate"] != replicate or payload["family"] != "eq"
                 or payload["model_seed"] != expected_seed):
             raise ValueError("Residual source recipe, task or replicate differs")
-        model, architecture = build_residual_model(config["architecture"], training.get("width_scale", 1.0),task=task)
+        model, architecture = build_residual_model(config["architecture"], training.get("width_scale", 1.0), group=training.get("group", "C4"), task=task)
         if payload["architecture"] != architecture:
             raise ValueError("Residual architecture differs")
         prototype_expected=model.class_vectors.clone() if hasattr(model,"class_vectors") else None
@@ -1758,16 +1770,16 @@ def partition_duplicate_status(fixtures,method,used_layers=None):
         scope="initial partition mean/copy maps on automatic duplicate activations; fitted decoder recovery is not measured")
 
 
-def benchmark_maps(records, settings, matched=False):
+def benchmark_maps(records, settings, matched=False, group_name="C4"):
     """One official partition and one canonical regular partition, with paired fits."""
-    variants, actions = make_maps(records, settings, regular_only=True)
+    variants, actions = make_maps(records, settings, regular_only=True, group_name=group_name)
     result = dict(official_scalar=variants["official_scalar"],
-                scalar_fit_full=fit_scalar_maps(records, variants["official_scalar"], settings["relative_ridge"]),
+                scalar_fit_full=fit_scalar_maps(records, variants["official_scalar"], settings["relative_ridge"], group_name=group_name),
                 regular_equal=variants["equal_mean"], regular_full=variants["fit_full"])
     if matched:
-        result["ward_equal"] = [scalar_ward(study.similarities(r)[0], len(r["sum"])//2) for r in records]
+        result["ward_equal"] = [scalar_ward(study.similarities(r, group_name)[0], len(r["sum"])//2) for r in records]
         result["ward_fit_full"] = fit_scalar_maps(records, result["ward_equal"], settings["relative_ridge"],
-                                                  partition_name="unconstrained scalar Ward")
+                                                  partition_name="unconstrained scalar Ward", group_name=group_name)
     return result, actions
 
 

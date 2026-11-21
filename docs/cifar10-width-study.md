@@ -184,3 +184,154 @@ python -m experiments.mnist.residual_merging width-summary \
 Output directories must be fresh. The reporter rejects missing or repeated
 pairs, changed source hashes, inconsistent calibration, changed training or
 merging settings, prototype readouts, test results and incomplete runs.
+
+
+## Completed five-pair ×4 replication
+
+User selected a 2 percentage point tolerance before extra x4 pair outcomes.
+Primary comparison: canonical regular full-fit equivariant versus scalar ZipIt
+with fixed reconstruction fitting (ridge 1e-4), full six-block sharing, baseline
+normalization, original four-action development-validation task-average accuracy.
+For each pair define d = Eq accuracy minus fitted scalar accuracy in percentage
+points. Use all five predeclared pairs 0..4; report each d, mean and sample SD.
+The noninferiority criterion is mean(d) - t_(0.95,4)*SD(d)/sqrt(5) > -2.
+This is a one-sided 95% paired Student-t bound, not two-sided equivalence.
+If the bound fails, report insufficient evidence; do not change the tolerance.
+
+The original two pairs were already observed. The tolerance is therefore
+informed by pilot results, not prospectively frozen before all observations.
+Report the three fresh pairs separately as replication evidence. Five pairs
+provide limited precision; the interval models seed variation on one fixed
+split, not dataset uncertainty. No test evaluation is authorized by this plan.
+A future reserved-test confirmation needs a frozen evaluation protocol.
+
+The three additional source pairs and comparisons are complete. The original
+pairs 0/1 are retained, and fresh pairs 2/3/4 are reported separately.
+
+| Cohort | Method | Task mean (%) | Joint (%) |
+|---|---|---:|---:|
+| All five | Original ZipIt | 80.95 ± 1.77 | 59.11 ± 1.84 |
+| All five | ZipIt + fit | 88.21 ± 0.69 | 68.63 ± 1.40 |
+| All five | Scalar Ward + fit | 88.09 ± 0.68 | 68.30 ± 0.80 |
+| All five | Equivariant + fit | 87.54 ± 0.67 | 67.05 ± 1.38 |
+| Fresh three | ZipIt + fit | 88.14 ± 0.55 | 68.94 ± 0.56 |
+| Fresh three | Equivariant + fit | 87.42 ± 0.10 | 66.85 ± 1.10 |
+
+The all-five Eq-minus-fitted-ZipIt task-mean gap is -0.667 pp; its one-sided
+95% lower bound is -0.986 pp, meeting the frozen > -2 pp criterion. The fresh
+three have mean -0.715 pp and lower bound -1.470 pp. Initial scalar partition
+duplicate diagnostics fail for pairs 1, 2 and 4 and remain reported; required
+transport/reload/symmetry gates pass. Ten source hashes and 20 full-depth
+prediction rows were verified.
+
+Artifacts: `results/width4_replication_20261111T165355Z/summary/`.
+Configuration: `configs/cifar10/stage3_residual_c4_wide4_extra.json`.
+Source/merge launchers: `jobs/residual_width_extra.sh`, `jobs/width4_replication.sh`.
+Reporter: `scripts/summarize_width4_replication.py --launch <launch-directory>`.
+
+## Completed fixed-source target-width experiment
+
+Freeze the ×4 sources for pairs 0/1 and all data pools, fitting/BN settings and
+full sharing. Rematch/refit at target widths ×1 and ×2; reuse the completed ×4
+endpoint. This isolates changing the target bottleneck from retraining sources.
+The originally proposed ×3 target was not run. Increasing source width and
+target width together cannot isolate these mechanisms.
+
+Joint validation accuracy, two-pair means (%):
+
+| Target width | Original ZipIt | ZipIt + fit | Scalar Ward + fit | Equivariant + fit | FLOPs (G) |
+|---|---:|---:|---:|---:|---:|
+| ×1 | 11.24 | 19.00 | 26.39 | 25.68 | 0.179 |
+| ×2 | 25.64 | 41.66 | 46.13 | 44.07 | 0.707 |
+| ×4 | 58.05 | 68.15 | 68.35 | 67.34 | 2.811 |
+
+All target widths retain complete C4 regular fields; scalar controls use the
+same scalar widths. At targets narrower than one source, exact duplicate
+recovery is not generally possible; source-copy and legal-action transport
+checks remain mandatory. No per-width ridge selection or test evaluation.
+The initial gate's string-device failure was fixed by consistently passing
+`torch.device`; the retry retained matching rules and source checkpoints.
+
+Artifacts: `results/target_width_retry_20261111T165138Z/summary/`.
+Runner: `experiments/mnist/target_width.py`; launcher: `jobs/target_width.sh`;
+reporter: `scripts/summarize_target_width.py`.
+
+## Paired unfitted ablation and capacity figures
+
+
+Launch: `results/unfitted_check_20261112T113021Z`.
+First full-width pair / validation job: 29170111.
+Remaining array: 29170230, indices 1–12, at most two GPUs.
+Automatic summary and updated figures: 29170234.
+The first full run is retained as data; it is not repeated after validation.
+
+Thirteen configurations: x4->x4 for all five pairs; x4->x1 and x4->x2 for
+pairs 0/1; x1->x1 and x2->x2 for pairs 0/1. All share six residual blocks.
+Every configuration evaluates the saved regular mean/copy maps against the
+saved fitted maps from the same partition. Sources, maps, moments, predictions,
+and baseline results are SHA-256 frozen in the manifest. No rematching,
+source training, fitting, test evaluation, or ridge selection is performed.
+
+Both conditions use the same saved regular_equal maps for normalization affine
+initialization. Unfitted statistics are recalibrated using the original 4096
+training images and four C4 actions. The fitted checkpoint is reloaded and its
+full validation predictions must reproduce the saved reference. Statistics need
+not be numerically equal between models: the same calibration rule is used.
+Both conditions require source/export/recovery gates, regular-map audits,
+strict checkpoint reload, hidden equivariance and output invariance. The summary
+independently recomputes accuracies and reports paired joint-accuracy gains,
+including all-five, original-two and fresh-three cohorts for x4->x4.
+Saved source moments provide local fitting-distribution reconstruction diagnostics;
+these are not labeled held-out reconstruction.
+
+### Plot definition
+
+Initial plots: `results/capacity_figure_20261112/`.
+Reproduce: `python scripts/plot_capacity_3d.py --output results/capacity_figure_20261112`.
+The completed summary includes the unfitted curve in the companion slices under
+`results/unfitted_check_20261112T113021Z/summary/figures/`.
+
+- x: learned parameters in one native equivariant source model (0.087539,
+  0.348449, 1.390397 million for x1, x2, x4). Expanded inference kernels are
+  excluded consistently; each source pair contains two such networks.
+- y: feature-width compression = 1 - target_width / (2 * source_width).
+  This is **not parameter compression**. The measured values are 50%, 75%,
+  87.5%. If using FLOP or parameter savings instead, change the axis definition
+  explicitly and recompute it from actual networks.
+- z: joint accuracy on four-action development validation, full six-block sharing.
+- Cohort: pairs 0/1 at every grid point, means and sample SD. The additional x4
+  replication pairs are reported separately rather than silently mixing cohorts.
+
+The five observed (source,target) settings are (1,1), (2,2), (4,1), (4,2),
+(4,4). The 3D figure shows measured points, uncertainty, and guide lines along
+fixed-source and fixed-compression slices; no interpolated surface. The companion
+2D plots show comparisons more legibly and should accompany the 3D overview.
+
+A fuller grid is needed to characterize a size-by-compression interaction.
+The (2,1) setting is a useful missing cell, followed by feasible smaller targets
+at source x1. Those additional target studies have not been launched here.
+
+### Completed results
+
+All 13 configurations and the summary completed successfully. The summary verified
+26 prediction rows, including reproduction of every fitted reference. All source,
+map, symmetry and strict-reload gates passed. No tasks remain in the queue.
+
+Main five-pair x4->x4 joint accuracy: unfitted 58.48 ± 3.57%, fitted
+67.05 ± 1.38%; paired gain 8.57 ± 3.04 percentage points. All five pairs improve;
+fresh-three mean paired gain is 8.24 points. The other matched-two settings have
+mean joint gains +2.72 (x1->x1), +10.86 (x2->x2), +13.25 (x4->x1), and +17.34
+(x4->x2) points. One x1->x1 seed decreases by 0.54 points, so do not claim
+classification improvement for every seed or a classification guarantee.
+
+Final report: `results/unfitted_check_20261112T113021Z/summary/report.md`.
+Final figures, including unfitted companion curves:
+`results/unfitted_check_20261112T113021Z/summary/figures/`.
+
+Runner: `experiments/mnist/unfitted_check.py`; launcher: `jobs/unfitted_check.sh`.
+Reproduce both fitted and unfitted figure slices with:
+
+```bash
+python scripts/plot_capacity_3d.py --output results/capacity_figures_rebuilt \
+  --ablation results/unfitted_check_20261112T113021Z
+```

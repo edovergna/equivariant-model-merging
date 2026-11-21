@@ -4,31 +4,38 @@ We merge independently initialized, separate-task models while preserving
 geometric symmetry. Start with [project status](PROJECT_STATUS.md) and the
 [project brief](EQUIVARIANT_MERGING_BRIEF.md).
 
-The current C4 residual-CNN study spans MNIST, Fashion-MNIST and CIFAR-10,
-multiple seed pairs, partial/full sharing and three widths. At CIFAR width
-×4, full equivariant merging reaches **87.73% task-average accuracy** versus
-**88.33% fitted scalar ZipIt**, with probability-invariance error about 5e-13
-and 48.4% fewer FLOPs than running both sources. These are development-
-validation results over two matched pairs. [Capacity study](docs/cifar10-width-study.md).
+The residual-CNN studies cover C4 and noncommutative D4, full-backbone merging,
+capacity/compression sweeps, and unfitted versus fitted maps. On CIFAR-10, the
+five-pair C4 ×4 study reaches **87.54% task-average / 67.05% joint accuracy**
+with equivariant fitting. Parameter-matched D4 reaches **85.36% / 64.98%**,
+while fitted scalar ZipIt reaches **88.81% / 70.44%** on those D4 sources.
+Equivariance is preserved numerically; fitting helps but does not close every
+accuracy gap. These are development-validation results; the test set is reserved.
 
-Current work is [reconstruction-fit validation](docs/reconstruction-fit-validation-plan.md):
-frozen partitions, ridge/raw-moment ablations and held-out reconstruction,
-using existing specialists. Ordinary ResNet source training follows the
-cluster migration and is not part of the submitted jobs.
+Current method and experiment documentation:
 
-Active residual workflows:
+- [Unfitted construction and proofs](docs/unfitted-method-proof-guide.md).
+- [Reconstruction fitting, derivation and prior art](docs/reconstruction-fit-derivation.md).
+- [C4 capacity, replication, target-width and unfitted studies](docs/cifar10-width-study.md).
+- [D4 scalar-width and parameter-matched confirmations](docs/d4-residual-confirmation.md).
+- [Matched comparisons and ordinary ResNet portability](docs/matched-residual-comparison.md).
 
-- `jobs/stage2_residual_mnist.sh`: MNIST/Fashion sources and diagnostics.
-- `jobs/stage3_residual_cifar10.sh`: CIFAR sources and component diagnostics.
-- `jobs/residual_matched.sh`, `jobs/residual_width.sh`: matched merges/capacity.
-- `jobs/reconstruction_fit.sh`: current existing-source ablations.
-- `scripts/migrate_workspace.py`, `jobs/migration.sh`: verified artifact transfer.
+Experiment entry points:
 
-Older interpolation/branch job wrappers are preserved in `jobs/legacy/`.
-The chronological findings below are historical; use project status for the
-current interpretation. Migration instructions: [cluster transfer](docs/cluster-migration.md).
+- `jobs/stage2_residual_mnist.sh`, `jobs/stage3_residual_cifar10.sh`: sources and diagnostics.
+- `jobs/residual_matched.sh`, `jobs/residual_width.sh`, `jobs/width4_replication.sh`: C4 merges and replication.
+- `jobs/target_width.sh`, `jobs/unfitted_check.sh`: compression and paired fitting ablations.
+- `jobs/d4_residual.sh`: frozen D4 gate, sources, comparisons and verified summary.
+- `jobs/ordinary_resnet_*.sh`: ordinary ResNet fitting control.
+- `scripts/plot_capacity_3d.py`, `scripts/visualize_regular_map.py`: scientific figures and map audits.
 
-## Latest: fitted equivariant maps, 15 D4 pairs
+See [jobs/README.md](jobs/README.md) for the broader launcher catalog. Frozen
+launch manifests, checkpoints and generated reports stay under ignored
+`results/`; manuscript drafts stay under ignored `overleaf/`. Older workflow
+notes below are historical. Transfer tooling is documented separately in
+[cluster transfer](docs/cluster-migration.md).
+
+## Earlier CNN study: fitted equivariant maps, 15 D4 pairs
 
 At two shared convolutions, fitting dense equivariant decoder maps improves
 task-aware validation accuracy from 72.70 +/- 7.01% (equal-average mixed

@@ -1,4 +1,4 @@
-"""C4 residual-CNN sources for grayscale datasets and CIFAR-10; never submits jobs."""
+"""C4/D4 residual-CNN sources for grayscale datasets and CIFAR-10; never submits jobs."""
 
 import argparse
 import hashlib
@@ -17,7 +17,7 @@ from common.engine import classification_optimizer, train_epoch
 from common.runtime import environment_info, save_checkpoint, seed_everything, write_json
 from experiments.mnist.data import augmentation_for_group, training_data
 from experiments.mnist.disjoint_tasks import TASKS, evaluate_task, task_datasets, train_endpoints
-from experiments.mnist.models import count_parameters
+from experiments.mnist.models import count_parameters, planar_space
 from experiments.mnist.run import checkpoint_sha256, make_loader, symmetry_actions, validate_config
 from third_party.escnn.residual_block import WideBasic, convolution
 
@@ -81,9 +81,11 @@ class ResidualCNN(nn.Module):
     """Six author-style preactivation blocks; regular fields throughout."""
 
     def __init__(self, fields=(6, 12, 24), blocks_per_stage=(2, 2, 2), num_classes=5,
-                 input_channels=1, input_size=29):
+                 input_channels=1, input_size=29, group="C4"):
         super().__init__()
-        self.gspace = gspaces.rot2dOnR2(N=4)
+        self.group = group
+        self.gspace = planar_space(group)
+        self.group_order = self.gspace.fibergroup.order()
         self.in_type = enn.FieldType(self.gspace, [self.gspace.trivial_repr] * input_channels)
         types = [enn.FieldType(self.gspace, [self.gspace.regular_repr] * f) for f in fields]
         self.fields, self.blocks_per_stage = tuple(fields), tuple(blocks_per_stage)
@@ -114,7 +116,7 @@ class ResidualCNN(nn.Module):
     def forward(self, images):
         value = self.forward_features(images).tensor
         # Average over group coordinates and spatial sites; retain field identity.
-        pooled = value.reshape(len(value), self.fields[-1], 4, *value.shape[2:]).mean((2, 3, 4))
+        pooled = value.reshape(len(value), self.fields[-1], self.group_order, *value.shape[2:]).mean((2, 3, 4))
         return self.head(pooled)
 
     def interface_plan(self):
@@ -162,23 +164,23 @@ class PrototypeResidualCNN(ResidualCNN):
 
 
 def build_residual_model(architecture, width_scale=1.0, group="C4", family="eq", task="a"):
-    if family != "eq" or group != "C4":
-        raise ValueError("The prepared residual experiment is explicitly C4-equivariant")
+    if family != "eq" or group not in ("C4", "D4"):
+        raise ValueError("Residual sources require the C4 or D4 equivariant family")
     fields = tuple(max(1, round(f * width_scale)) for f in architecture["fields"])
     channels, size = architecture.get("input_channels", 1), architecture.get("input_size", 29)
     readout=architecture.get("readout")
     if readout is None:
         model = ResidualCNN(fields, architecture["blocks_per_stage"], num_classes=5,
-                            input_channels=channels, input_size=size)
+                            input_channels=channels, input_size=size, group=group)
     else:
         model=PrototypeResidualCNN(fields,architecture["blocks_per_stage"],load_text_prototypes(readout),task,
-            logit_scale=readout["logit_scale"],input_channels=channels,input_size=size)
+            logit_scale=readout["logit_scale"],input_channels=channels,input_size=size,group=group)
     model.train()
     provenance = json.loads((ROOT / "third_party/escnn/residual_provenance.json").read_text())
     metadata = dict(
-        name="C4 regular-field preactivation residual CNN",
+        name=f"{group} regular-field preactivation residual CNN",
         fields=list(fields),
-        scalar_widths=[4 * f for f in fields],
+        scalar_widths=[model.group_order * f for f in fields],
         blocks_per_stage=architecture["blocks_per_stage"],
         identity_shortcuts=sum(b.shortcut is None for b in model.blocks),
         projection_shortcuts=sum(b.shortcut is not None for b in model.blocks),
@@ -205,8 +207,8 @@ def load_config(path):
     training = config["training"]
     validate_config(training)
     architecture = config["architecture"]
-    if training.get("group") != "C4" or training["models"] != ["eq"]:
-        raise ValueError("Residual source setup requires the C4 equivariant family")
+    if training.get("group") not in ("C4", "D4") or training["models"] != ["eq"]:
+        raise ValueError("Residual source setup requires the C4 or D4 equivariant family")
     if (
         not {"fields", "blocks_per_stage"} <= set(architecture)
         or set(architecture) - {"fields", "blocks_per_stage", "input_channels", "input_size", "readout"}
@@ -240,7 +242,7 @@ def check_model(config, output, root, device):
     """Native architecture/shortcut, symmetry, gradient and reload preflight."""
     torch.set_num_threads(2)
     seed_everything(610)
-    model, metadata = factory_for(config)("eq", config["training"]["width_scale"], "C4")
+    model, metadata = factory_for(config)("eq", config["training"]["width_scale"], config["training"]["group"])
     model = model.to(device).eval()
     images = torch.randn(3, metadata["input_channels"], metadata["input_size"],
                          metadata["input_size"], device=device)
@@ -267,9 +269,9 @@ def check_model(config, output, root, device):
             )
         )
     hidden_error, logit_error = 0.0, 0.0
-    for name, action in symmetry_actions("C4"):
+    for element, (name, action) in enumerate(symmetry_actions(config["training"]["group"])):
         actual = model(action(images))
-        g = list(model.gspace.fibergroup.elements)[int(name) // 90]
+        g = list(model.gspace.fibergroup.elements)[element]
         torch.testing.assert_close(actual, reference, atol=3e-5, rtol=3e-4)
         logit_error = max(logit_error, float((actual - reference).abs().max()))
         for key, feature in features.items():
@@ -307,14 +309,14 @@ def check_model(config, output, root, device):
     output.mkdir(parents=True, exist_ok=False)
     checkpoint = output / "synthetic_smoke.pt"
     save_checkpoint(checkpoint, model, dict(architecture=metadata))
-    reloaded, _ = factory_for(config)("eq", config["training"]["width_scale"], "C4")
+    reloaded, _ = factory_for(config)("eq", config["training"]["width_scale"], config["training"]["group"])
     reloaded = reloaded.to(device)
     reloaded.load_state_dict(
         torch.load(checkpoint, map_location=device, weights_only=True)["state_dict"], strict=True
     )
     reloaded.eval()
     torch.testing.assert_close(reloaded(images), expected)
-    for _, action in symmetry_actions("C4"):
+    for _, action in symmetry_actions(config["training"]["group"]):
         torch.testing.assert_close(reloaded(action(images)), expected, atol=3e-5, rtol=3e-4)
     train, val, split = task_datasets(root, config["training"])
     for task in TASKS:
@@ -356,7 +358,7 @@ def time_epoch(config, root, output, device):
     rows = []
     for i, task in enumerate(TASKS):
         seed_everything(i * 10000)
-        model, architecture = factory_for(config,task)("eq", training["width_scale"], "C4")
+        model, architecture = factory_for(config,task)("eq", training["width_scale"], training["group"])
         model = model.to(device)
         loader = make_loader(train[task], training, device, i * 10000 + 1, train=True)
         validation = make_loader(val[task], training, device, training["split_seed"])
@@ -367,10 +369,10 @@ def time_epoch(config, root, output, device):
             loader,
             optimizer,
             device,
-            augmentation_for_group("C4"),
+            augmentation_for_group(training["group"]),
             torch.Generator().manual_seed(i * 10000 + 2),
         )
-        validation_metrics = evaluate_task(model, validation, device, symmetry_actions("C4"))
+        validation_metrics = evaluate_task(model, validation, device, symmetry_actions(training["group"]))
         elapsed = time.monotonic() - started
         rows.append(
             dict(
@@ -400,7 +402,7 @@ def evaluate_prototype_source(model,loader,device):
     scores,targets=[],[]
     for images,labels in loader:
         scores.append(torch.stack([model.all_class_logits(action(images.to(device))).cpu()
-                      for _,action in symmetry_actions("C4")],1))
+                      for _,action in symmetry_actions(model.group)],1))
         targets.append(labels)
     logits,labels=torch.cat(scores),torch.cat(targets)
     rows={}
@@ -416,7 +418,7 @@ def evaluate_prototype_source(model,loader,device):
         joint_accuracy=(logits.argmax(-1)==labels[:,None]).double().mean().item(),
         mean_invariance_error=(rows['a']['invariance_error']+rows['b']['invariance_error'])/2,
         global_invariance_error=(probability-probability[:,:1]).square().sum(-1).mean().item(),
-        tasks=rows,examples=len(labels),actions=4,supported_classes=list(range(10)),
+        tasks=rows,examples=len(labels),actions=model.group_order,supported_classes=list(range(10)),
         training_classes=model.task_indices.cpu().tolist(),
         joint_score_rule="one shared normalized CLIP-prototype bank; raw cosine scores across all ten classes",
         evaluation_split="validation",test_evaluated=False)
@@ -496,7 +498,7 @@ def main():
                 for replicate in seeds:
                     directory=args.output_dir/f"endpoints/eq/task_{task}/seed_{replicate}"
                     payload=torch.load(directory/"best.pt",map_location=device,weights_only=True)
-                    restored,_=factory_for(config,task)("eq",config["training"]["width_scale"],"C4")
+                    restored,_=factory_for(config,task)("eq",config["training"]["width_scale"],config["training"]["group"])
                     restored=restored.to(device)
                     restored.load_state_dict(payload["state_dict"],strict=True)
                     metrics,predictions=evaluate_prototype_source(restored,loader,device)
