@@ -22,6 +22,25 @@ def pip(*arguments):
     subprocess.run([sys.executable, "-m", "pip", *arguments], check=True, cwd=ROOT)
 
 
+def smoke_check():
+    """Check the installed planar models without the retired legacy CLI."""
+    code = """
+import json
+import torch
+from experiments.mnist.models import build_model
+torch.set_num_threads(2)
+for family in ('eq', 'cnn'):
+    model, metadata = build_model(family, 0.125, 'C4')
+    model.eval()
+    with torch.inference_mode():
+        logits = model(torch.zeros(2, 1, 29, 29))
+    assert logits.shape == (2, 10)
+    assert torch.isfinite(logits).all()
+    print(json.dumps(dict(**metadata, output_shape=list(logits.shape), device='cpu')))
+"""
+    subprocess.run([sys.executable, '-c', code], cwd=ROOT, check=True)
+
+
 def main():
     pip("install", "-r", str(ROOT / "requirements.txt"))
     dependencies = ROOT / ".deps"
@@ -41,8 +60,7 @@ def main():
         raise RuntimeError(f"Incomplete upstream source checkout at {source}")
     pip("install", "--no-deps", "-e", str(source))
     pip("install", "--no-deps", "escnn==1.0.11")
-    subprocess.run([sys.executable, str(ROOT / "main.py"), "inspect", "--width-scale", "0.125",
-                    "--device", "cpu"], cwd=ROOT, check=True)
+    smoke_check()
     print("Ready. escnn may warn about optional py3nj; C4 does not use SO(3) coefficients.")
 
 

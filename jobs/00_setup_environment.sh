@@ -10,7 +10,7 @@ set -euo pipefail
 REPO_DIR="${SLURM_SUBMIT_DIR:?Submit from the repository root}"
 ENV_DIR="${EQUI_MM_ENV:-${HOME}/.venvs/equi-mm}"
 CHECK_DIR="${REPO_DIR}/results/environment/setup_${SLURM_JOB_ID}"
-if [[ ! -f "${REPO_DIR}/main.py" || ! -f "${REPO_DIR}/requirements-cluster.txt" ]]; then
+if [[ ! -f "${REPO_DIR}/scripts/setup_environment.py" || ! -f "${REPO_DIR}/requirements-cluster.txt" ]]; then
     echo "Submit from the updated repository root" >&2; exit 2
 fi
 module purge
@@ -28,7 +28,7 @@ mkdir -p "${CHECK_DIR}"
 export MPLCONFIGDIR="${CHECK_DIR}/matplotlib"
 python scripts/setup_environment.py
 python -m pip freeze > "${CHECK_DIR}/pip-freeze.txt"
-python -m unittest tests.test_fit_ablation tests.test_migration \
+python -m unittest tests.test_fit_ablation tests.test_artifact_paths \
     tests.test_residual tests.test_residual_merging -v \
     > "${CHECK_DIR}/tests.log" 2>&1
 python - "${CHECK_DIR}" <<'PY'

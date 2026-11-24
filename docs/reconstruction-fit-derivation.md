@@ -65,8 +65,13 @@ E||x-U M0 x||^2 <= E||x-U0 M0 x||^2. The final pseudoinverse further gives
 
     E||x-U M x||^2 <= E||x-U M0 x||^2 <= E||x-U0 M0 x||^2.
 
-These are local linear statements for the chosen moment. They do not prove
-held-out generalization or classification improvement after nonlinear transport.
+The same inequality holds for the original calibration moment before group
+averaging. Each residual operator B in {I-U M, I-U M0, I-U0 M0} commutes
+with the orthogonal source action, so ||B R(g)x||^2 = ||R(g) Bx||^2 = ||Bx||^2.
+Its raw and symmetrized empirical losses are therefore equal. This conclusion
+requires the exact intertwining assumptions and concerns that same calibration
+sample; it does not imply held-out generalization or classification improvement
+after nonlinear transport. The expanded manuscript proof spells out this step.
 The half-strength historical variant uses U0+0.5D; full strength is the default.
 
 ## Symmetry and the shape of M
@@ -170,3 +175,8 @@ FS-Merge additionally reports initializing its M/U maps from ZipIt and then
 optimizing them (Appendix E.1). Consequently, even "refining ZipIt maps through
 reconstruction" needs attribution; the candidate distinction is the particular
 closed-form, fixed-action equivariant construction, not that broad recipe.
+
+Bibliography update (21 November): arXiv:2605.12843 is now titled *ReForge:
+Refining Merged Models with Anchor-Regularized Regression* (v3, October 2026).
+The earlier Bayesian Model Merging entry above describes the v1 consulted in
+the provenance audit; the manuscript cites the current title and version.

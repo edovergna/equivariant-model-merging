@@ -17,3 +17,6 @@ jobs/slurm-*.out
 overleaf/
 migration/
 .migration-roots.json
+
+# Retired workflows and local experiment archives (see README).
+archive/

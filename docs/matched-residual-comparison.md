@@ -267,7 +267,7 @@ Test remains untouched. Three dataset gates precede the full twelve-pair
 array, capped at two A100s, then CPU summaries; invalid dependencies cancel.
 
 The independent additional capacity setting is discussed in
-[the capacity proposal](residual-capacity-plan.md); it does not alter these
+[the capacity proposal](https://github.com/edovergna/equivariant-model-merging/blob/3e567368ce7f4963819d73402b7c4276c94cbd4d/docs/residual-capacity-plan.md); it does not alter these
 source checkpoints, frozen maps or normalization rules.
 
 Verification before submission: all **31 residual tests pass**, including

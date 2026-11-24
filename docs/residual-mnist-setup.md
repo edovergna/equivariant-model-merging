@@ -8,7 +8,7 @@ scalar/mixed/regular comparison. Integration/training/merge arrays:
 All runs completed with exit code zero. Output-matched regular full-fit block
 task means across five pairs are 73.96% MNIST / 66.04% Fashion; scalar
 62.44% / 52.43%, with symmetry retained by the structured construction.
-See [the replication protocol](residual-first-merge.md#five-pair-replication).
+See [the replication protocol](https://github.com/edovergna/equivariant-model-merging/blob/3e567368ce7f4963819d73402b7c4276c94cbd4d/docs/residual-first-merge.md#five-pair-replication).
 The sections below record the original pilot setup and results.
 
 Prepared 2026-11-05 without submission, then **pilot launch authorized and
@@ -65,7 +65,7 @@ full optimizer convergence. Keep the frozen pilot recipe for the first merge
 diagnostic; no automatic training extension or replication is released.
 The next experiment uses the now-implemented residual-graph adapter below,
 validated with uncompressed/duplicate controls before sharing the stem plus
-one complete identity block. See the [first merge design](residual-first-merge.md). Compare official scalar ZipIt, equal-mean equivariant maps
+one complete identity block. See the [first merge design](https://github.com/edovergna/equivariant-model-merging/blob/3e567368ce7f4963819d73402b7c4276c94cbd4d/docs/residual-first-merge.md). Compare official scalar ZipIt, equal-mean equivariant maps
 and half/full fits with both task heads retained.
 
 All four best checkpoints strictly reload into fresh native residual models;
@@ -148,7 +148,7 @@ The existing sequential-CNN merger assumes six serial convolution blocks and
 cannot be applied to these checkpoints. The separate adapter in
 `experiments/mnist/residual_merging.py` now supports a shared stem and a
 shared stem plus the first identity block. Deeper stage and projection
-compression remain specified future work. See the [first merge protocol](residual-first-merge.md).
+compression remain specified future work. See the [first merge protocol](https://github.com/edovergna/equivariant-model-merging/blob/3e567368ce7f4963819d73402b7c4276c94cbd4d/docs/residual-first-merge.md).
 
 Compare the official scalar ZipIt matcher with a residual-graph adapter,
 equivariant equal-mean maps, and the same half/full anchored fits. Keep
