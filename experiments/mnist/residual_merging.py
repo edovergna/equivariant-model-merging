@@ -214,6 +214,8 @@ class TensorResidual(nn.Module):
         source.eval()
         self.group = source.group
         self.group_order = source.group_order
+        self.block_stages = list(source.block_stages)
+        self.stage_ends = list(source.stage_ends)
         self.register_buffer("mask", source.mask.mask.detach().clone())
         self.stem = source.stem.export()
         self.blocks = nn.ModuleList(TensorBlock(block, self.group) for block in source.blocks)
@@ -324,17 +326,30 @@ def transport_norm(sources, merge, actions):
     return result if actions is None else OrbitBatchNorm(action_orbits(actions), result)
 
 
-class ResidualBackboneMerge(nn.Module):
-    """One stem, six shared blocks and one final BN/ReLU; linear task heads only.
+def residual_topology(source):
+    """Recover three stage boundaries from exported block channel widths."""
+    widths = [block.conv2.out_channels for block in source.blocks]
+    starts = [0] + [i for i in range(1, len(widths)) if widths[i] != widths[i - 1]]
+    if len(starts) != 3:
+        raise ValueError("Expected three residual stages with distinct widths")
+    ends = starts[1:] + [len(widths)]
+    stages = [stage for stage, (start, end) in enumerate(zip(starts, ends)) for _ in range(start, end)]
+    return stages, [end - 1 for end in ends]
 
-    Map order: three stage streams, then six branch-hidden interfaces.
+
+class ResidualBackboneMerge(nn.Module):
+    """One stem, three shared residual stages and final BN/ReLU; linear task heads only.
+
+    Map order: three stage streams, then one branch-hidden interface per block.
     Original group averaging and final unmerge are absorbed into each head.
     """
 
     def __init__(self, sources, maps, actions=None, normalization_maps=None):
         super().__init__()
-        if len(maps) != 9 or any(len(s.blocks) != 6 for s in sources):
-            raise ValueError("Full merge requires three two-block stages and nine maps")
+        stages, ends = residual_topology(sources[0])
+        if len(maps) != 3 + len(stages) or any(residual_topology(s) != (stages, ends) for s in sources):
+            raise ValueError("Full merge requires matching three-stage sources and one hidden map per block")
+        self.block_stages, self.stage_ends = stages, ends
         self.group = sources[0].group
         self.group_order = sources[0].group_order
         if any(source.group != self.group for source in sources):
@@ -348,9 +363,8 @@ class ResidualBackboneMerge(nn.Module):
             for stage in range(3):
                 self.register_buffer(f"stage_actions_{stage}", actions[stage].detach().clone())
         self.blocks = nn.ModuleList()
-        for index in range(6):
-            stage = index // 2
-            input_stage = stage - 1 if index in (2, 4) else stage
+        for index, stage in enumerate(self.block_stages):
+            input_stage = self.block_stages[index - 1] if index else 0
             incoming, outgoing, hidden = maps[input_stage], maps[stage], maps[3 + index]
             block = copy.deepcopy(sources[0].blocks[index])
             block.bn1 = transport_norm([s.blocks[index].bn1 for s in sources], norm[input_stage].merge,
@@ -413,7 +427,7 @@ class ResidualBackboneMerge(nn.Module):
 
 
 def backbone_control_maps(source, uncompressed=False):
-    widths = [source.blocks[i].conv2.out_channels for i in (1, 3, 5)]
+    widths = [source.blocks[i].conv2.out_channels for i in residual_topology(source)[1]]
     widths += [b.conv1.out_channels for b in source.blocks]
     return [control_maps(width, uncompressed, interfaces=1)[0] for width in widths]
 
@@ -421,19 +435,19 @@ def backbone_control_maps(source, uncompressed=False):
 class ResidualStagePrefixMerge(ResidualBackboneMerge):
     """Frozen stage maps through any block; decode before retained source BN/ReLU.
 
-    At six blocks only each source's final BN/ReLU/pooling/head remains.
+    At full depth only each source's final BN/ReLU/pooling/head remains.
     This isolates the final shared normalization from backbone compression.
     """
 
     def __init__(self, sources, maps, blocks, actions=None, normalization_maps=None):
-        if blocks not in range(2, 7):
-            raise ValueError("Stage-prefix diagnostic supports two through six blocks")
+        if blocks not in range(1, len(sources[0].blocks) + 1):
+            raise ValueError("Invalid shared residual block count")
         super().__init__(sources, maps, actions, normalization_maps)
         self.shared_blocks = blocks
         self.blocks = self.blocks[:blocks]
         del self.final_bn, self.final_relu, self.heads
         self.joint_score_policy="task_softmax"
-        stage = (blocks - 1) // 2
+        stage = self.block_stages[blocks - 1]
         if actions is not None:
             self.stream_actions = actions[stage].detach().clone()
             for unused in range(stage + 1, 3):
@@ -608,7 +622,7 @@ def backbone_checks(native, sources, images):
         maps = backbone_control_maps(pair[0], uncompressed)
         actions = [quotient_actions(m.unmerge, group_name) for m in maps]
         model = ResidualBackboneMerge(pair, maps, actions).to(images.device).eval()
-        if hasattr(model, "suffixes") or hasattr(model, "sources") or len(model.blocks) != 6:
+        if hasattr(model, "suffixes") or hasattr(model, "sources") or len(model.blocks) != len(sources[0].blocks):
             raise AssertionError("Full merge retained source backbones")
         for _, action in symmetry_actions(group_name):
             expected = (PrototypeEmbeddingReference(pair)(action(images)) if hasattr(pair[0],"class_vectors")
@@ -623,14 +637,15 @@ def collect_backbone_statistics(sources, loader, device, examples, samples_per_b
     if location not in ("input", "output"):
         raise ValueError("Expected input/output stage stream sites")
     values, handles = {}, []
-    widths = [sources[0].blocks[i].conv2.out_channels for i in (1, 3, 5)]
+    stages, ends = residual_topology(sources[0])
+    widths = [sources[0].blocks[i].conv2.out_channels for i in ends]
     widths += [b.conv1.out_channels for b in sources[0].blocks]
     records = [dict(sum=torch.zeros(2*w, dtype=torch.float64),
                     product=torch.zeros(2*w, 2*w, dtype=torch.float64), count=0) for w in widths]
     for origin, source in enumerate(sources):
         source.eval()
-        stream = ([source.blocks[i].relu1 for i in (0, 3, 5)] if location == "input" else
-                  [source.blocks[2].relu1, source.blocks[4].relu1, source.final_relu])
+        stream = ([source.blocks[i].relu1 for i in (0, ends[0] + 2, ends[1] + 2)] if location == "input" else
+                  [source.blocks[ends[0] + 1].relu1, source.blocks[ends[1] + 1].relu1, source.final_relu])
         for index, module in enumerate(stream + [b.relu2 for b in source.blocks]):
             handles.append(module.register_forward_hook(
                 lambda _m, _i, output, key=(origin,index): values.__setitem__(key,output)))

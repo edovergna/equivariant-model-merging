@@ -24,14 +24,14 @@ RIDGES=(1e-6,1e-5,1e-4,1e-3,1e-2)
 class Merged(nn.Module):
     def __init__(self,sources,maps,anchors,depth):
         super().__init__()
-        assert depth in (3,6,9)
+        assert depth in range(1,10)
         self.depth=depth
         self.conv=transport_conv([s.conv1 for s in sources],maps['stage1'][0],torch.eye(3).repeat(2,1))
         self.bn=transport_norm([s.bn1 for s in sources],anchors['stage1'][0],None)
         self.blocks=nn.ModuleList()
-        for stage in range(1,depth//3+1):
+        for stage in range(1,(depth-1)//3+2):
             m,u=maps[f'stage{stage}']
-            for i in range(3):
+            for i in range(min(3, depth - (stage - 1) * 3)):
                 orig=[getattr(s,f'layer{stage}')[i] for s in sources]
                 b=copy.deepcopy(orig[0]); key=f'layer{stage}.{i}'
                 mh,uh=maps[key]
@@ -46,7 +46,7 @@ class Merged(nn.Module):
                 else:
                     b.shortcut=ChannelMap((m@u).to(b.conv1.weight))
                 self.blocks.append(b)
-        u=maps[f'stage{depth//3}'][1]
+        u=maps[f'stage{(depth-1)//3+1}'][1]
         self.tails=nn.ModuleList()
         for i,s in enumerate(sources):
             if depth==9:
@@ -57,7 +57,7 @@ class Merged(nn.Module):
                 self.tails.append(nn.Sequential(nn.AdaptiveAvgPool2d(1),nn.Flatten(),head))
                 continue
             suffix=[ChannelMap(u.chunk(2,0)[i].to(s.conv1.weight))]
-            suffix.extend(copy.deepcopy(getattr(s,f'layer{j}')) for j in range(depth//3+1,4))
+            suffix.extend(copy.deepcopy(getattr(s,f'layer{j//3+1}')[j%3]) for j in range(depth,9))
             suffix.extend([nn.AdaptiveAvgPool2d(1),nn.Flatten(),copy.deepcopy(s.linear)])
             self.tails.append(nn.Sequential(*suffix))
 
