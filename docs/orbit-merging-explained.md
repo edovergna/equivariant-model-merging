@@ -58,11 +58,33 @@ For an ordinary two-cluster merge A,B, its increase is
 
     Delta E = |A||B|/(|A|+|B|) * E_cal[(zbar_A-zbar_B)^2].
 
-The method therefore uses correlation information, but its cluster objective
-differs from selecting the largest pair correlation and updating similarities
-by minima/reuse penalties. We changed both the selection objective/update and,
-for the mixed version, the allowed representations. This is not an isolated
-test of correlation versus another completely independent statistic.
+Ward and average-link Pearson both use this scalar correlation matrix. For
+unit-variance singleton pairs, the Ward cost is 1 minus Pearson correlation.
+For regular-only proposals in this singleton regime, averaging this cost
+over the aligned coordinates gives the same ordering as averaging their
+Pearson correlations. After clusters grow, Ward accounts for cluster sizes
+and the squared distance between their centroids, including the coherence
+within each cluster. A regular group-closed proposal changes one cluster pair
+per orientation simultaneously. Evaluating its aggregate activation error
+gives an objective aligned with the mean/copy reconstruction map.
+
+The expanded entries of an equivariant kernel are tied across orientations,
+so a field-level merge can affect several orientation channels and their
+incident kernels together. Every regular-only proposal removes the same
+number of coordinates, so a uniform group-size multiplier leaves the ranking
+unchanged. Whether the coupled choices make Ward more useful is empirical.
+Ward uses standardized activation reconstruction, and the functional effect
+also depends on the raw activation scales and on the downstream weights.
+
+The score-only CIFAR ablation uses the same legal proposals and right
+alignments for regular Ward and regular average-link Pearson. The latter
+averages pairwise Pearson correlations across the two current clusters and
+across the aligned orientations. A scalar comparison on the same source
+pairs measures whether the Ward advantage changes with group closure.
+Compare the scores at fixed width with mean/copy maps and with the same
+reconstruction fit, using held-out raw activation error and development
+joint accuracy. The earlier weak-pair comparison also changed linkage,
+reuse penalties and within-source rules.
 
 The older whole-field score flattened orientations into observations and used
 a field-wide mean/scale; the current rule uses the scalar-coordinate matrix

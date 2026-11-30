@@ -12,8 +12,19 @@ from experiments.mnist.zipit import ZipMap
 
 
 def regular_orbit_ward(correlation, target, group_name='C4'):
-    group = planar_group(group_name)
-    order = group.order
+    return match_partition(correlation, target, group_name=group_name)
+
+
+def match_partition(correlation, target, *, group_name=None, criterion='ward'):
+    """Rank the same legal merges by Ward or average-link Pearson.
+
+    Without a group, each field consists of a single scalar coordinate.
+    """
+    if criterion not in ('ward', 'average_pearson'):
+        raise ValueError('Expected ward or average_pearson')
+    group = planar_group(group_name) if group_name is not None else None
+    shifts = group.multiplication.numpy() if group is not None else np.zeros((1, 1), dtype=int)
+    order = len(shifts)
     product = correlation.detach().double().cpu().numpy().copy()
     n = len(product)
     if product.shape != (n,n) or n % order or target % order or not 0 < target <= n:
@@ -22,7 +33,6 @@ def regular_orbit_ward(correlation, target, group_name='C4'):
         raise ValueError('Expected a finite symmetric calibration correlation')
     clusters = [[i] for i in range(n)]
     sizes = np.ones(n//order)
-    shifts = group.multiplication.numpy()
     history = []
     while len(clusters) > target:
         fields = len(sizes)
@@ -31,16 +41,21 @@ def regular_orbit_ward(correlation, target, group_name='C4'):
         scores = np.full((fields,fields,order),np.inf)
         for q in range(order):
             cross = sum(blocks[:,g,:,shifts[g,q]] for g in range(order))
-            # Include both orientations explicitly, as in the reference objective.
-            reverse = sum(blocks[:,shifts[g,q],:,g].T for g in range(order))
-            loss = trace[:,None]/sizes[:,None]+trace[None,:]/sizes[None,:]
-            loss -= (trace[:,None]+trace[None,:]+cross+reverse)/(sizes[:,None]+sizes[None,:])
-            scores[:,:,q] = loss/order
+            if criterion == 'ward':
+                # Include both directions as in the exhaustive reference objective.
+                reverse = sum(blocks[:,shifts[g,q],:,g].T for g in range(order))
+                scores[:,:,q] = (
+                    trace[:,None]/sizes[:,None] + trace[None,:]/sizes[None,:]
+                    - (trace[:,None] + trace[None,:] + cross + reverse)
+                    / (sizes[:,None] + sizes[None,:])
+                ) / order
+            else:
+                scores[:,:,q] = -cross / (order * sizes[:,None] * sizes[None,:])
         scores[np.tril_indices(fields)] = np.inf
         left,right,q = np.unravel_index(np.argmin(scores),scores.shape)
         a = order*left + np.arange(order)
         b = order*right + shifts[:,q]
-        loss = float(scores[left,right,q]*order)
+        selected = float(scores[left,right,q])
         for i,j in zip(a,b): clusters[i].extend(clusters[j])
         product[a,:] += product[b,:]
         product[:,a] += product[:,b]
@@ -48,10 +63,21 @@ def regular_orbit_ward(correlation, target, group_name='C4'):
         product = product[np.ix_(keep,keep)]
         clusters = [members for i,members in enumerate(clusters) if keep[i]]
         sizes[left] += sizes[right];sizes=np.delete(sizes,right)
-        history.append(dict(delta_standardized_sse=loss,coordinate_reduction=order))
+        step = dict(coordinate_reduction=order)
+        if criterion == 'ward':
+            step['delta_standardized_sse'] = selected * order
+        else:
+            step['average_pearson'] = -selected
+        history.append(step)
     u=torch.zeros(n,target)
     for j,members in enumerate(clusters):u[members,j]=1
     m=(u/u.sum(0)).T
-    return ZipMap(m,u,dict(matcher='orbit-closed Ward (vectorized regular candidate evaluation)',
-        regular_only=True,objective='increase in standardized reconstruction SSE per removed coordinate',
-        orbit_sizes=[order]*(target//order),cluster_sizes=[len(c) for c in clusters],history=history))
+    objective = ('increase in standardized reconstruction SSE per removed coordinate'
+                 if criterion == 'ward' else 'mean cross-cluster Pearson correlation')
+    matcher = 'orbit-closed' if group is not None else 'unrestricted scalar'
+    name = 'Ward' if criterion == 'ward' else 'average-link Pearson'
+    if group is not None and criterion == 'ward':
+        name += ' (vectorized regular candidate evaluation)'
+    return ZipMap(m,u,dict(matcher=f'{matcher} {name}', regular_only=group is not None,
+        objective=objective, orbit_sizes=[order]*(target//order),
+        cluster_sizes=[len(c) for c in clusters], history=history))

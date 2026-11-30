@@ -1,7 +1,7 @@
 import unittest
 import torch
 from experiments.mnist.orbit_merging import orbit_ward
-from experiments.mnist.regular_ward import regular_orbit_ward
+from experiments.mnist.regular_ward import match_partition, regular_orbit_ward
 from experiments.mnist.residual_merging import canonical_regular_map, regular_map_audit
 
 class RegularWardTests(unittest.TestCase):
@@ -21,6 +21,27 @@ class RegularWardTests(unittest.TestCase):
                     b=torch.tensor([v['delta_standardized_sse'] for v in reference.metadata['history']])
                     torch.testing.assert_close(a,b)
                     regular_map_audit(canonical_regular_map(actual,group),group)
+
+    def test_average_pearson_can_disagree_with_ward_after_first_merge(self):
+        field_correlation = torch.tensor([
+            [1., .60, .50, 0.],
+            [.60, 1., .50, 0.],
+            [.50, .50, 1., .48],
+            [0., 0., .48, 1.],
+        ])
+        for group, order in ((None, 1), ('C4', 4), ('D4', 8)):
+            correlation = torch.kron(field_correlation, torch.eye(order))
+            ward = match_partition(correlation, 2 * order, group_name=group)
+            pearson = match_partition(
+                correlation, 2 * order, group_name=group, criterion='average_pearson'
+            )
+            self.assertEqual(ward.metadata['cluster_sizes'], [2] * (2 * order))
+            self.assertEqual(pearson.metadata['cluster_sizes'], [3] * order + [1] * order)
+            history = pearson.metadata['history']
+            self.assertAlmostEqual(history[0]['average_pearson'], .60)
+            self.assertAlmostEqual(history[1]['average_pearson'], .50)
+            if group is not None:
+                regular_map_audit(canonical_regular_map(pearson, group), group)
 
     def test_uncompressed_and_invalid_widths(self):
         c=torch.eye(16)
