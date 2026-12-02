@@ -21,13 +21,13 @@ export OMP_NUM_THREADS=4
 
 if [[ "${STAGE}" == summary ]]; then
     if (( INDEX!=0 )); then echo "Summary requires index zero" >&2; exit 2; fi
-    python -m experiments.mnist.residual_merging width-summary \
+    python -m experiments.planar.residual_merging width-summary \
         --study-manifest "${LAUNCH}/study.json" --output-dir "${LAUNCH}/summary"
     exit
 fi
 if [[ "${STAGE}" == check || "${STAGE}" == time ]]; then
     if (( INDEX!=0 )); then echo "New-width gates require index zero" >&2; exit 2; fi
-    python -m experiments.mnist.residual "${STAGE}" \
+    python -m experiments.planar.residual "${STAGE}" \
         --config "${LAUNCH}/configs/wide4.json" --data-root data \
         --output-dir "${LAUNCH}/${STAGE}" --device cuda
     if [[ "${STAGE}" == time ]]; then
@@ -47,7 +47,7 @@ if [[ "${STAGE}" == train ]]; then
         COHORT=wide4; REPLICATE=$(( (INDEX-6)/2 ))
     fi
     if (( INDEX%2==0 )); then TASK=a; else TASK=b; fi
-    python -m experiments.mnist.residual train --config "${LAUNCH}/configs/${COHORT}.json" \
+    python -m experiments.planar.residual train --config "${LAUNCH}/configs/${COHORT}.json" \
         --data-root data --output-dir "results/stage3/residual_cifar10_c4_${COHORT}/sources" \
         --device cuda --task "${TASK}" --replicates "${REPLICATE}"
     exit
@@ -61,7 +61,7 @@ if [[ "${STAGE}" == merge || "${STAGE}" == merge-check ]]; then
     fi
     FAMILY=width-merges; EXTRA=()
     if [[ "${STAGE}" == merge-check ]]; then FAMILY=check-width-merges; EXTRA+=(--check-only); fi
-    python -m experiments.mnist.residual_merging variant-merge \
+    python -m experiments.planar.residual_merging variant-merge \
         --config "${LAUNCH}/configs/${COHORT}.json" \
         --source-dir "results/stage3/residual_cifar10_c4_${COHORT}/sources" \
         --replicate "${REPLICATE}" --device cuda \

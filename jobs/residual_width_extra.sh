@@ -17,6 +17,6 @@ INDEX="${SLURM_ARRAY_TASK_ID:?}"
 if (( INDEX<0 || INDEX>5 )); then exit 2; fi
 REPLICATE=$(( INDEX/2+2 ))
 if (( INDEX%2==0 )); then TASK=a; else TASK=b; fi
-python -m experiments.mnist.residual train --config "${WIDTH_EXTRA_LAUNCH:?}/config.json" \
+python -m experiments.planar.residual train --config "${WIDTH_EXTRA_LAUNCH:?}/config.json" \
  --data-root data --output-dir results/stage3/residual_cifar10_c4_wide4_extra/sources \
  --device cuda --task "${TASK}" --replicates "${REPLICATE}"

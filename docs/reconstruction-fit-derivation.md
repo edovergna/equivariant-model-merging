@@ -1,8 +1,11 @@
 # Anchored reconstruction fitting: derivation and attribution
 
+Historical launchers and plotting scripts referenced below may require an
+earlier Git revision to replay.
+
 This note describes the current canonical regular/full-fit method, not the
 historical mixed-representation default. Implementation: `common/reconstruction.py`;
-group averaging: `fit_equivariant_decoder` in `experiments/mnist/orbit_merging.py`.
+group averaging: `fit_equivariant_decoder` in `experiments/planar/orbit_merging.py`.
 
 ## Variables and starting point
 

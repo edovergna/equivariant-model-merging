@@ -12,4 +12,4 @@ module purge
 module load 2023 Python/3.11.3-GCCcore-12.3.0
 source "${EQUI_MM_ENV:-${HOME}/.venvs/equi-mm}/bin/activate"
 export OMP_NUM_THREADS=4
-python -m experiments.mnist.ordinary_training "${RESNET_STAGE:?}" --launch "${RESNET_LAUNCH:?}" --index "${SLURM_ARRAY_TASK_ID:-0}"
+python -m experiments.planar.ordinary_training "${RESNET_STAGE:?}" --launch "${RESNET_LAUNCH:?}" --index "${SLURM_ARRAY_TASK_ID:-0}"

@@ -13,7 +13,7 @@ def main():
     sys.path.insert(0,str(args.campaign/'merge_code'))
     import torch
     from experiments import cifar_campaign as c
-    from experiments.mnist.data import image_dataset
+    from experiments.planar.data import image_dataset
     from common.runtime import write_json,inference_flops
     if args.prepare:
         request=json.loads((args.output/'request.json').read_text())

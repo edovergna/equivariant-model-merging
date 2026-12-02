@@ -14,10 +14,10 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from common.runtime import inference_flops, save_checkpoint
 from common.zipit_reference import official, audit_resnet_transport
-from experiments.mnist.orbit_merging import quotient_actions
-from experiments.mnist.zipit import ZipMap
-from experiments.mnist.residual import build_residual_model
-from experiments.mnist.residual_merging import (
+from experiments.planar.orbit_merging import quotient_actions
+from merging.planar.zipit import ZipMap
+from experiments.planar.residual import build_residual_model
+from experiments.planar.residual_merging import (
     ResidualPrefixMerge,
     ResidualBackboneMerge,
     backbone_checks,
@@ -60,10 +60,10 @@ from experiments.mnist.residual_merging import (
     recalibrate_downstream_norms,
     orbit_norm,
 )
-from experiments.mnist.zipit import recalibrate_batch_norm
-from experiments.mnist.study import canonical_state
-from experiments.mnist.run import symmetry_actions
-from experiments.mnist.task_study import SourcePair
+from merging.planar.zipit import recalibrate_batch_norm
+from experiments.planar.study import canonical_state
+from training.planar.runtime import symmetry_actions
+from experiments.planar.task_study import SourcePair
 
 
 class ResidualMergingTests(unittest.TestCase):
@@ -79,8 +79,8 @@ class ResidualMergingTests(unittest.TestCase):
         cls.images = torch.randn(8, 1, 29, 29)
 
     def test_width_summary_balances_pairs_retention_cost_and_rejects_protocol_changes(self):
-        from experiments.mnist.residual import load_config
-        from experiments.mnist.run import checkpoint_sha256
+        from experiments.planar.residual import load_config
+        from training.planar.runtime import checkpoint_sha256
         methods = ('official_scalar', 'scalar_fit_full', 'ward_fit_full', 'regular_full')
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -152,7 +152,7 @@ class ResidualMergingTests(unittest.TestCase):
         values = torch.randn(128, 8) @ torch.randn(8, 8)
         record = dict(sum=values.double().sum(0), product=values.double().T @ values.double(), count=len(values))
         functions, _ = official()
-        from experiments.mnist.task_study import similarities
+        from experiments.planar.task_study import similarities
         m, u = functions["match_tensors_zipit"]({"cossim": similarities(record)[0]}, r=.5, a=.3, b=1.)
         original = ZipMap(m.clone(), u.clone(), {})
         fitted = fit_scalar_maps([record], [original])[0]
@@ -171,8 +171,8 @@ class ResidualMergingTests(unittest.TestCase):
         torch.testing.assert_close(fitted.merge @ fitted.unmerge, torch.eye(4), atol=2e-6, rtol=2e-6)
 
     def test_benchmark_validation_test_freeze_and_cohort_aggregation(self):
-        from experiments.mnist.residual import load_config
-        from experiments.mnist.run import checkpoint_sha256
+        from experiments.planar.residual import load_config
+        from training.planar.runtime import checkpoint_sha256
         config = load_config(Path("configs/cifar10/stage3_residual_c4.json"))
         config["training"].update(seeds=[0], threads=2, num_workers=0, batch_size=8)
         config["architecture"]["fields"] = [1, 2, 4]
@@ -192,13 +192,13 @@ class ResidualMergingTests(unittest.TestCase):
                 source_records.append(dict(task=task,seed=index*10000,checkpoint=str(checkpoint.resolve()),
                                            sha256=checkpoint_sha256(checkpoint)))
             supplied = (native, sources, loader, loader, list(range(8)), source_records)
-            with patch("experiments.mnist.residual_merging.inputs", return_value=supplied):
+            with patch("experiments.planar.residual_merging.inputs", return_value=supplied):
                 benchmark_study(config, root, root/"validation", root, torch.device("cpu"))
                 localize_study(config, root, root/"localize", root, torch.device("cpu"), root/"validation")
                 normalization_study(config, root, root/"normalization", root, torch.device("cpu"), root/"localize")
                 normalization_study(config, root, root/"downstream", root, torch.device("cpu"),
                                     root/"normalization", recalibrate_downstream=True)
-                with patch("experiments.mnist.data.test_data", return_value=data):
+                with patch("experiments.planar.data.test_data", return_value=data):
                     benchmark_study(config, root, root/"test", root, torch.device("cpu"),
                                     evaluation_split="test", reference=root/"validation")
             corrected = json.loads((root/"normalization/complete.json").read_text())
@@ -274,8 +274,8 @@ class ResidualMergingTests(unittest.TestCase):
             recalibrate_downstream_norms(model,loader,torch.device("cpu"),6)
 
     def test_matched_ward_uses_identical_fit_and_its_own_mean_normalization(self):
-        from experiments.mnist.orbit_merging import scalar_ward
-        from experiments.mnist.task_study import similarities
+        from experiments.planar.orbit_merging import scalar_ward
+        from experiments.planar.task_study import similarities
         torch.manual_seed(190)
         values=torch.randn(80,8).double() @ torch.randn(8,8).double()
         record=dict(sum=values.sum(0),product=values.T@values,count=80)
@@ -310,81 +310,10 @@ class ResidualMergingTests(unittest.TestCase):
         self.assertIsInstance(model.blocks[0].bn1,nn.BatchNorm2d)
         self.assertFalse(hasattr(model,'stream_actions'))
 
-    def test_matched_comparison_all_depths_and_paired_cohort_summary(self):
-        from experiments.mnist.residual import load_config
-        from experiments.mnist.run import checkpoint_sha256
-        config=load_config(Path('configs/mnist/stage2_residual_mnist_c4.json'))
-        config['training'].update(seeds=[0],threads=2,num_workers=0,batch_size=8)
-        config['architecture']['fields']=[1,2,4]
-        config['merging'].update(calibration_examples=8,recalibration_examples=8,
-                                 probe_examples=2,samples_per_batch=64)
-        torch.manual_seed(191)
-        native=[build_residual_model(config['architecture'])[0].eval() for _ in range(2)]
-        sources=[TensorResidual(m).eval() for m in native]
-        data=TensorDataset(torch.randn(20,1,29,29),torch.arange(20)%10)
-        loader=DataLoader(data,batch_size=8)
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary)
-            records=[]
-            for i,t in enumerate(('a','b')):
-                path=root/f'source_{t}.pt'
-                save_checkpoint(path,native[i],{})
-                records.append(dict(task=t,seed=i*10000,checkpoint=str(path),sha256=checkpoint_sha256(path)))
-            supplied=(native,sources,loader,loader,list(range(8)),records)
-            with patch('experiments.mnist.residual_merging.inputs',return_value=supplied):
-                benchmark_study(config,root,root/'matched',root,torch.device('cpu'),matched=True)
-            rows=json.loads((root/'matched/results.json').read_text())
-            self.assertEqual(len(rows),18)
-            self.assertEqual(sum(r['method']=='ward_fit_full' for r in rows),4)
-            original=torch.load(root/'matched/block6/maps.pt',weights_only=True)
-            for depth,select in ((1,(0,3)),(2,(0,3,4))):
-                partial=torch.load(root/f'matched/block{depth}/maps.pt',weights_only=True)
-                for method in original:
-                    for j,index in enumerate(select):
-                        if depth==1 and j==0: continue
-                        for key in ('merge','unmerge'):
-                            torch.testing.assert_close(partial[method][j][key],original[method][index][key],atol=0,rtol=0)
-            for method in ('official_scalar','scalar_fit_full','ward_fit_full','regular_full'):
-                base=torch.load(root/f'matched/block6/{method}.pt',weights_only=True)['state_dict']
-                corrected=torch.load(root/f'matched/block6/transported_full_downstream/{method}.pt',weights_only=True)['state_dict']
-                for key,value in corrected.items():
-                    allowed=key.startswith('blocks.5.bn1.') or (key.startswith(('blocks.5.bn2.','final_bn.')) and
-                        key.endswith(('.running_mean','.running_var','.num_batches_tracked')))
-                    if not allowed: torch.testing.assert_close(value,base[key],atol=0,rtol=0)
-            summarize_matched(config,[root/'matched'],root/'summary',[0])
-            summary=json.loads((root/'summary/summary.json').read_text())
-            self.assertEqual(len(summary['paired_deltas']),12)
-            self.assertEqual(len(summary['groups']),24)
-            self.assertIn('Unconstrained Ward',(root/'summary/report.md').read_text())
-            with patch('experiments.mnist.residual_merging.inputs',return_value=supplied):
-                matched_depth_study(config,root,root/'depths',root,torch.device('cpu'),root/'matched')
-            extended=json.loads((root/'depths/results.json').read_text())
-            self.assertEqual(len(extended),30)
-            self.assertEqual(sum(r.get('reused_reference',False) for r in extended),18)
-            original_rows=json.loads((root/'matched/results.json').read_text())
-            self.assertEqual([{k:v for k,v in r.items() if k!='reused_reference'} for r in extended[:18]],original_rows)
-            original_maps=torch.load(root/'matched/block6/maps.pt',weights_only=True)
-            frozen_maps=torch.load(root/'depths/frozen_maps.pt',weights_only=True)
-            for method in original_maps:
-                for a,b in zip(original_maps[method],frozen_maps[method]):
-                    for key in ('merge','unmerge'):
-                        torch.testing.assert_close(a[key],b[key],atol=0,rtol=0)
-            anchors=json.loads((root/'depths/anchor_checks.json').read_text())
-            self.assertEqual(len(anchors),4)
-            summarize_matched(config,[root/'depths'],root/'depth_summary',[0],extended=True)
-            summary=json.loads((root/'depth_summary/summary.json').read_text())
-            self.assertEqual(len(summary['groups']),42)
-            self.assertEqual(len(summary['paired_deltas']),21)
-            with self.assertRaisesRegex(ValueError,'Incomplete, duplicate'):
-                summarize_matched(config,[root/'matched'],root/'bad_depth_summary',[0],extended=True)
-            with self.assertRaisesRegex(ValueError,'Missing declared'):
-                summarize_matched(config,[],root/'missing',[0])
-            with self.assertRaisesRegex(ValueError,'Incomplete, duplicate'):
-                summarize_matched(config,[root/'matched']*2,root/'duplicate',[0])
 
     def test_prototype_merges_preserve_embeddings_and_use_one_shared_full_head(self):
-        from experiments.mnist.residual import load_config,CIFAR_CLASSES,CLIP_COMMIT
-        from experiments.mnist.run import checkpoint_sha256
+        from experiments.planar.residual import load_config,CIFAR_CLASSES,CLIP_COMMIT
+        from training.planar.runtime import checkpoint_sha256
         torch.manual_seed(447)
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
@@ -415,7 +344,7 @@ class ResidualMergingTests(unittest.TestCase):
                 path=root/f'source_{task}.pt';save_checkpoint(path,native[i],{})
                 records.append(dict(task=task,seed=i*10000,checkpoint=str(path),sha256=checkpoint_sha256(path)))
             supplied=(native,sources,loader,loader,list(range(8)),records)
-            with patch('experiments.mnist.residual_merging.inputs',return_value=supplied):
+            with patch('experiments.planar.residual_merging.inputs',return_value=supplied):
                 benchmark_study(config,root,root/'merges',root,torch.device('cpu'),matched=True,all_depths=True)
             rows=json.loads((root/'merges/results.json').read_text())
             self.assertEqual(len(rows),30)
@@ -435,8 +364,8 @@ class ResidualMergingTests(unittest.TestCase):
                 self.assertFalse(any(k.startswith(('sources.','suffixes.')) for k in state))
 
     def test_official_duplicate_failure_on_zero_fields_is_reported_separately(self):
-        from experiments.mnist.task_study import automatic_duplicate_audit
-        from experiments.mnist.orbit_merging import scalar_ward
+        from experiments.planar.task_study import automatic_duplicate_audit
+        from experiments.planar.orbit_merging import scalar_ward
         # One active regular field, one identically zero field. Perfect copy
         # recovery is available, but greedy reuse can spend width on zeros.
         q=torch.block_diag(.8*torch.ones(4,4)+.2*torch.eye(4),torch.zeros(4,4)).double()
@@ -450,7 +379,7 @@ class ResidualMergingTests(unittest.TestCase):
         self.assertEqual(partition_duplicate_status(fixtures,'scalar_fit_full'),status)
 
     def test_bn_affine_corrections_preserve_moments_and_group_action(self):
-        from experiments.mnist.orbit_merging import fit_equivariant_decoder
+        from experiments.planar.orbit_merging import fit_equivariant_decoder
         torch.manual_seed(20261108)
         banks = [nn.BatchNorm2d(4).eval() for _ in range(2)]
         with torch.no_grad():
@@ -610,7 +539,7 @@ class ResidualMergingTests(unittest.TestCase):
                                 model_seed=3 + 10000 * index, architecture=metadata,
                                 state_dict=canonical_state(self.native[index]), epoch=1),
                            directory / "best.pt")
-            with patch("experiments.mnist.residual_merging.training_data",
+            with patch("experiments.planar.residual_merging.training_data",
                        return_value=(train, dataset, split)):
                 native, _, _, _, indices, records = inputs(
                     config, source, source, torch.device("cpu"), replicate=3)

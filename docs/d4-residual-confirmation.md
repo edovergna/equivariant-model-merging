@@ -56,7 +56,7 @@ head intertwiner max error 2e-5, output invariance MSE 1e-8.
 ## Reproducibility
 
 Configuration: `configs/cifar10/stage3_residual_d4_matched.json`.
-Runner: `experiments/mnist/d4_residual.py`; launcher: `jobs/d4_residual.sh`.
+Runner: `experiments/planar/d4_residual.py`; launcher: `jobs/d4_residual.sh`.
 Each launch has an isolated `code/` snapshot, frozen config and implementation
 hashes, source and merge artifacts, gate receipts, and Slurm dependency IDs in
 `jobs.json`. Shared data and the pinned clean ZipIt dependency are linked into

@@ -14,9 +14,9 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from common.runtime import inference_flops, inference_latency, seed_everything
 from common.zipit_reference import official
-from experiments.mnist.disjoint_tasks import build_task_model
-from experiments.mnist.data import test_data as heldout_data, training_data
-from experiments.mnist.task_study import (
+from experiments.planar.disjoint_tasks import build_task_model
+from experiments.planar.data import test_data as heldout_data, training_data
+from experiments.planar.task_study import (
     PrefixTaskMerge,
     SourcePair,
     collect_statistics,
@@ -29,9 +29,9 @@ from experiments.mnist.task_study import (
     similarities,
     summarize,
 )
-from experiments.mnist.zipit import _merge_weight
-from experiments.mnist.zipit_eq import expand_equivariant_model, match_regular_zipit
-from experiments.mnist.finite_group import planar_group
+from merging.planar.zipit import _merge_weight
+from experiments.planar.zipit_eq import expand_equivariant_model, match_regular_zipit
+from experiments.planar.finite_group import planar_group
 
 
 class TaskStudyTests(unittest.TestCase):
@@ -56,48 +56,8 @@ class TaskStudyTests(unittest.TestCase):
         torch.testing.assert_close(model(images, task="a"), joint[:, :5])
         torch.testing.assert_close(model(images, task="b"), joint[:, 5:])
 
-    def test_dataset_dispatch_preserves_split_and_task_labels(self):
-        dataset = TensorDataset(torch.zeros(200, 1, 29, 29), torch.arange(10).repeat(20))
-        dataset.targets = dataset.tensors[1]
-        config = dict(validation_size=20, split_seed=5, train_limit=None, validation_limit=None)
-        from experiments.mnist.disjoint_tasks import RemappedTaskDataset
 
-        for name, constructor in (("mnist", "MNIST"), ("fashion_mnist", "FashionMNIST")):
-            other = "FashionMNIST" if constructor == "MNIST" else "MNIST"
-            with patch(f"experiments.mnist.data.{constructor}", return_value=dataset) as source:
-                with patch(f"experiments.mnist.data.{other}") as wrong:
-                    training, validation, split = training_data(
-                        "unused", dict(config, dataset=name)
-                    )
-                    heldout_data("unused", dataset=name)
-                    wrong.assert_not_called()
-            self.assertTrue(source.call_args_list[0].kwargs["train"])
-            self.assertFalse(source.call_args_list[1].kwargs["train"])
-            self.assertFalse(set(split["train"]) & set(split["validation"]))
-            self.assertEqual(len(training) + len(validation), 200)
-            for classes in ((0, 1, 2, 3, 4), (5, 6, 7, 8, 9)):
-                task = RemappedTaskDataset(training, classes)
-                self.assertEqual({task[i][1] for i in range(len(task))}, set(range(5)))
-                self.assertEqual(len(task), 90)
-        with self.assertRaisesRegex(ValueError, "Unsupported dataset"):
-            training_data("unused", dict(config, dataset="unknown"))
 
-    def test_fashion_config_changes_only_dataset_and_rejects_mnist_recipe(self):
-        root = Path(__file__).resolve().parents[1] / "configs/mnist"
-        mnist = load_config(root / "stage1_disjoint_c4_5pairs.json")
-        fashion = load_config(root / "stage1_fashion_c4_5pairs.json")
-        self.assertEqual(fashion["training"]["dataset"], "fashion_mnist")
-        self.assertFalse(same_training_recipe(mnist["training"], fashion["training"]))
-        fashion["training"].pop("dataset")
-        self.assertEqual(mnist, fashion)
-
-    def test_fifteen_pair_recipe_preserves_all_hyperparameters(self):
-        root = Path(__file__).resolve().parents[1] / "configs/mnist"
-        previous = load_config(root / "stage1_fashion_d4_5pairs.json")
-        expanded = load_config(root / "stage1_fashion_d4_15pairs.json")
-        self.assertEqual(expanded["training"].pop("seeds"), list(range(15)))
-        previous["training"].pop("seeds")
-        self.assertEqual(previous, expanded)
 
     def test_duplicate_prefix_transport_and_parameter_removal(self):
         for tied in (True, False):

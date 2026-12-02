@@ -27,14 +27,17 @@ def smoke_check():
     code = """
 import json
 import torch
-from experiments.mnist.models import build_model
+from training.planar.residual import build_residual_model
 torch.set_num_threads(2)
-for family in ('eq', 'cnn'):
-    model, metadata = build_model(family, 0.125, 'C4')
+for group in ('C4', 'D4'):
+    model, metadata = build_residual_model(
+        dict(fields=[1, 2, 4], blocks_per_stage=[1, 1, 1], input_channels=3, input_size=33),
+        group=group,
+    )
     model.eval()
     with torch.inference_mode():
-        logits = model(torch.zeros(2, 1, 29, 29))
-    assert logits.shape == (2, 10)
+        logits = model(torch.zeros(2, 3, 33, 33))
+    assert logits.shape == (2, 5)
     assert torch.isfinite(logits).all()
     print(json.dumps(dict(**metadata, output_shape=list(logits.shape), device='cpu')))
 """

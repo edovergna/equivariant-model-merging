@@ -45,7 +45,7 @@ case "${STAGE}" in
         if (( INDEX != 0 )); then echo "${STAGE} requires index 0" >&2; exit 2; fi
         DEVICE=cuda
         if [[ "${STAGE}" == prepare ]]; then DEVICE=cpu; fi
-        python -m experiments.mnist.residual "${STAGE}" --config "${CONFIG}" \
+        python -m experiments.planar.residual "${STAGE}" --config "${CONFIG}" \
             --data-root "${DATA_ROOT}" --output-dir "${RESULT_ROOT}/${STAGE}_${TAG}" --device "${DEVICE}"
         if [[ "${STAGE}" == time && "${CIFAR_STAGE:-}" == variant-time ]]; then
             # A timing failure cancels the dependent full array. This compares
@@ -62,7 +62,7 @@ PY
         if (( INDEX < 0 || INDEX > MAX_INDEX )); then echo "Invalid training array index" >&2; exit 2; fi
         REPLICATE=$(( INDEX/2 ))
         if (( INDEX%2 == 0 )); then TASK=a; else TASK=b; fi
-        python -m experiments.mnist.residual train --config "${CONFIG}" \
+        python -m experiments.planar.residual train --config "${CONFIG}" \
             --data-root "${DATA_ROOT}" --output-dir "${RESULT_ROOT}/sources" --device cuda \
             --task "${TASK}" --replicates "${REPLICATE}"
         ;;
@@ -89,7 +89,7 @@ PY
         if [[ "${STAGE}" == test ]]; then
             EXTRA+=(--evaluation-split test --reference-dir "${RESULT_ROOT}/merge_${CIFAR_REFERENCE_TAG:?Set the completed validation run tag}/seed_${INDEX}")
         fi
-        python -m experiments.mnist.residual_merging "${COMMAND}" --config "${CONFIG}" \
+        python -m experiments.planar.residual_merging "${COMMAND}" --config "${CONFIG}" \
             --source-dir "${RESULT_ROOT}/sources" --data-root "${DATA_ROOT}" \
             --output-dir "${RESULT_ROOT}/${STAGE}_${TAG}/seed_${INDEX}" --device cuda \
             --replicate "${INDEX}" "${EXTRA[@]}"
@@ -102,7 +102,7 @@ PY
         for REPLICATE in 0 1 2 3 4; do
             INPUTS+=("${RESULT_ROOT}/${FAMILY}_${CIFAR_REFERENCE_TAG:?Set the completed benchmark run tag}/seed_${REPLICATE}")
         done
-        python -m experiments.mnist.residual_merging benchmark-summary --config "${CONFIG}" \
+        python -m experiments.planar.residual_merging benchmark-summary --config "${CONFIG}" \
             --source-dir "${RESULT_ROOT}/sources" --output-dir "${RESULT_ROOT}/${STAGE}_${TAG}" \
             --input-dirs "${INPUTS[@]}"
         ;;

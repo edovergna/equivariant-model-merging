@@ -1,8 +1,8 @@
 import unittest
 import torch
-from experiments.mnist.orbit_merging import orbit_ward
-from experiments.mnist.regular_ward import match_partition, regular_orbit_ward
-from experiments.mnist.residual_merging import canonical_regular_map, regular_map_audit
+from experiments.planar.orbit_merging import orbit_ward
+from experiments.planar.regular_ward import match_partition, regular_orbit_ward
+from experiments.planar.residual_merging import canonical_regular_map, regular_map_audit
 
 class RegularWardTests(unittest.TestCase):
     def test_matches_exhaustive_reference_for_both_groups(self):

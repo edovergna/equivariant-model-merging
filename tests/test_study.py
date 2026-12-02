@@ -5,9 +5,9 @@ import unittest
 import torch
 
 from common.runtime import seed_everything
-from experiments.mnist.alignment import apply_permutations, layer_specs
-from experiments.mnist.models import build_model
-from experiments.mnist.study import (
+from experiments.planar.alignment import apply_permutations, layer_specs
+from experiments.planar.models import build_model
+from experiments.planar.study import (
     average_states,
     canonical_state,
     hidden_equivariance,

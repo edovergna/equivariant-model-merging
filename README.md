@@ -5,42 +5,48 @@ finite-group symmetry. The current paper method uses group-closed regular-field
 matching, mean/copy maps, optional anchored reconstruction fitting, and residual
 network transport. Source weights are frozen during merging.
 
-## Start here
+## Paper experiments
 
-- [Current evidence and artifact locations](PROJECT_STATUS.md).
-- [Unfitted method and proof guide](docs/unfitted-method-proof-guide.md).
-- [Fitting derivation and attribution](docs/reconstruction-fit-derivation.md).
-- [C4 capacity, compression, replication and fitting ablations](docs/cifar10-width-study.md).
-- [D4 residual experiments](docs/d4-residual-confirmation.md).
-- [Matched controls and ordinary ResNet experiments](docs/matched-residual-comparison.md).
-- [Cluster launchers](jobs/README.md).
+The [evaluation plan](docs/paper-evaluation-plan.md) specifies seven dataset/group
+settings, five source pairs per setting, baseline families, accuracy and
+symmetry tables, and the width and transformed-test studies.
 
-The main paper table reports original scalar ZipIt, scalar ZipIt + fitting,
-unfitted equivariant merging, and fitted equivariant merging, with measured
-inference FLOPs. Scalar Ward is retained as a supporting control, not a main-table
-row. All current performance numbers are development-validation results; the
-reserved test set has not been used by the current residual studies.
-
-## Code map
-
-| Path | Purpose |
+| Path | Contents |
 |---|---|
-| `common/reconstruction.py` | Anchored ridge fit and pseudoinverse maps |
-| `experiments/mnist/finite_group.py` | C4/D4 actions and group operations |
-| `experiments/mnist/orbit_merging.py` | Group-closed matching, map fitting and symmetry audits |
-| `experiments/mnist/residual.py` | Equivariant residual sources and training |
-| `experiments/mnist/residual_merging.py` | Layer/shortcut transport, comparisons, normalization and evaluation |
-| `experiments/mnist/d4_residual.py` | Frozen D4 study and verification |
-| `experiments/mnist/target_width.py`, `unfitted_check.py`, `fit_ablation.py` | Compression and fitting ablations |
-| `experiments/mnist/ordinary_*.py` | Ordinary ResNet portability/control experiments |
-| `scripts/` | Environment setup, retained summary and figure tools |
-| `configs/`, `jobs/`, `tests/` | Reproduction configurations, launchers and checks |
+| `training/` | Backbones, datasets, training engine and pair workflow |
+| `merging/` | Matching, reconstruction fitting, operator transport, baseline runners |
+| `evaluation/` | Frozen test evaluation, scoring and paper tables |
+| `configs/`, `jobs/`, `tests/` | Configurations, Slurm adapters and regression checks |
+| `experiments/`, `common/`, `scripts/` | Historical workflows and compatibility paths |
 
-The `experiments/mnist` name is historical: these modules also handle CIFAR-10
-and Fashion-MNIST. The earlier `run`, `study`, `task_study`, `disjoint_tasks`,
-`alignment`, `zipit`, and `zipit_eq` modules remain because current runners/tests
-import them. They are not disposable one-off scripts. Renaming or splitting these
-modules would require a separate refactor and checkpoint compatibility review.
+CIFAR-10, PathMNIST, and ModelNet40 are the active workflows. A small
+compatibility module loads ZipMap objects in the original CIFAR-10 checkpoints.
+New work can use one entry point from the repository root:
+
+```bash
+python main.py methods
+python main.py train pathmnist C4 --pair 3 --fields 18 36 72 \
+  --output results/pathmnist_c4_f18_pair3
+python main.py merge pathmnist C4 --pair 3 --depth 9 \
+  --source results/pathmnist_c4_f18_pair3 --output results/pathmnist_c4_f18_pair3_merge \
+  --method equizipit --method equizipit_fit --method zipit --method zipit_fit
+```
+
+`train` prepares the source run and trains both specialists by default.
+Run `prepare` first and use `train --task a` or `train --task b` for separate
+training jobs. Use distinct source directories per PathMNIST and ModelNet40
+pair and architecture. CIFAR-10 can share a source directory across pairs
+trained with the same config. The CIFAR-10 merge output directory is the
+depth directory itself, such as `<pair-merge-root>/blocks_9`. A projected
+method automatically includes its scalar predecessor. Omit `--method` for
+a complete suite. Use a fresh merge directory when changing the method list.
+
+Use `python -m evaluation.planar_test --help` or
+`python -m evaluation.modelnet40_test --help` to score frozen checkpoints.
+For a CIFAR-10 run created with `main.py`, use `--direct-paths` and give the
+parent directory of the depth outputs as `--standing`. Use a separate test
+output directory when adding `--transform-seed`. The current evidence and
+historical artifact paths are indexed in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Environment and validation
 
@@ -75,18 +81,14 @@ for changed protocols, and retain calibration IDs, source hashes and manifests.
   current manifests contain historical absolute checkpoint paths. They preserve
   access without rewriting frozen provenance.
 
-## Retired material
+## Historical material
 
-The 2026-11-24 cleanup moved obsolete entry points, the separate QM9/spherical
-workflows, migration packaging tools, historical notes, old job logs and earlier
-result trees into `archive/20261124_repository_cleanup/`. Current C4/D4 results,
-source checkpoints, snapshots, tests and supporting controls retain their paths.
-No training or merge jobs were launched as part of cleanup.
+The duplicate workflow archive, failed-run checkpoints, and retired MNIST,
+QM9, and spherical-MNIST outputs were permanently removed. Git history
+contains tracked historical launchers and scripts. The remaining
+`archive/20261124_repository_cleanup/` material includes older manuscript
+sources and historical evidence.
 
-The local archive is ignored by Git. `manifest.json` records each move;
-`retired/` preserves original relative paths and `before/` holds originals of
-rewritten files. Restore an item by moving it from `retired/<original path>` back
-to that path, without overwriting an existing destination. Restore a historical
-workflow together with its dependencies before running it. Tracked historical
-files also remain in Git history at `3e56736`. Back up the local archive separately
-if deleting this workspace; archiving cleans the active tree, not disk usage.
+Current source and merge checkpoints, predictions, and frozen run receipts
+retain their paths. For PathMNIST D4 pairs 1 and 2, the completed retries
+supply the checkpoints and the original run directories retain failure receipts.

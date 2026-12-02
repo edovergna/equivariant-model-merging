@@ -1,4 +1,13 @@
-# Current paper status — 2026-11-24
+# Paper status
+
+The [December paper evaluation plan](docs/paper-evaluation-plan.md) defines
+the seven settings and five-pair protocol. Completed official test runs are
+in `results/standing_test_20261202_mawGCC/` for CIFAR-10 and PathMNIST and in
+`results/modelnet40_test_20261202_pNLFN5/` for ModelNet40. These are pilot
+results for the proposed width screen. The current CLI and layout are in
+[README.md](README.md).
+
+## November 24 campaign record
 
 The paper studies finite-group equivariant merging of independently trained
 separate-task models, with group-closed regular maps, optional reconstruction
@@ -78,12 +87,11 @@ local reconstruction and symmetry statements, not classification guarantees.
 
 ## Repository cleanup
 
-On 2026-11-24, retired independent QM9/spherical workflows, the legacy CLI,
-one-off plotting/evaluation entry points, migration packaging, historical notes,
-old logs and legacy result trees were moved into the ignored recovery archive
-`archive/20261124_repository_cleanup/`. The archive manifest records all paths;
-pre-cleanup tracked file hashes and original navigation documents are preserved.
-The earlier long chronological status log is in `before/PROJECT_STATUS.md`.
+The November 24 cleanup retired the legacy CLI, QM9 and spherical workflows,
+and historical launchers. The December 2 cleanup permanently removed
+superseded artifacts and redundant archives. The remaining
+`archive/20261124_repository_cleanup/` material records historical moves and
+preserves older manuscript sources and research evidence.
 
 Keep `.migration-roots.json`: current C4 manifests still reference former
 absolute checkpoint paths. Runtime path resolution and its focused regression

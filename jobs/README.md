@@ -1,35 +1,21 @@
 # Cluster launchers
 
-Submit from the repository root using the existing planar environment
-`${EQUI_MM_ENV:-$HOME/.venvs/equi-mm}`. Read a launcher's required variables and
-freeze its study manifest before submission. These scripts execute selected
-stages; this cleanup does not submit or authorize a new experiment campaign.
+The launchers expect the repository root as the working directory. They load
+the pinned Python module and activate `${EQUI_MM_ENV:-$HOME/.venvs/equi-mm}`.
 
-| Launcher | Role |
+| Launcher | Workflow |
 |---|---|
-| `00_setup_environment.sh` | Install pinned cluster dependencies and validate the environment |
-| `stage1_mnist.sh`, `stage1_disjoint_c4.sh` | Small CNN smoke/source controls |
-| `stage2_residual_mnist.sh` | MNIST/Fashion-MNIST residual source and merge stages |
-| `stage3_residual_cifar10.sh` | CIFAR residual source, merge and diagnostic stages |
-| `residual_matched.sh` | Matched matcher/depth comparisons |
-| `residual_width.sh`, `residual_width_extra.sh` | C4 capacity sources and comparisons |
-| `width4_replication.sh` | Fresh-pair C4 ×4 comparisons and summary |
-| `target_width.sh` | Fixed-source target-width comparisons |
-| `unfitted_check.sh` | Same-partition unfitted/fitted validation |
-| `reconstruction_fit.sh` | Existing-source reconstruction/fitting controls |
-| `d4_residual.sh` | Frozen D4 gates, source training, merging and verification |
-| `ordinary_resnet_*.sh` | Ordinary ResNet source, merge and summary controls |
+| `paper_workflow.sh` | Run any new prepare, train or merge command on Slurm |
+| `00_setup_environment.sh` | Rebuild and verify the cluster environment |
+| `cifar_campaign.sh`, `cifar_standing.sh` | CIFAR-10 campaign stages and standing merge |
+| `pathmnist.sh`, `pathmnist_standing.sh` | PathMNIST source array and standing merge |
+| `modelnet40.sh`, `modelnet40_standing.sh` | ModelNet40 source pair and standing merge |
+| `standing_test.sh`, `modelnet40_test.sh` | Frozen test runs for the existing campaigns |
+| `cifar_score_ablation.sh` | Paired Ward/Pearson and fitting ablation |
 
-Protocols and completed results:
-
-- [C4 width/replication/compression](../docs/cifar10-width-study.md).
-- [D4 residual confirmation and parameter matching](../docs/d4-residual-confirmation.md).
-- [Matched residual and ordinary ResNet comparison](../docs/matched-residual-comparison.md).
-- [CIFAR normalization/localization diagnostics](../docs/cifar10-residual.md).
-- [Reconstruction fitting protocol](../docs/reconstruction-fit-validation-plan.md).
-- [MNIST/Fashion residual setup](../docs/residual-mnist-setup.md).
-
-Retired numbered jobs, migration jobs and past Slurm logs are in the local
-`archive/20261124_repository_cleanup/retired/jobs/` tree. Their original versions
-also remain in Git history where tracked. Active result manifests and saved code
-snapshots were preserved unchanged; do not alter them to match a newer recipe.
+Use `main.py` for new training and merge runs. Run its `prepare` command
+before submitting two separate `train --task` jobs into the same source
+directory. The 24-field O full merge previously needed an H100 and 160 GB
+of host memory. Pass those resources as Slurm overrides for a comparable run.
+The older launchers remain for reproducing recorded Slurm campaigns.
+Git history retains tracked launchers removed from the current workflow.

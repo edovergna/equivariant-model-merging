@@ -14,4 +14,4 @@ source "${EQUI_MM_ENV:-${HOME}/.venvs/equi-mm}/bin/activate"
 export OMP_NUM_THREADS=4
 EXTRA=()
 if [[ "${RESNET_STAGE:?}" == check ]]; then EXTRA+=(--check); fi
-python -m experiments.mnist.ordinary_merging --launch "${RESNET_LAUNCH:?}" --pair "${SLURM_ARRAY_TASK_ID:-0}" "${EXTRA[@]}"
+python -m experiments.planar.ordinary_merging --launch "${RESNET_LAUNCH:?}" --pair "${SLURM_ARRAY_TASK_ID:-0}" "${EXTRA[@]}"

@@ -1,5 +1,8 @@
 # CIFAR-10 capacity and compression
 
+Historical launchers and plotting scripts referenced below may require an
+earlier Git revision to replay.
+
 Authorized 2026-11-09. Test whether increasing capacity improves
 equivariant merging relative to equally fitted scalar merging. Do not
 assume that the performance gap shrinks or that two pairs establish
@@ -253,7 +256,7 @@ The initial gate's string-device failure was fixed by consistently passing
 `torch.device`; the retry retained matching rules and source checkpoints.
 
 Artifacts: `results/target_width_retry_20261111T165138Z/summary/`.
-Runner: `experiments/mnist/target_width.py`; launcher: `jobs/target_width.sh`;
+Runner: `experiments/planar/target_width.py`; launcher: `jobs/target_width.sh`;
 reporter: `scripts/summarize_target_width.py`.
 
 ## Paired unfitted ablation and capacity figures
@@ -328,7 +331,7 @@ Final report: `results/unfitted_check_20261112T113021Z/summary/report.md`.
 Final figures, including unfitted companion curves:
 `results/unfitted_check_20261112T113021Z/summary/figures/`.
 
-Runner: `experiments/mnist/unfitted_check.py`; launcher: `jobs/unfitted_check.sh`.
+Runner: `experiments/planar/unfitted_check.py`; launcher: `jobs/unfitted_check.sh`.
 Reproduce both fitted and unfitted figure slices with:
 
 ```bash

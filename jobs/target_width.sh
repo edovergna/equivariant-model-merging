@@ -15,9 +15,9 @@ export OMP_NUM_THREADS=4
 if [[ "${TARGET_STAGE:?}" == summary ]]; then
  python scripts/summarize_target_width.py --launch "${TARGET_LAUNCH:?}"
 elif [[ "${TARGET_STAGE}" == check ]]; then
- python -m experiments.mnist.target_width --launch "${TARGET_LAUNCH:?}" --check
+ python -m experiments.planar.target_width --launch "${TARGET_LAUNCH:?}" --check
 else
  INDEX="${SLURM_ARRAY_TASK_ID:?}"
  if (( INDEX<0 || INDEX>3 )); then exit 2; fi
- python -m experiments.mnist.target_width --launch "${TARGET_LAUNCH:?}" --pair "$((INDEX/2))" --scale "$((INDEX%2+1))"
+ python -m experiments.planar.target_width --launch "${TARGET_LAUNCH:?}" --pair "$((INDEX/2))" --scale "$((INDEX%2+1))"
 fi

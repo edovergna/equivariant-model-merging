@@ -13,8 +13,8 @@ def main():
     import torch
     from torch.utils.data import DataLoader,TensorDataset
     from experiments import cifar_campaign as c
-    from experiments.mnist.target_width import two_source_zipit
-    from experiments.mnist.regular_ward import regular_orbit_ward
+    from experiments.planar.target_width import two_source_zipit
+    from experiments.planar.regular_ward import regular_orbit_ward
     from common.runtime import write_json
     if args.summary:
         rows=[];missing=[]

@@ -9,12 +9,12 @@ from unittest.mock import patch
 import torch
 from torch.utils.data import TensorDataset
 
-from experiments.mnist.finite_group import planar_group
-from experiments.mnist.residual import build_residual_model, check_model, load_config
-from experiments.mnist import residual_merging as r
-from experiments.mnist.orbit_merging import orbit_ward, fit_equivariant_decoder
-from experiments.mnist.run import symmetry_actions
-from experiments.mnist.zipit import ZipMap
+from experiments.planar.finite_group import planar_group
+from experiments.planar.residual import build_residual_model, check_model, load_config
+from experiments.planar import residual_merging as r
+from experiments.planar.orbit_merging import orbit_ward, fit_equivariant_decoder
+from training.planar.runtime import symmetry_actions
+from merging.planar.zipit import ZipMap
 
 
 class D4ResidualTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class D4ResidualTests(unittest.TestCase):
                 torch.testing.assert_close(spatial[g](spatial[h](probe)), spatial[group.multiply(g, h)](probe))
         self.assertFalse(torch.equal(actions[1] @ actions[4], actions[4] @ actions[1]))
         data = TensorDataset(torch.randn(5, 3, 33, 33), torch.arange(5))
-        with tempfile.TemporaryDirectory() as directory, patch('experiments.mnist.residual.task_datasets',
+        with tempfile.TemporaryDirectory() as directory, patch('experiments.planar.residual.task_datasets',
             return_value=({t: data for t in ('a', 'b')}, {t: data for t in ('a', 'b')}, {})):
             path = Path(directory) / 'native'
             check_model(config, path, Path(directory), torch.device('cpu'))
