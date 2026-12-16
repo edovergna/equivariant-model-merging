@@ -1,1 +1,0 @@
-../../training/modelnet40/run.py

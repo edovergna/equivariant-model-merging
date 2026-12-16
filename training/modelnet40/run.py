@@ -1,4 +1,4 @@
-"""Prepare the official ModelNet40 meshes and train one disjoint specialist pair."""
+"""Prepare official ModelNet meshes and train one disjoint specialist pair."""
 import argparse
 import json
 from pathlib import Path
@@ -7,14 +7,14 @@ import time
 
 import torch
 
-from common.engine import classification_optimizer, epoch_learning_rate, train_epoch
+from training.engine import classification_optimizer, epoch_learning_rate, train_epoch
 from common.runtime import save_checkpoint, seed_everything, select_device, write_json
 from training.volumetric.cube import ROTATIONS, act, rotate, rotation_group
 from common.checksums import digest
 from training.volumetric.model import CubeResNet
 from training.volumetric.runtime import loader, runtime
-from experiments.planar.disjoint_tasks import evaluate_task
-from experiments.modelnet40.data import URL, Voxels, cache_voxels, index_archive, plan_splits
+from training.planar.disjoint_tasks import evaluate_task
+from training.modelnet40.data import MODELNET_DATASETS, Voxels, cache_voxels, index_archive, plan_splits
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,6 +25,8 @@ def read(path):
 
 def prepare(args, config):
     root = args.out
+    dataset = config.get('dataset', 'ModelNet40')
+    _, _, url = MODELNET_DATASETS[dataset]
     root.mkdir(parents=True, exist_ok=True)
     group, rotations = rotation_group(config['model'].get('group_name', 'O'))
     reused = getattr(args, 'reuse_voxels', None)
@@ -40,18 +42,18 @@ def prepare(args, config):
         classes, members, tasks = (previous[k] for k in ('labels', 'members', 'task_ids'))
         split_sizes = previous['split_sizes']
     else:
-        split = index_archive(args.archive)
-        classes, members, tasks = plan_splits(split['train'], **config['split'])
+        split = index_archive(args.archive, dataset)
+        classes, members, tasks = plan_splits(split['train'], dataset=dataset, **config['split'])
         split_sizes = {name:len(rows) for name,rows in split.items()}
-    files = sorted((*ROOT.glob('experiments/modelnet40/*.py'),
+    files = sorted((*ROOT.glob('training/modelnet40/*.py'),
                     ROOT/'training/volumetric/cube.py', ROOT/'training/volumetric/model.py',
                     ROOT/'common/checksums.py', ROOT/'training/volumetric/runtime.py',
-                    ROOT/'experiments/planar/disjoint_tasks.py', ROOT/'experiments/planar/finite_group.py',
-                    ROOT/'common/engine.py', ROOT/'common/runtime.py', ROOT/'jobs/modelnet40.sh'))
+                    ROOT/'training/planar/disjoint_tasks.py', ROOT/'common/finite_group.py',
+                    ROOT/'training/engine.py', ROOT/'common/runtime.py', ROOT/'jobs/train_specialists.sh'))
     code = {str(f.relative_to(ROOT)):digest(f) for f in files}
     counts = {name:[sum(label in task for _,label in records) for task in tasks]
               for name,records in members.items()}
-    manifest = dict(config=config, source_url=URL, archive_sha256=digest(args.archive),
+    manifest = dict(config=config, source_url=url, archive_sha256=digest(args.archive),
                     split_sizes=split_sizes, labels=classes,
                     members=members, task_ids=tasks, task_counts=counts, code_sha256=code,
                     group=('24 proper cube rotations' if group.name == 'O' else group.name),

@@ -1,4 +1,4 @@
-"""Train and merge specialist pairs for the paper's seven dataset/group settings."""
+"""Train and merge specialist pairs for configured datasets and symmetry groups."""
 import argparse
 from pathlib import Path
 
@@ -12,13 +12,13 @@ def parse_args():
     for name in ('prepare', 'train', 'merge'):
         command = commands.add_parser(name)
         command.add_argument('dataset', choices=GROUPS)
-        command.add_argument('group', choices=('C4', 'D4', 'T', 'O'))
+        command.add_argument('group', choices=('C4', 'D4', 'T'))
         command.add_argument('--pair', type=int, choices=range(5), default=0,
                              metavar='{0,1,2,3,4}')
         command.add_argument('--output', type=Path, required=True)
-        command.add_argument('--archive', type=Path, help='Local PathMNIST or ModelNet40 archive')
+        command.add_argument('--archive', type=Path, help='Local PathMNIST or ModelNet archive')
         command.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default='cuda',
-                             help='ModelNet40 device. Planar workflows use CUDA.')
+                             help='ModelNet device. Planar workflows use CUDA.')
         if name == 'merge':
             command.add_argument('--source', type=Path, required=True)
             command.add_argument('--depth', type=int)
@@ -36,7 +36,7 @@ def parse_args():
         return args
     if args.group not in GROUPS[args.dataset]:
         parser.error(f'{args.dataset} supports {", ".join(GROUPS[args.dataset])}')
-    if args.dataset != 'modelnet40' and args.device != 'cuda':
+    if args.dataset in ('cifar10', 'pathmnist') and args.device != 'cuda':
         parser.error('Planar workflows use CUDA')
     if args.command == 'merge' and args.depth is not None and args.depth < 1:
         parser.error('--depth must be positive')

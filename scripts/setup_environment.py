@@ -63,6 +63,14 @@ def main():
         raise RuntimeError(f"Incomplete upstream source checkout at {source}")
     pip("install", "--no-deps", "-e", str(source))
     pip("install", "--no-deps", "escnn==1.0.11")
+    sys.path.insert(0, str(ROOT))
+    from merging.zipit_reference import REVISION, official
+
+    zipit = dependencies / "ZipIt"
+    if not zipit.exists():
+        subprocess.run(["git", "clone", "https://github.com/gstoica27/ZipIt.git", str(zipit)], check=True)
+        subprocess.run(["git", "-C", str(zipit), "checkout", "--detach", REVISION], check=True)
+    official()
     smoke_check()
     print("Ready. escnn may warn about optional py3nj; C4 does not use SO(3) coefficients.")
 

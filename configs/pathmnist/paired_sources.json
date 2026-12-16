@@ -1,8 +1,20 @@
 {
   "architecture": {
-    "C4": [24, 48, 96],
-    "D4": [17, 34, 68],
-    "blocks_per_stage": [3, 3, 3],
+    "C4": [
+      17,
+      34,
+      68
+    ],
+    "D4": [
+      15,
+      30,
+      60
+    ],
+    "blocks_per_stage": [
+      3,
+      3,
+      3
+    ],
     "input_size": 33
   },
   "training": {
@@ -16,5 +28,8 @@
     "momentum": 0.9,
     "weight_decay": 0.0005
   },
-  "seeds": [0, 10000]
+  "seeds": [
+    0,
+    10000
+  ]
 }

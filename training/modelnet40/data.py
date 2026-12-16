@@ -1,4 +1,4 @@
-"""ModelNet40 mesh indexing and deterministic surface-density preprocessing."""
+"""ModelNet mesh indexing and deterministic surface-density preprocessing."""
 from concurrent.futures import ProcessPoolExecutor
 from itertools import product
 from pathlib import PurePosixPath
@@ -12,14 +12,18 @@ from torch.utils.data import Dataset
 
 URL = 'https://modelnet.cs.princeton.edu/ModelNet40.zip'
 OFFICIAL_COUNTS = {'train': 9843, 'test': 2468}
+MODELNET_DATASETS = {
+    'ModelNet40': (40, OFFICIAL_COUNTS, URL),
+}
 
 
-def index_archive(path):
-    splits = {key: {} for key in OFFICIAL_COUNTS}
+def index_archive(path, dataset='ModelNet40'):
+    class_count, expected_counts, _ = MODELNET_DATASETS[dataset]
+    splits = {key: {} for key in expected_counts}
     with zipfile.ZipFile(path) as archive:
         for entry in archive.infolist():
             parts = PurePosixPath(entry.filename).parts
-            if len(parts) != 4 or parts[0] != 'ModelNet40' or not parts[-1].endswith('.off'):
+            if len(parts) != 4 or parts[0] != dataset or not parts[-1].endswith('.off'):
                 continue
             _, category, split, filename = parts
             if split not in splits:
@@ -28,21 +32,22 @@ def index_archive(path):
             if key in splits[split]:
                 raise ValueError(f'Duplicate mesh identity: {entry.filename}')
             splits[split][key] = entry.filename
-    for split, expected in OFFICIAL_COUNTS.items():
-        if len(splits[split]) != expected or len({category for category, _ in splits[split]}) != 40:
+    for split, expected in expected_counts.items():
+        if len(splits[split]) != expected or len({category for category, _ in splits[split]}) != class_count:
             raise ValueError(f'Unexpected official {split} membership: {len(splits[split])} meshes')
     if splits['train'].keys() & splits['test'].keys():
         raise ValueError('Mesh identities overlap between the official splits')
     return splits
 
 
-def plan_splits(official_train, seed, validation_fraction):
-    """Fixed stratified validation holdout and a 20+20 task partition."""
+def plan_splits(official_train, seed, validation_fraction, dataset='ModelNet40'):
+    """Fixed stratified validation holdout and equal-sized disjoint label sets."""
     if not 0 < validation_fraction < 1:
         raise ValueError('Validation fraction must be strictly between zero and one')
     classes = sorted({category for category, _ in official_train})
-    if len(classes) != 40:
-        raise ValueError('Expected forty categories')
+    class_count, _, _ = MODELNET_DATASETS[dataset]
+    if len(classes) != class_count:
+        raise ValueError(f'Expected {class_count} categories for {dataset}')
     rng = np.random.default_rng(seed)
     train, validation, counts = [], [], []
     for label, category in enumerate(classes):
@@ -56,9 +61,9 @@ def plan_splits(official_train, seed, validation_fraction):
         counts.append(len(members) - holdout)
 
     # Draw a fixed set of partitions and retain the one with the smallest size imbalance.
-    candidates = [sorted(rng.permutation(40)[:20].tolist()) for _ in range(2048)]
+    candidates = [sorted(rng.permutation(class_count)[:class_count // 2].tolist()) for _ in range(2048)]
     left = min(candidates, key=lambda ids: (abs(sum(counts) - 2*sum(counts[i] for i in ids)), ids))
-    right = [i for i in range(40) if i not in left]
+    right = [i for i in range(class_count) if i not in left]
     return classes, dict(train=train, validation=validation), [left, right]
 
 

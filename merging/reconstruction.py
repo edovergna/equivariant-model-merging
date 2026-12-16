@@ -1,4 +1,4 @@
-"""Anchored linear reconstruction shared by finite-group and spherical mergers."""
+"""Anchored linear reconstruction for finite-group mergers."""
 
 import torch
 

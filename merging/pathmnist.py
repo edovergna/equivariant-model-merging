@@ -8,16 +8,16 @@ import numpy as np
 import torch
 from torch.utils.data import Subset
 
-from common.evaluation_baselines import (
+from merging.baselines import (
     FULL_SHARING_ONLY, STANDING_PROTOCOL, STRUCTURED, OperatorProjection, complete_rows, depth_exclusion, preflight,
 )
-from common.reconstruction import reconstruction_error
+from merging.reconstruction import reconstruction_error
 from common.runtime import environment_info, inference_flops, inference_latency, seed_everything, write_json
-from experiments import cifar_campaign as campaign, pathmnist as pathdata
+from training import cifar10 as campaign, pathmnist as pathdata
 from merging.methods import selected_methods
-from experiments.cifar_standing import METHODS, ARCHIVED, average_maps, hidden, projected
-from experiments.planar import residual_merging as r
-from experiments.planar.finite_group import planar_group
+from merging.cifar10 import METHODS, ARCHIVED, average_maps, hidden, projected
+from merging.planar import residual_merging as r
+from common.finite_group import planar_group
 from training.planar.runtime import symmetry_actions
 from merging.planar.zipit import recalibrate_batch_norm
 

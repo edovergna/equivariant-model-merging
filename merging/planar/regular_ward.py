@@ -7,7 +7,7 @@ the same Ward objective as orbit_ward, without enumerating duplicate translates.
 """
 import numpy as np
 import torch
-from experiments.planar.finite_group import planar_group
+from common.finite_group import planar_group
 from merging.planar.zipit import ZipMap
 
 
@@ -15,13 +15,31 @@ def regular_orbit_ward(correlation, target, group_name='C4'):
     return match_partition(correlation, target, group_name=group_name)
 
 
-def match_partition(correlation, target, *, group_name=None, group=None, criterion='ward'):
-    """Rank the same legal merges by Ward or average-link Pearson.
+def _zipit_update(similarities, retained, removed, keep, alpha):
+    # A connection between two merged endpoints gets one update per endpoint.
+    mates = np.arange(len(keep))
+    mates[retained] = removed
+    surviving = np.flatnonzero(keep)
+    mates = mates[surviving]
+    scores = np.minimum(
+        np.minimum(similarities[np.ix_(surviving, surviving)], similarities[np.ix_(surviving, mates)]),
+        np.minimum(similarities[np.ix_(mates, surviving)], similarities[np.ix_(mates, mates)]),
+    )
+    scales = np.ones(len(keep))
+    scales[retained] = alpha
+    return scores * np.outer(scales[surviving], scales[surviving])
+
+
+def match_partition(correlation, target, *, group_name=None, group=None, criterion='ward', alpha=None):
+    """Rank the same legal merges by Ward, average-link Pearson, or the ZipIt rule.
 
     Without a group, each field consists of a single scalar coordinate.
     """
-    if criterion not in ('ward', 'average_pearson'):
-        raise ValueError('Expected ward or average_pearson')
+    if criterion not in ('ward', 'average_pearson', 'zipit_rule'):
+        raise ValueError('Unknown matching criterion')
+    use_zipit = criterion == 'zipit_rule'
+    if use_zipit and (alpha is None or not 0 < alpha <= 1):
+        raise ValueError('The constrained ZipIt rule requires 0 < alpha <= 1')
     if group is not None and group_name is not None:
         raise ValueError('Specify a group table or a planar group name')
     if group_name is not None:
@@ -52,6 +70,8 @@ def match_partition(correlation, target, *, group_name=None, group=None, criteri
                     - (trace[:,None] + trace[None,:] + cross + reverse)
                     / (sizes[:,None] + sizes[None,:])
                 ) / order
+            elif use_zipit:
+                scores[:,:,q] = -cross / order
             else:
                 scores[:,:,q] = -cross / (order * sizes[:,None] * sizes[None,:])
         scores[np.tril_indices(fields)] = np.inf
@@ -60,27 +80,37 @@ def match_partition(correlation, target, *, group_name=None, group=None, criteri
         b = order*right + shifts[:,q]
         selected = float(scores[left,right,q])
         for i,j in zip(a,b): clusters[i].extend(clusters[j])
-        product[a,:] += product[b,:]
-        product[:,a] += product[:,b]
-        keep = np.ones(len(product),dtype=bool);keep[b]=False
-        product = product[np.ix_(keep,keep)]
+        keep = np.ones(len(product), dtype=bool)
+        keep[b] = False
+        if use_zipit:
+            product = _zipit_update(product, a, b, keep, alpha)
+        else:
+            product[a,:] += product[b,:]
+            product[:,a] += product[:,b]
+            product = product[np.ix_(keep,keep)]
         clusters = [members for i,members in enumerate(clusters) if keep[i]]
         sizes[left] += sizes[right];sizes=np.delete(sizes,right)
         step = dict(coordinate_reduction=order)
         if criterion == 'ward':
             step['delta_standardized_sse'] = selected * order
+        elif use_zipit:
+            step['mean_current_similarity'] = -selected
         else:
             step['average_pearson'] = -selected
         history.append(step)
     u=torch.zeros(n,target)
     for j,members in enumerate(clusters):u[members,j]=1
     m=(u/u.sum(0)).T
-    objective = ('increase in standardized reconstruction SSE per removed coordinate'
-                 if criterion == 'ward' else 'mean cross-cluster Pearson correlation')
+    names = {
+        'ward': ('Ward', 'increase in standardized reconstruction SSE per removed coordinate'),
+        'average_pearson': ('average-link Pearson', 'mean cross-cluster Pearson correlation'),
+        'zipit_rule': ('ZipIt! rule', 'mean current similarity with scaled-minimum updates'),
+    }
+    name, objective = names[criterion]
     matcher = 'orbit-closed' if group is not None else 'unrestricted scalar'
-    name = 'Ward' if criterion == 'ward' else 'average-link Pearson'
     if group is not None and criterion == 'ward':
         name += ' (vectorized regular candidate evaluation)'
     return ZipMap(m,u,dict(matcher=f'{matcher} {name}', regular_only=group is not None,
         objective=objective, orbit_sizes=[order]*(target//order),
-        cluster_sizes=[len(c) for c in clusters], history=history))
+        cluster_sizes=[len(c) for c in clusters], history=history,
+        **({'alpha': alpha, 'same_specialist_budget': 'none'} if use_zipit else {})))

@@ -4,11 +4,11 @@ import copy
 import torch
 from torch import nn
 
-from common.reconstruction import fit_decoder, reconstruction_error
-from common.zipit_reference import official
+from merging.reconstruction import fit_decoder, reconstruction_error
+from merging.zipit_reference import official
 from training.volumetric.cube import GROUP, channel_indices
 from training.volumetric.model import FieldNorm
-from experiments.planar.regular_ward import match_partition
+from merging.planar.regular_ward import match_partition
 from merging.planar.zipit import ZipMap
 
 METHODS = ('scalar', 'scalar_fit', 'regular', 'regular_fit')

@@ -11,13 +11,13 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from common.engine import classification_optimizer, epoch_learning_rate, train_epoch
+from training.engine import classification_optimizer, epoch_learning_rate, train_epoch
 from common.runtime import environment_info, save_checkpoint, seed_everything, write_json
-from experiments.cifar_campaign import hidden
-from experiments.planar.data import augment_d4, resize_cifar_tensor
-from experiments.planar.disjoint_tasks import evaluate_task
-from experiments.planar.residual import ResidualCNN
-from experiments.planar.residual_merging import TensorResidual
+from training.cifar10 import hidden
+from training.planar.data import augment_d4, resize_cifar_tensor
+from training.planar.disjoint_tasks import evaluate_task
+from training.planar.residual import ResidualCNN
+from merging.planar.residual_merging import TensorResidual
 from training.planar.runtime import symmetry_actions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,11 +84,11 @@ def prepare(args, config):
     counts = np.bincount(labels, minlength=9).tolist()
     validation_counts = np.bincount(validation_labels, minlength=9).tolist()
     split = choose_partition(counts)
-    members = ('experiments/pathmnist.py', 'experiments/cifar_campaign.py',
-               'experiments/planar/residual.py', 'experiments/planar/residual_merging.py',
-               'experiments/planar/data.py', 'experiments/planar/disjoint_tasks.py',
-               'training/planar/runtime.py', 'common/engine.py', 'common/runtime.py',
-               'jobs/pathmnist.sh', 'third_party/escnn/residual_provenance.json')
+    members = ('training/pathmnist.py', 'training/cifar10.py',
+               'training/planar/residual.py', 'merging/planar/residual_merging.py',
+               'training/planar/data.py', 'training/planar/disjoint_tasks.py',
+               'training/planar/runtime.py', 'training/engine.py', 'common/runtime.py',
+               'jobs/train_specialists.sh', 'third_party/escnn/residual_provenance.json')
     protocol = dict(config=config, dataset='PathMNIST 28×28 release 10519652', url=URL,
                     archive_sha256=checksum, test_evaluated=False, labels=list(LABELS),
                     train_counts=counts, validation_counts=validation_counts, class_partition=split,

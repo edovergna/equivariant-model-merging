@@ -4,8 +4,8 @@ import copy
 import torch
 from torch import nn
 
-from common.evaluation_baselines import REQUIRED, OperatorProjection, field_alignment
-from common.reconstruction import reconstruction_error
+from merging.baselines import REQUIRED, OperatorProjection, field_alignment
+from merging.reconstruction import reconstruction_error
 from merging.volumetric.merge import audit_maps, pearson
 from training.volumetric.cube import GROUP, rotate, rotation_group
 from training.volumetric.model import FieldNorm

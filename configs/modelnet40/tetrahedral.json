@@ -1,7 +1,26 @@
 {
-  "split": {"seed": 20261201, "validation_fraction": 0.15},
-  "voxelization": {"size": 32, "samples": 8192},
-  "model": {"fields": [8, 16, 32], "blocks": [2, 2, 2], "stem_pool": true, "group_name": "T"},
+  "split": {
+    "seed": 20261201,
+    "validation_fraction": 0.15
+  },
+  "voxelization": {
+    "size": 32,
+    "samples": 8192
+  },
+  "model": {
+    "fields": [
+      12,
+      24,
+      48
+    ],
+    "blocks": [
+      2,
+      2,
+      2
+    ],
+    "stem_pool": true,
+    "group_name": "T"
+  },
   "training": {
     "epochs": 30,
     "batch_size": 12,
@@ -12,5 +31,8 @@
     "weight_decay": 0.0001,
     "train_tf32": true
   },
-  "seeds": [0, 10000]
+  "seeds": [
+    0,
+    10000
+  ]
 }

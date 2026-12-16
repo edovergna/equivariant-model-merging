@@ -28,9 +28,6 @@ mkdir -p "${CHECK_DIR}"
 export MPLCONFIGDIR="${CHECK_DIR}/matplotlib"
 python scripts/setup_environment.py
 python -m pip freeze > "${CHECK_DIR}/pip-freeze.txt"
-python -m unittest tests.test_fit_ablation tests.test_artifact_paths \
-    tests.test_residual tests.test_residual_merging -v \
-    > "${CHECK_DIR}/tests.log" 2>&1
 python - "${CHECK_DIR}" <<'PY'
 import json,subprocess,sys
 from importlib.metadata import version

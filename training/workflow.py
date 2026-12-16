@@ -4,12 +4,15 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-GROUPS = {'cifar10': ('C4', 'D4'), 'pathmnist': ('C4', 'D4'), 'modelnet40': ('D4', 'T', 'O')}
+GROUPS = {
+    'cifar10': ('C4', 'D4'), 'pathmnist': ('C4', 'D4'),
+    'modelnet40': ('D4', 'T'),
+}
 ARCHIVES = {
     'pathmnist': Path('data/pathmnist/pathmnist.npz'),
     'modelnet40': Path('data/modelnet40/ModelNet40.zip'),
 }
-MODELNET_CONFIG = {'D4': 'd4', 'T': 'tetrahedral', 'O': 'wider'}
+MODELNET_CONFIG = {'D4': 'd4', 'T': 'tetrahedral'}
 
 
 def read(path):
@@ -41,7 +44,7 @@ def configuration(args):
         if args.dataset == 'modelnet40':
             model = config['model']
             if model.get('group_name', 'O') != args.group:
-                raise ValueError('ModelNet40 config group differs from --group')
+                raise ValueError('ModelNet config group differs from --group')
             if args.fields:
                 model['fields'] = args.fields
     return config
@@ -68,7 +71,7 @@ def run(args):
     tasks = task_indices[args.task]
 
     if args.dataset == 'cifar10':
-        from experiments import cifar_campaign as cifar
+        from training import cifar10 as cifar
 
         root.mkdir(parents=True, exist_ok=True)
         frozen = root / 'config.json'
@@ -77,7 +80,7 @@ def run(args):
                 raise ValueError('CIFAR-10 run already has a different config. Use a fresh output.')
         else:
             write_json(frozen, config)
-        cifar.gate(root, config, timing=False)
+        cifar.gate(root, config)
         gate = root / 'gate' / 'complete.json'
         if not gate.exists():
             # The legacy campaign gate adds a timing check for its old deadline.
@@ -93,7 +96,7 @@ def run(args):
     archive = args.archive or ARCHIVES[args.dataset]
     frozen = root / 'protocol.json'
     if args.dataset == 'pathmnist':
-        from experiments import pathmnist
+        from training import pathmnist
 
         path_args = SimpleNamespace(archive=archive, out=root)
         if frozen.exists():
@@ -115,7 +118,7 @@ def run(args):
                 pathmnist.train(path_args, config)
         return
 
-    from experiments.modelnet40 import run as modelnet
+    from training.modelnet40 import run as modelnet
 
     model_args = SimpleNamespace(archive=archive, out=root, reuse_voxels=args.reuse_voxels,
                                  prepare_workers=args.prepare_workers)

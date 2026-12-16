@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from torch.utils.data import Subset
 
-from common.evaluation_baselines import STANDING_PROTOCOL, STRUCTURED, complete_rows, depth_exclusion, preflight
+from merging.baselines import STANDING_PROTOCOL, STRUCTURED, complete_rows, depth_exclusion, preflight
 from common.runtime import save_checkpoint, seed_everything, select_device, write_json
 from training.volumetric.cube import ROTATIONS, rotation_group
 from common.checksums import digest
@@ -18,8 +18,8 @@ from training.volumetric.runtime import loader, runtime
 from merging.volumetric.baselines import MAP_IDS, METHODS, PARENTS, atomic_torch_save, averaging_maps, project
 from evaluation.volumetric import Ensemble, evaluate, loaded_maps, portable_maps, resources
 from merging.planar.zipit import recalibrate_batch_norm
-from experiments.modelnet40.data import Voxels
-from experiments.modelnet40.run import ROOT, read
+from training.modelnet40.data import MODELNET_DATASETS, Voxels
+from training.modelnet40.run import ROOT, read
 from merging.methods import selected_methods
 
 
@@ -63,10 +63,12 @@ def run(args):
     group, rotations = rotation_group(config['model'].get('group_name', 'O'))
     matrices = ROTATIONS[list(rotations)].tolist()
     if protocol_hash != ready['protocol_sha256'] or frozen['group_ordering'] != matrices:
-        raise ValueError('Frozen ModelNet40 protocol or cube action differs')
+        raise ValueError('Frozen ModelNet protocol or cube action differs')
+    dataset = config.get('dataset', 'ModelNet40')
+    class_count, _, _ = MODELNET_DATASETS[dataset]
     labels = sorted(sum(tasks, []))
-    if [len(task) for task in tasks] != [20, 20] or labels != list(range(40)):
-        raise ValueError('Expected two disjoint ModelNet40 tasks with 20 classes each')
+    if [len(task) for task in tasks] != [class_count // 2] * 2 or labels != list(range(class_count)):
+        raise ValueError(f'Expected two disjoint, equally sized {dataset} tasks')
     for split in ('train', 'validation'):
         if digest(source / f'{split}.npy') != ready['voxel_sha256'][split]:
             raise ValueError(f'Frozen {split} voxel cache changed')
@@ -84,16 +86,16 @@ def run(args):
     permutation = np.random.default_rng(seed).permutation(len(train))
     calibration, normalization = permutation[:sample_count], permutation[sample_count:2*sample_count]
     code_files = (
-        'merging/volumetric/modelnet40.py', 'experiments/modelnet40/data.py',
+        'merging/volumetric/modelnet40.py', 'training/modelnet40/data.py',
         'merging/methods.py', 'common/checksums.py',
         'training/volumetric/cube.py', 'training/volumetric/model.py', 'merging/volumetric/merge.py',
         'merging/volumetric/baselines.py', 'evaluation/volumetric.py', 'training/volumetric/runtime.py',
-        'experiments/planar/regular_ward.py', 'merging/planar/zipit.py',
-        'common/evaluation_baselines.py', 'common/reconstruction.py', 'common/runtime.py',
-        'common/zipit_reference.py', 'jobs/modelnet40_standing.sh',
+        'merging/planar/regular_ward.py', 'merging/planar/zipit.py',
+        'merging/baselines.py', 'merging/reconstruction.py', 'common/runtime.py',
+        'merging/zipit_reference.py', 'jobs/main.sh',
     )
     code_hashes = {path: digest(ROOT / path) for path in code_files}
-    protocol = dict(protocol=STANDING_PROTOCOL, dataset='ModelNet40', split='validation',
+    protocol = dict(protocol=STANDING_PROTOCOL, dataset=dataset, split='validation',
                     test_evaluated=False, training_protocol_sha256=protocol_hash,
                     voxel_sha256=ready['voxel_sha256'], source_sha256=list(hashes),
                     native_source_parameters=list(native_parameters), task_ids=tasks,

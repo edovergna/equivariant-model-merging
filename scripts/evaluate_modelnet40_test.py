@@ -1,1 +1,0 @@
-../evaluation/modelnet40_test.py

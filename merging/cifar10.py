@@ -9,16 +9,16 @@ import time
 import torch
 from torch import nn
 
-from common.evaluation_baselines import (
+from merging.baselines import (
     FULL_SHARING_ONLY, STANDING_PROTOCOL, depth_exclusion,
     REQUIRED, STRUCTURED, OperatorProjection, complete_rows, field_alignment, preflight, pulls,
 )
-from common.reconstruction import reconstruction_error
+from merging.reconstruction import reconstruction_error
 from common.runtime import environment_info, inference_flops, inference_latency, seed_everything, write_json
-from experiments import cifar_campaign as campaign
+from training import cifar10 as campaign
 from merging.methods import selected_methods
-from experiments.planar import residual_merging as r
-from experiments.planar.finite_group import planar_group
+from merging.planar import residual_merging as r
+from common.finite_group import planar_group
 from training.planar.runtime import symmetry_actions
 from merging.planar.zipit import ZipMap, recalibrate_batch_norm
 

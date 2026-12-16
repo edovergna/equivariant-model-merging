@@ -14,19 +14,30 @@ import torch
 
 
 def artifact_path(value):
-    """Resolve archived absolute paths after migration without rewriting provenance."""
+    """Resolve relocated result paths without rewriting provenance."""
     path = Path(value)
     root = Path(__file__).resolve().parents[1]
-    mapping = root / '.migration-roots.json'
-    if path.is_absolute() and mapping.exists():
-        for original in json.loads(mapping.read_text()).get('original_roots', []):
-            try:
-                relative = path.relative_to(original)
-            except ValueError:
-                continue
-            candidate = root / relative
-            if candidate.exists():
-                return candidate
+    if path.is_absolute():
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            return path
+    else:
+        if path.exists():
+            return path
+        relative = path
+
+    candidate = root / relative
+    if candidate.exists():
+        return candidate
+    if len(relative.parts) > 1 and relative.parts[0] == 'results':
+        layout = root / 'results' / '.relocations.json'
+        if layout.exists():
+            moved = json.loads(layout.read_text()).get(relative.parts[1])
+            if moved:
+                candidate = root / 'results' / moved / Path(*relative.parts[2:])
+                if candidate.exists():
+                    return candidate
     return path
 
 

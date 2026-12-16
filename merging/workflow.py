@@ -6,14 +6,17 @@ from training.workflow import ARCHIVES, initialize, read
 
 
 def run(args):
+    from common.runtime import artifact_path
+
     initialize()
     methods = selected_methods(args.method)
-    source, output = args.source, args.output
+    source, output = artifact_path(args.source), args.output
     if output.resolve() == source.resolve():
         raise ValueError('Use a separate merge output directory')
 
     if args.dataset == 'cifar10':
-        from experiments import cifar_campaign, cifar_standing
+        from training import cifar10 as cifar_campaign
+        from merging import cifar10 as cifar_standing
 
         config = read(source / 'config.json')
         if config['cohort'] != args.group:
@@ -29,7 +32,7 @@ def run(args):
     if config['seeds'] != [args.pair, 10000 + args.pair]:
         raise ValueError('Source seeds differ from --pair')
     if args.dataset == 'pathmnist':
-        from experiments import pathmnist_standing
+        from merging import pathmnist as pathmnist_standing
 
         if args.depth is not None and args.depth not in (3, 9):
             raise ValueError('PathMNIST sharing depth must be 3 or 9')
@@ -40,7 +43,8 @@ def run(args):
 
     from merging.volumetric import modelnet40 as standing
 
-    if config['model'].get('group_name', 'O') != args.group:
-        raise ValueError('ModelNet40 source group differs from --group')
+    dataset = config.get('dataset', 'ModelNet40')
+    if dataset.lower() != args.dataset or config['model'].get('group_name', 'O') != args.group:
+        raise ValueError('ModelNet source dataset or group differs from the requested merge')
     standing.run(SimpleNamespace(source=source, output=output, depth=args.depth, methods=methods,
                                  device=args.device, symmetry_examples=160))

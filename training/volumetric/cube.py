@@ -4,7 +4,7 @@ from itertools import permutations, product
 
 import torch
 
-from experiments.planar.finite_group import FiniteGroup
+from common.finite_group import FiniteGroup
 
 
 @lru_cache(None)

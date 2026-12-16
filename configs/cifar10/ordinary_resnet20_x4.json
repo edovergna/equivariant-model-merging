@@ -1,7 +1,0 @@
-{
-  "architecture": {"name": "pinned_zipit_resnet20", "revision": "1b6ca40ba7fa6203b3bb5511d404f756d3274372", "width": 4, "channels": [64, 128, 256], "blocks_per_stage": [3, 3, 3], "input_size": 32, "classes_per_task": 5},
-  "training": {"epochs": 200, "batch_size": 128, "optimizer": "sgd", "learning_rate": 0.1, "momentum": 0.9, "weight_decay": 0.0005, "lr_step_size": 60, "lr_gamma": 0.2, "split_seed": 20261001, "validation_size": 5000, "checkpoint_selection": "minimum_own_task_validation_ce", "pair_ids": [0, 1, 2, 3, 4], "pilot_pairs": [0, 1], "task_a_labels": [0, 1, 2, 3, 4], "task_b_labels": [5, 6, 7, 8, 9], "task_b_seed_offset": 10000},
-  "preprocessing": {"train": ["random_crop_32_padding_4", "random_horizontal_flip", "to_tensor", "normalize"], "evaluation": ["to_tensor", "normalize"], "mean": [0.4914, 0.4822, 0.4465], "std": [0.2023, 0.1994, 0.2010]},
-  "merging": {"alpha": 0.3, "beta": 1.0, "target_fraction": 0.5, "shared_blocks": [3, 6, 9], "relative_ridges": [0.000001, 0.00001, 0.0001, 0.001, 0.01], "default_ridge": 0.0001, "moment": "raw_identity_view", "fit_examples": 1024, "bn_examples": 4096, "heldout_examples": 1024, "candidate_rows": 90, "test_evaluated": false},
-  "resources": {"maximum_concurrent_a100": 2, "training_requires_correctness_and_timing_gates": true}
-}

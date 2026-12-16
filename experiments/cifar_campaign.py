@@ -1,1 +1,0 @@
-../training/cifar10.py

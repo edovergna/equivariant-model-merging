@@ -1,94 +1,84 @@
-# Equivariant Model Merging
+# EquiZipIt!
 
-Merge independently initialized models for separate tasks while preserving a
-finite-group symmetry. The current paper method uses group-closed regular-field
-matching, mean/copy maps, optional anchored reconstruction fitting, and residual
-network transport. Source weights are frozen during merging.
+![Figure 1. EquiZipIt! shares a backbone while retaining two task heads. A local reconstruction fit refines the shared feature coordinates.](assets/figure-1.png)
 
-## Paper experiments
+EquiZipIt! merges independently trained equivariant residual CNNs while preserving their prescribed finite-group action. The specialists retain separate classification heads for their disjoint tasks. The method freezes the specialists and uses unlabeled training inputs for matching, reconstruction fitting, and normalization recalibration.
 
-The [evaluation plan](docs/paper-evaluation-plan.md) specifies seven dataset/group
-settings, five source pairs per setting, baseline families, accuracy and
-symmetry tables, and the width and transformed-test studies.
+## Reproducing the experiments
 
-| Path | Contents |
-|---|---|
-| `training/` | Backbones, datasets, training engine and pair workflow |
-| `merging/` | Matching, reconstruction fitting, operator transport, baseline runners |
-| `evaluation/` | Frozen test evaluation, scoring and paper tables |
-| `configs/`, `jobs/`, `tests/` | Configurations, Slurm adapters and regression checks |
-| `experiments/`, `common/`, `scripts/` | Historical workflows and compatibility paths |
+Section 3 of the paper describes the equivariant merging rules. Section 4 describes anchored reconstruction fitting.
 
-CIFAR-10, PathMNIST, and ModelNet40 are the active workflows. A small
-compatibility module loads ZipMap objects in the original CIFAR-10 checkpoints.
-New work can use one entry point from the repository root:
+| Paper section | Experiment | Reproduction entry point |
+| --- | --- | --- |
+| §5.2–5.3 | Full and partial sharing on official test data | [main.sh](jobs/main.sh) |
+| Appendix B | Hidden equivariance and output invariance probes | [symmetry.sh](jobs/symmetry.sh) |
+| Appendix C.1 | Fitted versus unfitted calibration reconstruction and paired test accuracy | [fitting.sh](jobs/fitting.sh) |
+| §5.4 and Appendix C.2 | Full-sharing comparison with scalar ZipIt!, including correctness under every prescribed group action | [scalar.sh](jobs/scalar.sh) |
+| Appendix D | Validation width ablation on CIFAR-10 C4 and PathMNIST D4 | [width.sh](jobs/width.sh) |
+| Appendix E | Ward versus the group-constrained ZipIt! selection rule, with and without fitting | [matching.sh](jobs/matching.sh) |
+| Appendices F and G | Baseline implementations and specialist architectures | [merging/](merging/), [configs/](configs/) |
 
-```bash
-python main.py methods
-python main.py train pathmnist C4 --pair 3 --fields 18 36 72 \
-  --output results/pathmnist_c4_f18_pair3
-python main.py merge pathmnist C4 --pair 3 --depth 9 \
-  --source results/pathmnist_c4_f18_pair3 --output results/pathmnist_c4_f18_pair3_merge \
-  --method equizipit --method equizipit_fit --method zipit --method zipit_fit
-```
+## Setup
 
-`train` prepares the source run and trains both specialists by default.
-Run `prepare` first and use `train --task a` or `train --task b` for separate
-training jobs. Use distinct source directories per PathMNIST and ModelNet40
-pair and architecture. CIFAR-10 can share a source directory across pairs
-trained with the same config. The CIFAR-10 merge output directory is the
-depth directory itself, such as `<pair-merge-root>/blocks_9`. A projected
-method automatically includes its scalar predecessor. Omit `--method` for
-a complete suite. Use a fresh merge directory when changing the method list.
+Use Python 3.11 and a compatible PyTorch and torchvision build. Run `python scripts/setup_environment.py` to install the pinned escnn, lie-learn, and ZipIt sources. The SURF setup job is [00_setup_environment.sh](jobs/00_setup_environment.sh). To use an existing environment with the Slurm launchers, set `EQUI_MM_PYTHON` to its Python executable.
 
-Use `python -m evaluation.planar_test --help` or
-`python -m evaluation.modelnet40_test --help` to score frozen checkpoints.
-For a CIFAR-10 run created with `main.py`, use `--direct-paths` and give the
-parent directory of the depth outputs as `--standing`. Use a separate test
-output directory when adding `--transform-seed`. The current evidence and
-historical artifact paths are indexed in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+Place the official datasets at these paths relative to the repository root.
 
-## Environment and validation
+| Dataset | Local data |
+| --- | --- |
+| CIFAR-10 | Download with `python -c "from torchvision.datasets import CIFAR10; CIFAR10('data', download=True)"`. |
+| PathMNIST | [MedMNIST 28×28](https://zenodo.org/records/10519652) at `data/pathmnist/pathmnist.npz` |
+| ModelNet40 | [Official ModelNet40 ZIP](https://modelnet.cs.princeton.edu/ModelNet40.zip) at `data/modelnet40/ModelNet40.zip` |
 
-For a fresh installation, install an appropriate PyTorch/torchvision pair first,
-then use `python scripts/setup_environment.py`. This installs the pinned escnn
-and lie-learn sources without replacing an already compatible PyTorch build.
-`requirements-cluster.txt` records the working cluster constraints;
-`jobs/00_setup_environment.sh` rebuilds and validates that cluster environment.
+## Train specialists
 
-On the existing cluster environment:
+Submit from the repository root. The same launcher handles every dataset and group. Five pairs use seed IDs `0–4`. Pair `p` uses specialist seeds `p` and `10000+p`.
 
 ```bash
-module load 2023 Python/3.11.3-GCCcore-12.3.0
-source "$HOME/.venvs/equi-mm/bin/activate"
-python -m unittest discover -s tests -v
+RUN=results/reproduction
+for setting in "cifar10 C4" "cifar10 D4" "pathmnist C4" "pathmnist D4" "modelnet40 D4" "modelnet40 T"; do
+    read -r dataset group <<< "$setting"
+    sbatch --array=0-4 jobs/train_specialists.sh "$RUN" "$dataset" "$group" 5
+done
 ```
 
-Run checks before source training. Launchers require explicit stage/configuration
-variables; see [the launcher guide](jobs/README.md). Use fresh output directories
-for changed protocols, and retain calibration IDs, source hashes and manifests.
+The optional arguments after the pair count are the first pair ID and the first-stage width. Width `w` gives stage widths `(w, 2w, 4w)`. The paper widths are 25/20 for CIFAR-10 C4/D4, 17/15 for PathMNIST C4/D4, and 12 for both ModelNet40 groups. `D4` under ModelNet40 denotes the eight proper rotations that preserve the vertical axis as an unoriented line. Override the Slurm partition with `sbatch --partition=…` for other clusters.
 
-## Results, manuscripts and provenance
+For Appendix D, train the remaining widths using the same launcher. The paper-width pairs above are reused.
 
-- `results/` holds current source checkpoints, immutable launch snapshots,
-  predictions, validation receipts and plots; it is ignored by Git.
-- `overleaf/iclr2027/` holds the local manuscript sources and PDF. The separately
-  supplied `Equivariant_ZipIt.pdf` is the latest reviewed user draft; the local
-  LaTeX may lag edits made in Overleaf.
-- `.deps/ZipIt`, its pinned reference metadata in `patches/zipit/`, and upstream
-  escnn code/licenses in `third_party/` are required provenance/dependencies.
-- `.migration-roots.json` and `common.runtime.artifact_path` are retained because
-  current manifests contain historical absolute checkpoint paths. They preserve
-  access without rewriting frozen provenance.
+```bash
+for width in 20 21 22 23 24; do
+    sbatch --array=0-2 jobs/train_specialists.sh "$RUN" cifar10 C4 3 0 "$width"
+done
+for width in 10 11 12 13 14 16 17; do
+    sbatch --array=0-2 jobs/train_specialists.sh "$RUN" pathmnist D4 3 1 "$width"
+done
+```
 
-## Historical material
+## Run the paper experiments
 
-The duplicate workflow archive, failed-run checkpoints, and retired MNIST,
-QM9, and spherical-MNIST outputs were permanently removed. Git history
-contains tracked historical launchers and scripts. The remaining
-`archive/20261124_repository_cleanup/` material includes older manuscript
-sources and historical evidence.
+The main job merges the validation-selected specialists using unlabeled training inputs and evaluates the resulting models on the official test splits. The scalar and matching jobs reuse the full-sharing artifacts. The width job uses the width-sweep specialists and scores the merges on validation data.
 
-Current source and merge checkpoints, predictions, and frozen run receipts
-retain their paths. For PathMNIST D4 pairs 1 and 2, the completed retries
-supply the checkpoints and the original run directories retain failure receipts.
+```bash
+sbatch --array=0-29 jobs/main.sh "$RUN"
+# After the main array finishes:
+sbatch --array=0-29 jobs/scalar.sh "$RUN"
+sbatch --array=0-29 jobs/matching.sh "$RUN"
+sbatch jobs/symmetry.sh "$RUN"
+sbatch jobs/fitting.sh "$RUN"
+sbatch --array=0-45 jobs/width.sh "$RUN"
+```
+
+List the case ordering or summarize completed runs from the configured Python environment.
+
+```bash
+python -m evaluation.paper width "$RUN" --list
+for experiment in main scalar matching width symmetry fitting; do
+    python -m evaluation.paper "$experiment" "$RUN" --summary
+done
+python -m evaluation.width_plot "$RUN/width.csv" "$RUN/planar-width-ablation.tex"
+```
+
+The CSV summaries report the sample mean and standard deviation across pairs and retain the maximum for symmetry probes. Accuracy is stored as a fraction and FLOPs as operations per input. The width results are from validation data. Each run also saves per-pair results, protocol records, and checkpoint hashes.
+
+For a single pair or method, use `python main.py train --help`, `python main.py merge --help`, and `python main.py methods`. The paper launchers select the full reported method suite. Training, merging, and evaluation live in [training/](training/), [merging/](merging/), and [evaluation/](evaluation/).

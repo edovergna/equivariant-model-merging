@@ -7,7 +7,7 @@ from statistics import mean, stdev
 
 GROUPS = ('C4', 'D4')
 DEPTHS = (3, 9)
-PAIR_COUNTS = {'cifar10': 5, 'pathmnist': 3}
+PAIR_COUNTS = {'cifar10': 5, 'pathmnist': 5}
 LABELS = {
     'source_a': 'Source A', 'source_b': 'Source B', 'ensemble': 'Unmerged pair',
     'zipit': 'ZipIt', 'weight_avg': 'Weight averaging',
@@ -34,18 +34,23 @@ def write(path, value):
 
 
 def evaluate(dataset, group_name, pair, source, standing, output, transform_seed=None,
-             direct_paths=False, selected_depth=None):
+             direct_paths=False, selected_depth=None, all_actions=False, methods=None):
+    if all_actions and transform_seed is not None:
+        raise ValueError('Choose random transforms or exhaustively score all actions')
+
     import numpy as np
     import torch
 
-    from common.evaluation_baselines import OperatorProjection, depth_exclusion
-    from common.runtime import seed_everything
-    from evaluation.protocol import accuracy_metrics, transform_batches
-    from experiments import cifar_campaign as campaign, cifar_standing as cifar
-    from experiments import pathmnist as pathdata, pathmnist_standing as pathstanding
-    from experiments.planar import residual_merging as residual
-    from experiments.planar.data import image_dataset
-    from experiments.planar.finite_group import planar_group
+    from merging.baselines import OperatorProjection, depth_exclusion
+    from common.runtime import artifact_path, seed_everything
+    from evaluation.protocol import accuracy_metrics, all_action_accuracy_metrics, transform_batches
+    from training import cifar10 as campaign
+    from merging import cifar10 as cifar
+    from training import pathmnist as pathdata
+    from merging import pathmnist as pathstanding
+    from merging.planar import residual_merging as residual
+    from training.planar.data import image_dataset
+    from common.finite_group import planar_group
     from training.planar.runtime import symmetry_actions
 
     torch.set_num_threads(4)
@@ -53,9 +58,10 @@ def evaluate(dataset, group_name, pair, source, standing, output, transform_seed
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
     group = planar_group(group_name)
-    spatial = tuple(action for _, action in symmetry_actions(group_name))
+    action_names, spatial = zip(*symmetry_actions(group_name))
     projection = OperatorProjection(group, spatial)
     is_cifar = dataset == 'cifar10'
+    source, standing = artifact_path(source), artifact_path(standing)
     if is_cifar:
         if not direct_paths:
             source = source / group_name
@@ -154,9 +160,13 @@ def evaluate(dataset, group_name, pair, source, standing, output, transform_seed
         rows = []
         for baseline in reference:
             method = baseline['method']
+            if methods is not None and method not in methods:
+                continue
             row = dict(method=method, dataset=dataset, group=group_name, pair=pair,
                        shared_blocks=depth, split='test', test_evaluated=True, source_sha256=hashes,
                        transform_seed=transform_seed)
+            if all_actions:
+                row['all_actions'] = True
             if baseline['test_evaluated'] or baseline['source_sha256'] != hashes:
                 raise ValueError(f'Unexpected validation reference {case}/{method}')
             if not is_cifar and baseline['maps_sha256'] != maps_hash:
@@ -175,6 +185,7 @@ def evaluate(dataset, group_name, pair, source, standing, output, transform_seed
             if result_path.exists():
                 previous = read(result_path)
                 if (previous.get('transform_seed') != transform_seed
+                        or previous.get('all_actions', False) != all_actions
                         or previous['checkpoint_sha256'] != baseline.get('checkpoint_sha256')
                         or previous['source_sha256'] != hashes
                         or previous['validation_prediction_sha256'] != baseline['prediction_sha256']
@@ -220,6 +231,12 @@ def evaluate(dataset, group_name, pair, source, standing, output, transform_seed
                 rms = cifar.hidden(model, probe, group, spatial)['max_relative_rms']
                 rotated_logits = (torch.cat([model(x).cpu() for x, _ in transformed])
                                   if transformed is not None else None)
+                action_logits = None
+                if all_actions:
+                    action_logits = torch.stack([
+                        logits,
+                        *(torch.cat([model(action(x)).cpu() for x, _ in batches]) for action in spatial[1:]),
+                    ])
             own_logits = logits.split([len(partition[t]) for t in (('a', 'b') if is_cifar else supported)], -1)
             if is_cifar and len(supported) == 1:
                 own_logits = (own_logits['ab'.index(supported[0])],)
@@ -240,6 +257,13 @@ def evaluate(dataset, group_name, pair, source, standing, output, transform_seed
                     rotated_heads = (rotated_heads['ab'.index(supported[0])],)
                 transformed_metrics = accuracy_metrics(rotated_heads, labels, classes)
                 predictions.update(transformed_logits=rotated_logits, transform_ids=transform_ids)
+            if all_actions:
+                action_heads = action_logits.split(
+                    [len(partition[t]) for t in (('a', 'b') if is_cifar else supported)], -1)
+                if is_cifar and len(supported) == 1:
+                    action_heads = (action_heads['ab'.index(supported[0])],)
+                transformed_metrics = all_action_accuracy_metrics(action_heads, labels, classes, action_names)
+                predictions.update(action_logits=action_logits, action_names=list(action_names))
             pathstanding.save(prediction_path, predictions)
             result = dict(row, status='complete', checkpoint_sha256=checkpoint_hash,
                           validation_prediction_sha256=baseline['prediction_sha256'],
@@ -339,8 +363,11 @@ def main():
     parser.add_argument('--depth', type=int, choices=DEPTHS)
     parser.add_argument('--direct-paths', action='store_true',
                         help='Use a single CIFAR-10 group source root and pair merge directory')
-    parser.add_argument('--transform-seed', type=int,
-                        help='Additionally score one random group action per official test image')
+    transforms = parser.add_mutually_exclusive_group()
+    transforms.add_argument('--transform-seed', type=int,
+                            help='Additionally score one random group action per official test image')
+    transforms.add_argument('--all-actions', action='store_true',
+                            help='Score every group action on every official test image')
     args = parser.parse_args()
     if args.summary:
         summarize(args.output, args.dataset, args.pairs)
@@ -349,7 +376,7 @@ def main():
             or args.pair not in range(5)):
         parser.error('evaluation requires --group, --pair, --source and --standing')
     evaluate(args.dataset, args.group, args.pair, args.source, args.standing, args.output,
-             args.transform_seed, args.direct_paths, args.depth)
+             args.transform_seed, args.direct_paths, args.depth, args.all_actions)
 
 
 if __name__ == '__main__':
