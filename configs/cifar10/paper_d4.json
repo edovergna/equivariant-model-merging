@@ -98,6 +98,6 @@
     "task_split": "0-4 / 5-9",
     "pair_seeds": "(i,10000+i)",
     "test_evaluated": false,
-    "calibration": "same 1024 training images; 4096 for BN; group views within each cohort"
+    "calibration": "1024 training images for matching and fitting; 4096 for BN; original views"
   }
 }

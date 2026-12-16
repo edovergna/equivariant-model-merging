@@ -226,23 +226,39 @@ def campaign_maps(records, settings, group):
     return variants,actions
 
 
-def maps(root, config, pair):
+def maps(root, config, pair, *, calibration_views='original'):
+    if calibration_views not in ('all', 'original'):
+        raise ValueError(f'Unsupported calibration views: {calibration_views}')
     assert json.loads((root/'merge_gate/complete.json').read_text())['passed']
     output = root / 'maps' / f'pair_{pair}'
-    if (output / 'complete.json').exists(): return
     output.mkdir(parents=True, exist_ok=True)
+    protocol_path = output / 'protocol.json'
+    if protocol_path.exists():
+        previous = json.loads(protocol_path.read_text())
+        if previous.get('calibration_views', 'all') != calibration_views:
+            raise ValueError('Cached CIFAR-10 maps use different calibration views')
+    elif (output/'moments.pt').exists() or any(output.glob('interface_*.pt')):
+        raise ValueError('Existing CIFAR-10 calibration artifacts have no protocol')
+    if (output/'complete.json').exists():
+        return
     originals, sources, hashes = load_sources(root, config, pair)
     cal, val, ids, split = calibration(config)
     images = next(iter(cal))[0][:2].cuda()
     checks = r.backbone_checks(originals, sources, images)
     write_json(output / 'structural_checks.json', checks)
+    settings = config['merging']
+    fitting_count = settings['calibration_examples']
+    write_json(protocol_path, dict(config=config, sources=hashes, calibration_indices=ids,
+               fitting_indices=ids[:fitting_count], split=split, test_evaluated=False,
+               calibration_views=calibration_views))
     records_path = output / 'moments.pt'
-    if records_path.exists(): records = torch.load(records_path, weights_only=True)
+    if records_path.exists():
+        records = torch.load(records_path, weights_only=True)
     else:
-        records = r.collect_backbone_statistics(sources, cal, 'cuda', 1024, 512)
+        records = r.collect_backbone_statistics(
+            sources, cal, 'cuda', fitting_count, settings['samples_per_batch'],
+            location=settings['stream_matching_location'], rotations=calibration_views == 'all')
         torch.save(records, records_path)
-    write_json(output / 'protocol.json', dict(config=config, sources=hashes, calibration_indices=ids,
-               fitting_indices=ids[:1024], split=split, test_evaluated=False))
     variants = {name: [] for name in METHODS}; actions = []
     for i, record in enumerate(records):
         path = output / f'interface_{i}.pt'

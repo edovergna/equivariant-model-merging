@@ -57,7 +57,7 @@ done
 
 ## Run the paper experiments
 
-The main job merges the validation-selected specialists using unlabeled training inputs and evaluates the resulting models on the official test splits. The scalar and matching jobs reuse the full-sharing artifacts. The width job uses the width-sweep specialists and scores the merges on validation data.
+The main job merges the validation-selected specialists using unlabeled training inputs and evaluates the resulting models on the official test splits. All three datasets use the original training views for merge calibration. The scalar and matching jobs reuse the full-sharing artifacts. The width job uses the width-sweep specialists and scores the merges on validation data.
 
 ```bash
 sbatch --array=0-29 jobs/main.sh "$RUN"

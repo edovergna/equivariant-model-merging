@@ -180,6 +180,10 @@ def run(source_root, output, pair, depth, requested=None):
     projection = OperatorProjection(group, spatial)
     map_root = source_root/'maps'/f'pair_{pair}'
     protocol = read(map_root/'protocol.json')
+    calibration_views = protocol.get('calibration_views', 'all')
+    if calibration_views not in ('all', 'original'):
+        raise ValueError(f'Unsupported calibration views: {calibration_views}')
+    normalization_actions = spatial if calibration_views == 'all' else spatial[:1]
     originals, sources, hashes = campaign.load_sources(source_root, config, pair)
     del originals
     cal, val, ids, split = campaign.calibration(config)
@@ -200,11 +204,18 @@ def run(source_root, output, pair, depth, requested=None):
         projection='existing ZipIt order; full spatial/channel Reynolds average, then orbit BN recalibration',
         alignment='signed Pearson over all aligned orientations; zero variance floors as in archived statistics; first phase on ties; SciPy deterministic assignment',
         normalization=('anchor affine values or orbit mean of scalar affine values; '
-                       f'training-only cumulative BN, 4096 examples and {group.order} {group.name} views'),
+                       f'training-only cumulative BN, 4096 examples and {len(normalization_actions)} views'),
+        calibration_views=calibration_views,
         primary='identity-view macro task-aware accuracy', environment=environment_info(torch.device('cuda')),
         accelerator=torch.cuda.get_device_name(), precision='FP32, TF32 disabled', test_evaluated=False)
-    if protocol_path.exists() and read(protocol_path) != launch_protocol:
-        raise ValueError('Existing output has a different evaluation protocol')
+    if calibration_views == 'all':
+        launch_protocol['normalization'] = launch_protocol['normalization'].replace(
+            f'{group.order} views', f'{group.order} {group.name} views')
+    if protocol_path.exists():
+        previous_protocol = read(protocol_path)
+        previous_protocol.setdefault('calibration_views', 'all')
+        if previous_protocol != launch_protocol:
+            raise ValueError('Existing output has a different evaluation protocol')
     write_json(protocol_path, launch_protocol)
     rows = []
     for method in methods:
@@ -228,7 +239,7 @@ def run(source_root, output, pair, depth, requested=None):
                 supported = (task,)
             elif method == 'ensemble':
                 model = r.study.SourcePair(sources)
-            elif method in ARCHIVED and (legacy/f'{ARCHIVED[method]}.json').exists():
+            elif calibration_views == 'all' and method in ARCHIVED and (legacy/f'{ARCHIVED[method]}.json').exists():
                 key = ARCHIVED[method]
                 archived = legacy/f'{key}.pt'
                 model = campaign.make_model(config, sources, variants, actions, key, depth)
@@ -267,7 +278,7 @@ def run(source_root, output, pair, depth, requested=None):
                     model.load_state_dict(torch.load(source_file, weights_only=True, map_location='cpu')['state_dict'], strict=True)
                     model = projected(model, projection)
                 with torch.inference_mode():
-                    recalibrate_batch_norm(model, cal, 'cuda', 4096, input_actions=spatial)
+                    recalibrate_batch_norm(model, cal, 'cuda', 4096, input_actions=normalization_actions)
                 model.eval()
                 campaign.optimize_shortcuts(model)
                 checkpoint = output/f'{method}.pt'

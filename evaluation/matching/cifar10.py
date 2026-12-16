@@ -33,6 +33,8 @@ def evaluate(case, output):
     map_protocol = read(map_dir/'protocol.json')
     validation_dir = Path(case['validation_results']).parent
     original = read(validation_dir/'protocol.json')
+    calibration_views = map_protocol.get('calibration_views', 'all')
+    assert original.get('calibration_views', 'all') == calibration_views
     assert campaign.digest(map_dir/'moments.pt')==original['moments_sha256']
     torch.set_num_threads(4)
     seed_everything(0)
@@ -45,9 +47,13 @@ def evaluate(case, output):
     assert indices==map_protocol['calibration_indices'] and split==map_protocol['split']
     assert not set(indices)&set(split['validation'])
     records=torch.load(map_dir/'moments.pt',weights_only=True,map_location='cpu')
-    heldout=residual.collect_backbone_statistics(sources, validation, 'cuda', 1024, 512)
+    settings = config['merging']
+    heldout=residual.collect_backbone_statistics(
+        sources, validation, 'cuda', settings['calibration_examples'], settings['samples_per_batch'],
+        location=settings['stream_matching_location'], rotations=calibration_views == 'all')
     assert len(records)==len(heldout)==12
     spatial=tuple(action for _,action in symmetry_actions(group))
+    norm_actions = spatial if calibration_views == 'all' else spatial[:1]
     representation=planar_group(group)
     test=image_dataset(Path('data'),False,dataset='cifar10')
     assert torch.bincount(test.targets).tolist()==[1000]*10
@@ -73,7 +79,7 @@ def evaluate(case, output):
         for fit,maps in ((False,anchors),(True,fitted)):
             model=campaign.make_model(config,sources,dict(regular_equal=anchors,regular_full=maps),
                                       actions,'regular_full',9)
-            recalibrate_batch_norm(model,calibration,'cuda',4096,input_actions=spatial)
+            recalibrate_batch_norm(model,calibration,'cuda',4096,input_actions=norm_actions)
             model.eval()
             campaign.optimize_shortcuts(model)
             with torch.inference_mode():
