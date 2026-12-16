@@ -10,7 +10,7 @@ from evaluation.protocol import accuracy_metrics
 from evaluation.volumetric import loaded_maps, raw_outputs
 from merging.volumetric.modelnet40 import EvaluationVoxels, load_source
 from merging.planar.regular_ward import match_partition
-from evaluation.matching.provenance import partition_digest
+from evaluation.matching.provenance import partition_digest, partition_memberships
 from merging.planar.zipit import ZipMap, recalibrate_batch_norm
 from merging.volumetric.merge import Merged, audit_maps, invariant_moment, moments, pearson
 from training.volumetric.cube import act, rotate, rotation_group
@@ -43,7 +43,7 @@ def rel_error(record, mapping):
                                 mapping.merge.double(), mapping.unmerge.double())
 
 
-def evaluate(case, read):
+def evaluate(case, read, *, ward_statistics=None):
     source, standing = Path(case['source']), Path(case['validation'])
     cache = Path(case['test_cache'])
     frozen = read(source/'protocol.json')
@@ -95,15 +95,18 @@ def evaluate(case, read):
                       protocol['seed'], depth, sample_depth=depth)
     assert set(records) == set(heldout) and len(records) == 9
     batches = [(x.cuda(), y) for x, y in loader(test, batch_size)]
-    for criterion in ('ward', 'zipit_rule'):
+    alternative = 'ward_group_balanced' if ward_statistics is not None else 'zipit_rule'
+    for criterion in ('ward', alternative):
+        rule = 'ward' if criterion == 'ward_group_balanced' else criterion
         anchors, fits = {}, {}
         if criterion == 'ward':
             anchors, fits = variants['regular'], variants['regular_fit']
         else:
             for name, record in records.items():
-                corr = pearson(record)
+                matching_record = ward_statistics(record, group) if criterion == 'ward_group_balanced' else record
+                corr = pearson(matching_record)
                 target = len(variants['regular'][name].merge)
-                anchor = match_partition(corr, target, group=group, criterion=criterion, alpha=.3)
+                anchor = match_partition(corr, target, group=group, criterion=rule, alpha=.3)
                 raw = record['product'] / record['count']
                 m, u, info = fit_decoder(invariant_moment(raw, group), anchor.unmerge.double(),
                                          ridge=protocol['ridge'])
@@ -115,9 +118,10 @@ def evaluate(case, read):
             model = Merged(models, maps, anchors, depth, True).requires_grad_(False)
             method = 'equizipit_fit' if fit else 'equizipit'
             if criterion == 'ward':
-                # Score the existing Ward checkpoints under the same test and probe code.
                 expected = read(Path(case['references'][method]))
                 assert expected['split'] == 'test' and expected['test_evaluated']
+            if criterion == 'ward' and ward_statistics is None:
+                # Score the existing Ward checkpoints under the same test and probe code.
                 path = standing/f'{method}.pt'
                 assert expected['checkpoint_sha256'] == digest(path)
                 state = torch.load(path, weights_only=True, map_location='cpu', mmap=True)
@@ -132,10 +136,13 @@ def evaluate(case, read):
             if criterion == 'ward':
                 for field in metrics:
                     assert abs(metrics[field] - expected[field]) <= .0025, (field, metrics[field], expected[field])
-            yield dict(criterion=criterion, fit=fit, source_sha256=hashes, test_examples=len(test),
+            row = dict(criterion=criterion, fit=fit, source_sha256=hashes, test_examples=len(test),
                        hidden_relative_rms=hidden, interfaces=len(records),
                        calibration_error=mean(rel_error(r,maps[k]) for k,r in records.items()),
                        heldout_error=mean(rel_error(r,maps[k]) for k,r in heldout.items()),
                        partition_sha256=partition_digest([anchors[k] for k in records]),
                        moments_sha256=diagnostics['moments_sha256'],
                        **metrics)
+            if ward_statistics is not None:
+                row['partition_memberships'] = partition_memberships([anchors[k] for k in records])
+            yield row

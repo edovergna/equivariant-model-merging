@@ -12,13 +12,13 @@ from merging import pathmnist as standing
 from merging.planar import residual_merging as residual
 from common.finite_group import planar_group
 from merging.planar.regular_ward import match_partition
-from evaluation.matching.provenance import partition_digest
+from evaluation.matching.provenance import partition_digest, partition_memberships
 from common.checksums import digest
 from merging.planar.zipit import recalibrate_batch_norm
 from training.planar.runtime import symmetry_actions
 
 
-def evaluate(case, read):
+def evaluate(case, read, *, ward_statistics=None):
     group = case['group']
     source, reference = Path(case['source']), Path(case['standing'])
     trained = read(source/'protocol.json')
@@ -54,11 +54,14 @@ def evaluate(case, read):
     assert len(labels) == len(test) == 7180
     probe = batches[0][0][:16]
     tasks = [trained['class_partition'][key] for key in ('a', 'b')]
-    for criterion in ('ward', 'zipit_rule'):
+    alternative = 'ward_group_balanced' if ward_statistics is not None else 'zipit_rule'
+    for criterion in ('ward', alternative):
+        rule = 'ward' if criterion == 'ward_group_balanced' else criterion
         anchors = []
         for record in records:
-            correlation = residual.study.similarities(record, group)[0]
-            match = match_partition(correlation, len(correlation)//2, group_name=group, criterion=criterion, alpha=.3)
+            matching_record = ward_statistics(record, representation) if criterion == 'ward_group_balanced' else record
+            correlation = residual.study.similarities(matching_record, group)[0]
+            match = match_partition(correlation, len(correlation)//2, group_name=group, criterion=rule, alpha=.3)
             anchors.append(residual.canonical_regular_map(match, group))
         actions = [residual.quotient_actions(mapping.unmerge, group) for mapping in anchors]
         fitted = [residual.fit_equivariant_decoder(record, anchor, group, 1.,
@@ -84,9 +87,12 @@ def evaluate(case, read):
                 assert expected['split'] == 'test'
                 for field in metrics:
                     assert abs(metrics[field] - expected[field]) <= .0025, (field, metrics[field], expected[field])
-            yield dict(criterion=criterion, fit=fit, source_sha256=hashes, test_examples=len(labels),
+            row = dict(criterion=criterion, fit=fit, source_sha256=hashes, test_examples=len(labels),
                        hidden_relative_rms=hidden, interfaces=len(records),
                        calibration_error=mean(relative_raw_error(r,m) for r,m in zip(records,maps)),
                        heldout_error=mean(relative_raw_error(r,m) for r,m in zip(heldout,maps)),
                        partition_sha256=partition_digest(anchors), moments_sha256=digest(reference/'moments.pt'),
                        **metrics)
+            if ward_statistics is not None:
+                row['partition_memberships'] = partition_memberships(anchors)
+            yield row

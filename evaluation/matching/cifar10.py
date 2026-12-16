@@ -14,7 +14,7 @@ from merging.planar import residual_merging as residual
 from training.planar.data import image_dataset
 from training.planar.disjoint_tasks import TASKS
 from merging.planar.regular_ward import match_partition
-from evaluation.matching.provenance import partition_digest
+from evaluation.matching.provenance import partition_digest, partition_memberships
 from merging.planar.zipit import recalibrate_batch_norm
 from training.planar.runtime import symmetry_actions
 
@@ -23,7 +23,7 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def evaluate(case, output):
+def evaluate(case, output, *, ward_statistics=None):
     group, pair = case['group'], case['pair']
     output.mkdir(parents=True, exist_ok=True)
     source = Path(case['source'])
@@ -64,11 +64,14 @@ def evaluate(case, output):
     classes=[TASKS['a'],TASKS['b']]
     paper_rows={row['method']:row for row in read(Path(case['test_results']))}
     rows=[]
-    for criterion in ('ward','zipit_rule'):
+    alternative = 'ward_group_balanced' if ward_statistics is not None else 'zipit_rule'
+    for criterion in ('ward', alternative):
+        rule = 'ward' if criterion == 'ward_group_balanced' else criterion
         anchors=[]
         for i,rec in enumerate(records):
-            similarity=residual.study.similarities(rec,group)[0]
-            match=match_partition(similarity,len(similarity)//2,group_name=group,criterion=criterion, alpha=.3)
+            matching_record = ward_statistics(rec, representation) if criterion == 'ward_group_balanced' else rec
+            similarity=residual.study.similarities(matching_record,group)[0]
+            match=match_partition(similarity,len(similarity)//2,group_name=group,criterion=rule, alpha=.3)
             anchors.append(residual.canonical_regular_map(match,group))
             print(group,pair,criterion,'interface',i+1,flush=True)
         actions=[residual.quotient_actions(mapping.unmerge,group) for mapping in anchors]
@@ -99,6 +102,8 @@ def evaluate(case, output):
                      heldout_error=mean(relative_raw_error(r,m) for r,m in zip(heldout,maps)),
                      partition_sha256=partition_digest(anchors), moments_sha256=original['moments_sha256'],
                      **metrics)
+            if ward_statistics is not None:
+                row['partition_memberships'] = partition_memberships(anchors)
             rows.append(row)
             write_json(output/'results.json',rows)
             print(row,flush=True)
